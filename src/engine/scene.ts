@@ -1,6 +1,6 @@
 /** What is on set. Plain data: this is what gets saved, undone and shared. */
 
-import { type Vec3, add, basis, direction, norm, pitchOf, sub, yawOf } from './vec.ts'
+import { type Vec3, add, basis, direction, norm, pitchOf, scale, sub, yawOf } from './vec.ts'
 
 export interface LightItem {
   id: string
@@ -12,8 +12,8 @@ export interface LightItem {
   x: number
   z: number
   height: number
-  /** point at the subject's face, or hold yaw and pitch */
-  aim: 'subject' | 'free'
+  /** whose face it points at, 'both' for halfway between the two, or 'free' to hold yaw and pitch */
+  aim: Who | 'both' | 'free'
   yaw: number
   pitch: number
   /** stops below full power */
@@ -46,6 +46,12 @@ export interface PanelItem {
   yaw: number
   pitch: number
 }
+
+/** The two places for a person on set. The first is always filled. */
+export type Who = 'subject' | 'second'
+
+/** What to call them once there are two. */
+export const NAMES: Record<Who, string> = { subject: 'Person 1', second: 'Person 2' }
 
 export interface Subject {
   x: number
@@ -107,13 +113,27 @@ export interface SetScene {
   lights: LightItem[]
   panels: PanelItem[]
   subject: Subject
+  /** left out when there is only one person, as in every set saved before there could be two */
+  second?: Subject
   camera: CameraRig
   backdrop: Backdrop
   room: Room
 }
 
+/** The people on set. A whole set will do wherever this is asked for. */
+export type People = Pick<SetScene, 'subject' | 'second'>
+
+/** Everyone on set, the first person first. */
+export const people = (p: People): Subject[] => (p.second ? [p.subject, p.second] : [p.subject])
+
+/** What the lens points at on the floor: the person, or halfway between two. */
+export const middle = ({ subject: a, second: b }: People): { x: number; z: number } => (b ? { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 } : a)
+
 /** Eye level as a share of standing height. */
 export const EYE = 0.936
+
+/** The middle of the head, level with the eyes. */
+export const headPoint = (s: Subject): Vec3 => [s.x, s.tall * EYE - 0.03, s.z]
 
 /** Where the meter sits: just in front of the face. */
 export function facePoint(s: Subject): Vec3 {
@@ -126,17 +146,25 @@ export const faceNormal = (s: Subject): Vec3 => direction(s.yaw + s.headYaw, s.h
 
 export const lightPos = (l: LightItem): Vec3 => [l.x, l.height, l.z]
 
-export function lightDirection(l: LightItem, s: Subject): Vec3 {
-  if (l.aim === 'free') return direction(l.yaw, l.pitch)
-  const head: Vec3 = [s.x, s.tall * EYE - 0.03, s.z]
-  return norm(sub(head, lightPos(l)))
+/** The point a light follows. Null for a fixed aim. */
+export function aimPoint(aim: LightItem['aim'], p: People): Vec3 | null {
+  if (aim === 'free') return null
+  const { subject: a, second: b } = p
+  if (!b || aim === 'subject') return headPoint(a)
+  return aim === 'second' ? headPoint(b) : scale(add(headPoint(a), headPoint(b)), 0.5)
+}
+
+export function lightDirection(l: LightItem, p: People): Vec3 {
+  const at = aimPoint(l.aim, p)
+  return at ? norm(sub(at, lightPos(l))) : direction(l.yaw, l.pitch)
 }
 
 export const cameraPos = (c: CameraRig): Vec3 => [c.x, c.height, c.z]
 
-export function cameraFrame(c: CameraRig, s: Subject) {
+/** `at` is the spot on the floor the lens points at, see `middle`. */
+export function cameraFrame(c: CameraRig, at: { x: number; z: number }) {
   const pos = cameraPos(c)
-  const target: Vec3 = [s.x, c.aimHeight, s.z]
+  const target: Vec3 = [at.x, c.aimHeight, at.z]
   const fwd = norm(sub(target, pos))
   // right-handed: x to camera right when looking along fwd
   const b = basis([-fwd[0], -fwd[1], -fwd[2]])
@@ -158,21 +186,78 @@ export const FRAMINGS = [
   { id: 'full', name: 'Full length', height: 2.0, centre: 0.51 },
 ] as const
 
-/** Move the camera along its line to the subject so the frame covers `heightM` of them. */
-export function frameSubject(c: CameraRig, s: Subject, id: (typeof FRAMINGS)[number]['id']): CameraRig {
+export type Framing = (typeof FRAMINGS)[number]
+
+/** How far back, and how high to aim, for this framing with both people in the picture. `ang` is the way round to the lens. */
+function frameBoth(c: CameraRig, a: Subject, b: Subject, f: Framing, ang: number): { dist: number; aim: number } {
+  const [th, tv] = frameTangents(c)
+  const [ux, uz] = [Math.sin(ang), Math.cos(ang)]
+  const at = middle({ subject: a, second: b })
+  let near = 0
+  let wide = 0
+  let top = 0
+  let foot = Infinity
+  for (const s of [a, b]) {
+    const k = s.tall / 1.75
+    const dx = s.x - at.x
+    const dz = s.z - at.z
+    const nearer = dx * ux + dz * uz
+    // Room at the sides as in a picture of one, but never more than the arms need
+    const side = Math.abs(dx * uz - dz * ux) + Math.min(f.height / 3, 0.33) * k
+    near = Math.max(near, nearer)
+    wide = Math.max(wide, side / th + nearer)
+    top = Math.max(top, (f.centre * 1.75 + f.height / 2) * k)
+    foot = Math.min(foot, (f.centre * 1.75 - f.height / 2) * k)
+  }
+  const dist = Math.max(wide, (top - foot) / (2 * tv) + near)
+  // Stepping back for width leaves height to spare: let it show more of them, down to the floor
+  const low = Math.max(top - 2 * tv * (dist - near), Math.min(foot, -0.1))
+  return { dist, aim: (top + low) / 2 }
+}
+
+/** Move the camera along its line to the people so the frame covers that much of them. */
+export function frameSubject(c: CameraRig, p: People, id: Framing['id']): CameraRig {
   const f = FRAMINGS.find((k) => k.id === id) ?? FRAMINGS[1]
+  const { subject: s, second } = p
+  const at = middle(p)
   const k = s.tall / 1.75
   const [, tv] = frameTangents(c)
-  const dist = (f.height * k) / (2 * tv)
-  const ang = Math.atan2(c.x - s.x, c.z - s.z)
-  const aim = f.centre * s.tall
+  const ang = Math.atan2(c.x - at.x, c.z - at.z)
+  const { dist, aim } = second ? frameBoth(c, s, second, f, ang) : { dist: (f.height * k) / (2 * tv), aim: f.centre * s.tall }
   return {
     ...c,
-    x: s.x + Math.sin(ang) * dist,
-    z: s.z + Math.cos(ang) * dist,
+    x: at.x + Math.sin(ang) * dist,
+    z: at.z + Math.cos(ang) * dist,
     aimHeight: aim,
     height: Math.min(c.height, 1.75) < aim - 0.25 ? aim : Math.max(aim * 0.98, Math.min(c.height, aim + 0.15)),
   }
+}
+
+/** The framing a camera is closest to now. */
+function framingNow(c: CameraRig, p: People): Framing['id'] {
+  const at = middle(p)
+  const away = (q: CameraRig) => Math.log(Math.hypot(q.x - at.x, q.z - at.z))
+  const miss = (f: Framing) => Math.abs(away(frameSubject(c, p, f.id)) - away(c))
+  return FRAMINGS.reduce((a, b) => (miss(b) < miss(a) ? b : a)).id
+}
+
+/** Slide the camera across with the middle of the picture, then frame the new company as the old one was framed. */
+function reframe(next: SetScene, was: SetScene): SetScene {
+  const from = middle(was)
+  const to = middle(next)
+  const c = was.camera
+  return { ...next, camera: frameSubject({ ...c, x: c.x + to.x - from.x, z: c.z + to.z - from.z }, next, framingNow(c, was)) }
+}
+
+/** The same set with a second person on it. The camera steps back to take in both. */
+export const withSecond = (s: SetScene, second: Subject): SetScene => reframe({ ...s, second }, s)
+
+/** The same set after one of two people has left. Whoever stays is the first person, and lights that followed a face follow theirs. */
+export function without(s: SetScene, who: Who): SetScene {
+  const { second, ...rest } = s
+  if (!second) return s
+  const lights = s.lights.map((l): LightItem => (l.aim === 'free' ? l : { ...l, aim: 'subject' }))
+  return reframe({ ...rest, lights, subject: who === 'subject' ? second : s.subject }, s)
 }
 
 /** How a board has to face so that it throws light from one point to another. */

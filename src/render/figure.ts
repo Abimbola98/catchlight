@@ -125,6 +125,10 @@ export function standIn(data: FigureData, hair: Hair, headYaw: number, headPitch
   return { pos, nrm, idx }
 }
 
+/** A tree for each hairstyle. Building one is slow, so a second person with the same hair starts from a copy and moves its boxes. */
+const trees = new Map<Hair, Bvh>()
+
+/** `last` is this person's previous pose. Its arrays are written over, so never pass someone else's. */
 export function poseFigure(data: FigureData, hair: Hair, headYaw: number, headPitch: number, last?: { hair: Hair; posed: PosedFigure }): PosedFigure {
   const { header } = data
   const reuse = last && last.hair === hair ? last.posed : null
@@ -155,7 +159,14 @@ export function poseFigure(data: FigureData, hair: Hair, headYaw: number, headPi
     const tint = new Uint8Array(header.verts)
     for (let i = 0; i < header.verts; i++) tint[i] = data.extra[i * 2]
     soup = { pos, nrm, idx, mat, tint }
-    bvh = buildBvh(pos, idx)
+    const tree = trees.get(hair)
+    if (tree) {
+      bvh = { ...tree, nodes: tree.nodes.slice() }
+      refitBvh(bvh, pos, idx)
+    } else {
+      bvh = buildBvh(pos, idx)
+      trees.set(hair, bvh)
+    }
   }
   const n = bvh.nodes
   const lo = [0, 1, 2].map((a) => Math.min(n[a], n[6 + a]) - 0.002) as Vec3

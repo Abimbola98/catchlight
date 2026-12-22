@@ -2,7 +2,7 @@ import { type PointerEvent as RPointerEvent, useCallback, useEffect, useLayoutEf
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { type Card, metered, panelCard } from '../engine/meter.ts'
 import { exposureScale, formatAperture, luxSecondsFor } from '../engine/photometry.ts'
-import { EYE, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { EYE, cameraFrame, frameTangents, middle, people } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
@@ -64,7 +64,7 @@ export function PlanView() {
         ...scene.panels.map(panelCard),
         ...emitters.filter((e) => e.shape !== 'globe').map((e): Card => ({ pos: e.pos, n: e.fwd, right: e.right, up: e.up, hw: e.hw, hh: e.hh, round: e.shape !== 'rect' })),
       ]
-      const f = lightField(emitters, cards, subject, face, { x0, z0, step, nx, nz }, quick ? 3 : 5)
+      const f = lightField(emitters, cards, people(scene), face, { x0, z0, step, nx, nz }, quick ? 3 : 5)
       const gain = exposureScale(camera) * 0.18
       const img = new ImageData(nx, nz)
       for (let i = 0; i < nx * nz; i++) {
@@ -213,7 +213,7 @@ export function PlanView() {
 
   /* ---- Drawing ---- */
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
-  const frame = cameraFrame(camera, subject)
+  const frame = cameraFrame(camera, middle(scene))
   const [tanX] = frameTangents(camera)
   const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
   const reach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - subject.x, camera.z - subject.z) + 1.5

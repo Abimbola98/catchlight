@@ -22,12 +22,15 @@ export interface Field extends Grid {
 
 const PICKS: [number, number][] = [[0.5, 0.5], [0.22, 0.1], [0.62, 0.32], [0.3, 0.55], [0.8, 0.8], [0.45, 0.95]]
 
-export function lightField(emitters: Emitter[], cards: Card[], s: Subject, height: number, g: Grid, samples = 4): Field {
+export function lightField(emitters: Emitter[], cards: Card[], who: Subject[], height: number, g: Grid, samples = 4): Field {
   const { x0, z0, step, nx, nz } = g
   const rgb = new Float32Array(nx * nz * 3)
   const lux = new Float32Array(nx * nz)
-  const k = s.tall / 1.75
-  const post = height < 1.46 * k ? 0.19 * k : height < 1.78 * k ? 0.095 * k : 0
+  // Everyone who reaches this height: a post for the body, a ball for the head
+  const posts = who.map((s) => {
+    const k = s.tall / 1.75
+    return { x: s.x, z: s.z, r: height < 1.46 * k ? 0.19 * k : height < 1.78 * k ? 0.095 * k : 0, top: 1.78 * k }
+  }).filter((s) => s.r > 0)
 
   for (const e of emitters) {
     if (e.i0 <= 0) continue
@@ -80,17 +83,20 @@ export function lightField(emitters: Emitter[], cards: Card[], s: Subject, heigh
             }
           }
           if (f <= 1e-5) continue
-          // Shadow of the person, seen from above as a disc at this height
-          if (post) {
-            const flat = x * x + z * z
+          let hidden = false
+          // Shadow of a person, seen from above as a disc at this height
+          const flat = x * x + z * z
+          for (const s of posts) {
             const t = flat > 0 ? ((s.x - p.x) * x + (s.z - p.z) * z) / flat : 0
-            if (t > 0 && t < 1) {
-              const ox = p.x + x * t - s.x
-              const oz = p.z + z * t - s.z
-              if (ox * ox + oz * oz < post * post && p.y + y * t < 1.78 * k) continue
+            if (t <= 0 || t >= 1) continue
+            const ox = p.x + x * t - s.x
+            const oz = p.z + z * t - s.z
+            if (ox * ox + oz * oz < s.r * s.r && p.y + y * t < s.top) {
+              hidden = true
+              break
             }
           }
-          let hidden = false
+          if (hidden) continue
           for (const { c: q, dl } of sides) {
             const dp = (px - q.pos[0]) * q.n[0] + (height - q.pos[1]) * q.n[1] + (pz - q.pos[2]) * q.n[2]
             if (dl * dp >= 0) continue

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CITIES, reopen } from './state.ts'
+import { CITIES, isScene, reopen } from './state.ts'
+import { buildRecipe, personBeside } from './engine/presets.ts'
+import { withSecond, without } from './engine/scene.ts'
 import { localDate } from './engine/sun.ts'
 
 const NOW = Date.UTC(2026, 11, 22, 12)
@@ -27,5 +29,26 @@ describe('starting cities', () => {
     expect(name.length).toBeGreaterThan(2)
     expect(Math.abs(lat)).toBeLessThan(60)
     expect(Math.abs(lon)).toBeLessThan(180)
+  })
+})
+
+describe('opening a kept set', () => {
+  // As it was written to storage before there could be two people
+  const old = JSON.parse(JSON.stringify(buildRecipe('rembrandt')))
+  it('takes one from before there could be two people', () => {
+    expect('second' in old).toBe(false)
+    expect(isScene(old)).toBe(true)
+  })
+  it('takes a second person, and turns down a damaged one', () => {
+    expect(isScene(withSecond(old, personBeside(old)))).toBe(true)
+    expect(isScene({ ...old, second: { ...old.subject, x: null } })).toBe(false)
+  })
+  it('is as it was after a second person comes and goes', () => {
+    const back = without(withSecond(old, personBeside(old)), 'second')
+    expect('second' in back).toBe(false)
+    expect(back.subject).toEqual(old.subject)
+    expect(back.lights).toEqual(old.lights)
+    expect(back.camera.x).toBeCloseTo(old.camera.x, 6)
+    expect(back.camera.z).toBeCloseTo(old.camera.z, 6)
   })
 })

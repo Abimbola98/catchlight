@@ -23,7 +23,7 @@ export function useNow(): Now {
   return useMemo(() => {
     if (last && last.scene === scene && last.plan === key) return last.now
     const outdoors = key ? outdoorLight(plan, scene.camera) : null
-    const emitters = scene.lights.map((l) => buildEmitter(l, scene.subject, scene.camera))
+    const emitters = scene.lights.map((l) => buildEmitter(l, scene, scene.camera))
     const now = { scene, emitters, outdoors, reading: readSet(scene, outdoors?.ambient ?? null, emitters) }
     last = { scene, plan: key, now }
     return now

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { type Ambient, crosses, headPoint, metered, powerFor, readSet, throughBody } from './meter.ts'
+import { type Ambient, crosses, metered, powerFor, readSet, throughBody } from './meter.ts'
 import { RECIPES, buildRecipe, lightAround, panelAround } from './presets.ts'
-import type { LightItem, PanelItem, SetScene } from './scene.ts'
+import { type LightItem, type PanelItem, type SetScene, headPoint } from './scene.ts'
 import { direction } from './vec.ts'
 
 describe('starting set-ups', () => {
@@ -92,5 +92,27 @@ describe('sun and gear together', () => {
   })
   it('leaves the pattern alone when the sun is behind them', () => {
     expect(readSet(outside([]), sun(170, 20)).key).toBeNull()
+  })
+})
+
+describe('two people', () => {
+  const one = buildRecipe('rembrandt')
+  const beside = (x: number, z = 0): SetScene => ({ ...one, second: { ...one.subject, x, z } })
+  it('leaves the first reading alone when the second is out of the way', () => {
+    const { second, gap, background, ...first } = readSet(beside(30))
+    const { second: none, gap: noGap, background: _, ...alone } = readSet(one)
+    expect(first).toEqual(alone)
+    expect([none, noGap]).toEqual([null, null])
+    expect(second!.total).toBeLessThan(first.total)
+    expect(gap).toBeGreaterThan(2)
+    expect(background).not.toBeUndefined()
+  })
+  it('lets one stand in the light of the other', () => {
+    const side = [lightAround('ad200proii', 'fresnel', -90, 2, 1.6)]
+    const shut = readSet({ ...beside(-0.6), lights: side })
+    expect(shut.lights[0].clear).toBeLessThan(0.05)
+    expect(shut.second!.lights[0].clear).toBe(1)
+    const open = readSet({ ...beside(0, -0.7), lights: side })
+    expect([open.lights[0].clear, open.second!.lights[0].clear]).toEqual([1, 1])
   })
 })

@@ -3,13 +3,13 @@
 import { type StateCreator, create } from 'zustand'
 import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
 import { type OutdoorPlan } from './engine/outdoors.ts'
-import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround } from './engine/presets.ts'
-import { type LightItem, type PanelItem, type SetScene } from './engine/scene.ts'
+import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround, personBeside } from './engine/presets.ts'
+import { type LightItem, type PanelItem, type SetScene, type Subject, type Who, middle, withSecond, without } from './engine/scene.ts'
 import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
 import { wrap180 } from './engine/vec.ts'
 import { type Entries, LONG_AGO, type Stamps, stamped, toEntries } from './sync/entries.ts'
 
-export type Selection = { kind: 'light' | 'panel'; id: string } | { kind: 'subject' | 'camera' | 'set' } | null
+export type Selection = { kind: 'light' | 'panel'; id: string } | { kind: Who | 'camera' | 'set' } | null
 export type Units = 'm' | 'ft'
 export type Stage = 'plan' | 'side' | 'set'
 
@@ -48,6 +48,8 @@ export interface AppState extends Kept {
   load: (s: SetScene) => void
   addLight: (specId: string) => void
   addPanel: (kind: string) => void
+  /** Put a second person on set, or do nothing if there are two. */
+  addPerson: () => void
   duplicate: () => void
   removeSelected: () => void
   save: (name: string) => void
@@ -162,9 +164,10 @@ function firstStamps(plan: OutdoorPlan, kit = FIRST_KIT, custom: CustomLight[] =
 export function isScene(v: unknown): v is SetScene {
   const s = v as SetScene
   const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  const person = (p: Subject) => num(p.x) && num(p.z) && num(p.tall)
   return (
     !!s && typeof s === 'object' && Array.isArray(s.lights) && Array.isArray(s.panels) && !!s.subject && !!s.camera && !!s.backdrop && !!s.room &&
-    num(s.subject.x) && num(s.subject.z) && num(s.subject.tall) && num(s.camera.x) && num(s.camera.z) && num(s.camera.aperture) && num(s.camera.focal) &&
+    person(s.subject) && (!s.second || person(s.second)) && num(s.camera.x) && num(s.camera.z) && num(s.camera.aperture) && num(s.camera.focal) &&
     s.lights.every((l) => typeof l.id === 'string' && typeof l.specId === 'string' && num(l.x) && num(l.z) && num(l.height) && num(l.power)) &&
     s.panels.every((p) => typeof p.id === 'string' && num(p.x) && num(p.z) && num(p.w) && num(p.h))
   )
@@ -181,6 +184,9 @@ setCustomLights(kept.custom ?? [])
 
 let lastKey = ''
 let lastAt = 0
+
+/** Someone who is no longer on set cannot stay selected. */
+const still = (sel: Selection, s: SetScene): Selection => (sel?.kind === 'second' && !s.second ? null : sel)
 
 export const nextTag = (lights: LightItem[]) => TAGS.find((t) => !lights.some((l) => l.tag === t)) ?? '+'
 
@@ -225,16 +231,17 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     set({ scene: next, future: [], past: same ? past : [...past.slice(-99), scene] })
   },
   undo: () => {
-    const { past, scene, future } = get()
+    const { past, scene, future, selected } = get()
     if (!past.length) return
     lastKey = ''
-    set({ scene: past[past.length - 1], past: past.slice(0, -1), future: [scene, ...future] })
+    const back = past[past.length - 1]
+    set({ scene: back, past: past.slice(0, -1), future: [scene, ...future], selected: still(selected, back) })
   },
   redo: () => {
-    const { past, scene, future } = get()
+    const { past, scene, future, selected } = get()
     if (!future.length) return
     lastKey = ''
-    set({ scene: future[0], past: [...past, scene], future: future.slice(1) })
+    set({ scene: future[0], past: [...past, scene], future: future.slice(1), selected: still(selected, future[0]) })
   },
   load: (s) => {
     get().edit(() => structuredClone(s))
@@ -245,17 +252,19 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     const { scene, edit } = get()
     if (scene.lights.length >= TAGS.length) return
     // Somewhere useful that is not already taken
+    const at = middle(scene)
     const spots: [number, number, number][] = [[-45, 1.4, 2.1], [140, 1.6, 1.8], [40, 1.4, 1.9], [-140, 1.6, 1.8], [90, 1.6, 1.8], [-90, 1.6, 1.8], [0, 1.5, 2.3], [180, 1.6, 1.2]]
     const free = spots.find(([a, d]) => {
-      const x = scene.subject.x + Math.sin((a * Math.PI) / 180) * d
-      const z = scene.subject.z + Math.cos((a * Math.PI) / 180) * d
+      const x = at.x + Math.sin((a * Math.PI) / 180) * d
+      const z = at.z + Math.cos((a * Math.PI) / 180) * d
       return scene.lights.every((l) => Math.hypot(l.x - x, l.z - z) > 0.7)
     }) ?? [20 * scene.lights.length, 1.9, 2]
     const spec = lightSpec(specId)
     const l = lightAround(specId, spec.kind === 'led' || specId === MY_LIGHT || spec.power >= 100 ? 'octa-85' : spec.own[0].id, free[0], free[1], free[2])
     l.tag = nextTag(scene.lights)
-    l.x += scene.subject.x
-    l.z += scene.subject.z
+    if (scene.second) l.aim = 'both'
+    l.x += at.x
+    l.z += at.z
     l.power = spec.kind === 'led' ? 0 : -3
     edit((s) => ({ ...s, lights: [...s.lights, l] }))
     set({ selected: { kind: 'light', id: l.id } })
@@ -263,37 +272,50 @@ export const useApp = create<AppState>()(dated((set, get) => ({
   addPanel: (kind) => {
     const { scene, edit } = get()
     if (scene.panels.length >= 8) return
+    const at = middle(scene)
     const key = scene.lights.find((l) => l.on)
-    const side = key ? -Math.sign(key.x - scene.subject.x || -1) : 1
+    const side = key ? -Math.sign(key.x - at.x || -1) : 1
     const p = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
-    p.x += scene.subject.x
-    p.z += scene.subject.z
+    p.x += at.x
+    p.z += at.z
     edit((s) => ({ ...s, panels: [...s.panels, p] }))
     set({ selected: { kind: 'panel', id: p.id } })
   },
+  addPerson: () => {
+    if (get().scene.second) return
+    get().edit((s) => withSecond(s, personBeside(s)))
+    set({ selected: { kind: 'second' } })
+  },
   duplicate: () => {
     const { selected, scene, edit } = get()
+    const over = (x: number) => 2 * middle(scene).x - x
     if (selected?.kind === 'light') {
       const l = scene.lights.find((x) => x.id === selected.id)
       if (!l || scene.lights.length >= TAGS.length) return
-      const copy = { ...l, id: newId(), tag: nextTag(scene.lights), x: 2 * scene.subject.x - l.x, yaw: wrap180(-l.yaw) }
+      const copy = { ...l, id: newId(), tag: nextTag(scene.lights), x: over(l.x), yaw: wrap180(-l.yaw) }
+      // A mirrored light looks after the other person
+      if (scene.second && copy.aim === 'subject') copy.aim = 'second'
+      else if (copy.aim === 'second') copy.aim = 'subject'
       if (Math.abs(copy.x - l.x) < 0.3) copy.x += 0.8
       edit((s) => ({ ...s, lights: [...s.lights, copy] }))
       set({ selected: { kind: 'light', id: copy.id } })
     } else if (selected?.kind === 'panel') {
       const p = scene.panels.find((x) => x.id === selected.id)
       if (!p || scene.panels.length >= 8) return
-      const copy: PanelItem = { ...p, id: newId(), x: 2 * scene.subject.x - p.x, yaw: wrap180(-p.yaw) }
+      const copy: PanelItem = { ...p, id: newId(), x: over(p.x), yaw: wrap180(-p.yaw) }
       if (Math.abs(copy.x - p.x) < 0.2) copy.x += 0.6
       edit((s) => ({ ...s, panels: [...s.panels, copy] }))
       set({ selected: { kind: 'panel', id: copy.id } })
     }
   },
   removeSelected: () => {
-    const { selected, edit } = get()
+    const { selected, scene, edit } = get()
     if (selected?.kind === 'light') edit((s) => ({ ...s, lights: s.lights.filter((l) => l.id !== selected.id) }))
     else if (selected?.kind === 'panel') edit((s) => ({ ...s, panels: s.panels.filter((p) => p.id !== selected.id) }))
-    else return
+    else if (scene.second && (selected?.kind === 'subject' || selected?.kind === 'second')) {
+      const who = selected.kind
+      edit((s) => without(s, who))
+    } else return
     set({ selected: null })
   },
 

@@ -1,7 +1,7 @@
 /** Starting set-ups. Positions and ratios are given; power settings are worked out by the meter. */
 
 import { powerFor } from './meter.ts'
-import { type CameraRig, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, bouncePose, frameSubject } from './scene.ts'
+import { type CameraRig, type Framing, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, bouncePose, frameSubject } from './scene.ts'
 import { DEG, wrap180 } from './vec.ts'
 
 let n = 0
@@ -60,6 +60,18 @@ export function panelAround(kind: string, angle: number, away: number, height?: 
   }
 }
 
+/** Someone to stand beside the first person, on the side with more room. Same pose and skin, so any difference between the two faces is the light. */
+export function personBeside({ subject: s, camera: c, lights, panels }: SetScene): Subject {
+  const lens = Math.atan2(c.x - s.x, c.z - s.z)
+  const at = (side: number) => ({ x: Math.round((s.x + side * Math.cos(lens)) * 100) / 100, z: Math.round((s.z - side * Math.sin(lens)) * 100) / 100 })
+  const room = (p: { x: number; z: number }) => Math.min(1, ...[...lights, ...panels].map((o) => Math.hypot(o.x - p.x, o.z - p.z)))
+  const [right, left] = [at(0.62), at(-0.62)]
+  return {
+    ...s, ...(room(left) > room(right) + 0.1 ? left : right), tall: s.tall > 1.7 ? 1.65 : 1.78,
+    hair: s.hair === 'long' ? 'short' : 'long', hairColor: s.hair === 'long' ? '#2a1d16' : '#5b3a24', top: '#8b5f52',
+  }
+}
+
 interface Recipe {
   id: string
   name: string
@@ -71,7 +83,7 @@ interface Recipe {
     panels?: PanelItem[]
     subject?: Partial<Subject>
     camera?: Partial<CameraRig>
-    framing?: Parameters<typeof frameSubject>[2]
+    framing?: Framing['id']
     backdrop?: Partial<SetScene['backdrop']>
   }
 }
@@ -138,7 +150,7 @@ export function buildRecipe(id: string): SetScene {
   const r = RECIPES.find((x) => x.id === id) ?? RECIPES[0]
   const b = r.build()
   const subject = { ...SUBJECT, ...b.subject }
-  const camera = frameSubject({ ...BASE_CAMERA, ...b.camera }, subject, b.framing ?? 'chest')
+  const camera = frameSubject({ ...BASE_CAMERA, ...b.camera }, { subject }, b.framing ?? 'chest')
   const scene: SetScene = {
     name: r.name, where: 'studio', lights: b.lights.map(([l]) => l), panels: b.panels ?? [], subject, camera,
     backdrop: { on: true, color: '#77777a', width: 2.72, distance: 1.9, ...b.backdrop },

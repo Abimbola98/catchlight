@@ -1,7 +1,8 @@
 /** Everything the shot card says, in words and figures. */
 
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
-import { headPoint, metered } from '../engine/meter.ts'
+import { metered } from '../engine/meter.ts'
+import { headPoint } from '../engine/scene.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'

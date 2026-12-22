@@ -5,11 +5,11 @@ import { type RGB, hexToLinear, xyToRgb } from '../engine/color.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type Shape, lightSpec, modifierFor, solidAngle } from '../engine/gear.ts'
 import { exposureScale } from '../engine/photometry.ts'
-import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents } from '../engine/scene.ts'
+import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, middle, people } from '../engine/scene.ts'
 import { type Vec3, basis, direction, dot, sub } from '../engine/vec.ts'
 import { MeshBuilder, addCamera, addLight, addPanelStand } from './gearMesh.ts'
 import type { Soup } from './bvh.ts'
-import { M, MAX_LIGHTS, MAX_PANELS } from './shaders.ts'
+import { COLORS, M, MAX_LIGHTS, MAX_PANELS, SECOND } from './shaders.ts'
 
 /** Daylight at the chosen place and time, already turned into set coordinates. */
 export interface OutdoorLight {
@@ -42,11 +42,8 @@ export interface RenderScene {
   backRun: number
   room: [number, number, number, number]
   colors: Float32Array
-  figPos: Vec3
-  figYaw: number
-  figScale: number
-  /** 0 none, 1 short, 2 long */
-  hair: number
+  /** where each person stands, first person first; hair is 0 none, 1 short, 2 long */
+  people: { pos: Vec3; yaw: number; scale: number; hair: number }[]
   outdoor: null | { dir: Vec3; blur: number; sun: RGB; sky: SkyModel; skyScale: number }
 }
 
@@ -67,20 +64,23 @@ export const SHAPE_ID: Record<Shape, number> = { rect: 0, round: 1, octa: 2, rin
 
 export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
   const c = s.camera
-  const emitters = s.lights.map((l) => buildEmitter(l, s.subject, c)).slice(0, MAX_LIGHTS)
+  const emitters = s.lights.map((l) => buildEmitter(l, s, c)).slice(0, MAX_LIGHTS)
   const flux = emitters.map((e) => e.i0 * solidAngle(e.spread) * (e.gridTan ? 0.4 : 1))
   const total = flux.reduce((a, b) => a + b, 0) || 1
 
-  const colors = new Float32Array(32 * 4)
+  const colors = new Float32Array(COLORS * 4)
   const set = (m: number, rgb: RGB, rough: number) => colors.set([...rgb, rough], m * 4)
-  set(M.skin, SKIN[s.subject.skin]?.rgb ?? SKIN[3].rgb, 0.45)
-  set(M.eye, s.subject.skin < 2 ? [0.13, 0.11, 0.075] : [0.1, 0.05, 0.026], 0.5)
-  const hair = hexToLinear(s.subject.hairColor)
-  set(M.hair, hair, 0.5)
-  set(M.brow, hair.map((v) => v * 0.85 + 0.002) as RGB, 0.6)
-  set(M.top, hexToLinear(s.subject.top), 0.75)
-  set(M.trousers, [0.018, 0.022, 0.034], 0.75)
-  set(M.shoes, [0.02, 0.018, 0.017], 0.35)
+  people(s).forEach((p, i) => {
+    const own = i * SECOND
+    set(own + M.skin, SKIN[p.skin]?.rgb ?? SKIN[3].rgb, 0.45)
+    set(own + M.eye, p.skin < 2 ? [0.13, 0.11, 0.075] : [0.1, 0.05, 0.026], 0.5)
+    const hair = hexToLinear(p.hairColor)
+    set(own + M.hair, hair, 0.5)
+    set(own + M.brow, hair.map((v) => v * 0.85 + 0.002) as RGB, 0.6)
+    set(own + M.top, hexToLinear(p.top), 0.75)
+    set(own + M.trousers, [0.018, 0.022, 0.034], 0.75)
+    set(own + M.shoes, [0.02, 0.018, 0.017], 0.35)
+  })
   set(M.metal, [0.045, 0.045, 0.048], 0.35)
   set(M.nylon, [0.014, 0.014, 0.015], 0.6)
   set(M.silver, [0.85, 0.85, 0.86], 0.35)
@@ -113,10 +113,7 @@ export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
     backRun: s.backdrop.distance + 1.3,
     room: room ? [s.room.w / 2, wallZ, wallZ + s.room.d, s.room.h] : [0, 0, 0, 0],
     colors,
-    figPos: [s.subject.x, 0, s.subject.z],
-    figYaw: s.subject.yaw,
-    figScale: s.subject.tall / 1.75,
-    hair: { none: 0, short: 1, long: 2 }[s.subject.hair],
+    people: people(s).map((p) => ({ pos: [p.x, 0, p.z], yaw: p.yaw, scale: p.tall / 1.75, hair: { none: 0, short: 1, long: 2 }[p.hair] })),
     outdoor: outdoor
       ? {
           dir: outdoor.sunDir,
@@ -136,14 +133,18 @@ export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
  */
 export function boomBase(s: SetScene, e: Emitter): [number, number] | null {
   const { camera: c, subject } = s
-  const dx = c.x - subject.x
-  const dz = c.z - subject.z
+  const at = middle(s)
+  const dx = c.x - at.x
+  const dz = c.z - at.z
   const l = Math.hypot(dx, dz) || 1
-  const px = e.pos[0] - subject.x
-  const pz = e.pos[2] - subject.z
+  const across = (x: number, z: number) => (x * dz - z * dx) / l
+  const px = e.pos[0] - at.x
+  const pz = e.pos[2] - at.z
   const along = (px * dx + pz * dz) / l
-  const side = (px * dz - pz * dx) / l
-  if (e.pos[1] < 1.7 || Math.abs(side) > 0.34 || along < -0.2 || along > l + 0.6) return null
+  const side = across(px, pz)
+  // Two people side by side fill more of the picture
+  const wide = 0.34 + Math.abs(across(subject.x - at.x, subject.z - at.z))
+  if (e.pos[1] < 1.7 || Math.abs(side) > wide || along < -0.2 || along > l + 0.6) return null
   const way = side < 0 ? -1 : 1
   const out = 1.05 * way
   return [e.pos[0] + (dz / l) * out + (dx / l) * 0.25, e.pos[2] - (dx / l) * out + (dz / l) * 0.25]
@@ -160,15 +161,16 @@ export function buildProps(s: SetScene, r: RenderScene, withCamera: boolean): So
     if (!s.panels[i].kind.startsWith('vflat')) addPanelStand(b, p.pos, direction(s.panels[i].yaw, 0), p.pos[1] - p.hh)
   }
   if (withCamera) {
-    const f = cameraFrame(s.camera, s.subject)
+    const f = cameraFrame(s.camera, middle(s))
     addCamera(b, f.pos, f.fwd, s.camera.focal)
   }
   return b.soup()
 }
 
+/** What the lens sees, focused on the face, or on the nearer of two. */
 export function photoView(s: SetScene): View {
-  const f = cameraFrame(s.camera, s.subject)
-  const focus = Math.max(0.2, dot(sub(facePoint(s.subject), f.pos), f.fwd))
+  const f = cameraFrame(s.camera, middle(s))
+  const focus = Math.max(0.2, Math.min(...people(s).map((p) => dot(sub(facePoint(p), f.pos), f.fwd))))
   return { ...f, tan: frameTangents(s.camera), lens: s.camera.focal / 1000 / (2 * s.camera.aperture), focus }
 }
 

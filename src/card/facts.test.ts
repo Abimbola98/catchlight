@@ -12,7 +12,7 @@ const plan: OutdoorPlan = { name: 'Tower Wharf', lat: 51.5072, lon: -0.0765, zon
 const day = dayLine(plan, null)
 const nowOf = (scene: SetScene): Now => {
   const outdoors = scene.where === 'outdoor' ? outdoorLight(plan, scene.camera) : null
-  const emitters = scene.lights.map((l) => buildEmitter(l, scene.subject, scene.camera))
+  const emitters = scene.lights.map((l) => buildEmitter(l, scene, scene.camera))
   return { scene, emitters, outdoors, reading: readSet(scene, outdoors?.ambient ?? null, emitters) }
 }
 const get = (cells: Cell[], label: string) => cells.find(([l]) => l === label)?.[1]

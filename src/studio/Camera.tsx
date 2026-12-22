@@ -89,7 +89,7 @@ export function CameraPanel() {
       <div className="field">
         <span className="label">Framing, by moving the camera</span>
         <div className="framing" role="group" aria-label="Framing">
-          {FRAMINGS.map((k) => <button key={k.id} type="button" className="btn small" onClick={() => edit((q) => ({ ...q, camera: frameSubject(q.camera, q.subject, k.id) }))}>{k.name}</button>)}
+          {FRAMINGS.map((k) => <button key={k.id} type="button" className="btn small" onClick={() => edit((q) => ({ ...q, camera: frameSubject(q.camera, q, k.id) }))}>{k.name}</button>)}
         </div>
       </div>
       <div className="fields three">

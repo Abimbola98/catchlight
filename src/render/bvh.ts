@@ -237,17 +237,19 @@ export interface Soup {
   tint?: Uint8Array
 }
 
+/** How many texture rows a mesh and its tree take up. */
+export const rowsNeeded = (m: Soup, b: Bvh) => ({ nodeRows: rowsFor(b.nodeCount * 4), triRows: rowsFor((m.idx.length / 3) * 4) })
+
 /** Lay a mesh and its tree out as texture rows, offset so several can share one texture. */
 export function packForGpu(m: Soup, b: Bvh, nodeRow: number, triRow: number) {
   const nodeBase = (nodeRow * TEX_WIDTH) / 4
   const triBase = (triRow * TEX_WIDTH) / 4
-  const nodeRows = rowsFor(b.nodeCount * 4)
+  const { nodeRows, triRows } = rowsNeeded(m, b)
   const nodes = new Float32Array(nodeRows * TEX_WIDTH * 4)
   nodes.set(b.nodes)
   for (let i = 0; i < b.nodeCount; i++)
     for (let s = 0; s < 2; s++) nodes[i * 16 + 12 + s] += b.nodes[i * 16 + 14 + s] > 0 ? triBase : nodeBase
   const n = m.idx.length / 3
-  const triRows = rowsFor(n * 4)
   const tris = new Float32Array(triRows * TEX_WIDTH * 4)
   const { pos, nrm, idx, tint } = m
   for (let i = 0; i < n; i++) {

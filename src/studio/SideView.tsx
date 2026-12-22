@@ -1,8 +1,8 @@
 import { type PointerEvent as RPointerEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
-import { headPoint, metered, panelCard } from '../engine/meter.ts'
+import { metered, panelCard } from '../engine/meter.ts'
 import { formatAperture } from '../engine/photometry.ts'
-import { cameraFrame, frameTangents } from '../engine/scene.ts'
+import { cameraFrame, frameTangents, headPoint, middle } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp, direction } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { formatLength } from '../ui/format.ts'
@@ -117,7 +117,7 @@ export function SideView() {
 
   const k = subject.tall / 1.75
   const head = headPoint(subject)
-  const cam = cameraFrame(camera, subject)
+  const cam = cameraFrame(camera, middle(scene))
   const cs = slice(camera.x, camera.z)
   const [, tanY] = frameTangents(camera)
   const pitch = Math.asin(clamp(cam.fwd[1], -1, 1))

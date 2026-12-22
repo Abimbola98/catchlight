@@ -4,7 +4,7 @@ import { modifierFor, lightSpec } from '../engine/gear.ts'
 import { panelCard } from '../engine/meter.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatPower } from '../engine/photometry.ts'
-import { type CameraRig, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { type CameraRig, cameraFrame, frameTangents, middle } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
 import { type Building, PAPER, type Shape, metreAt, paintPlan, toMercator, traceShadows } from '../location/buildings.ts'
@@ -173,7 +173,7 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
   }
 
   // What the lens sees
-  const frame = cameraFrame(camera, subject)
+  const frame = cameraFrame(camera, middle(s))
   const turn = Math.atan2(frame.fwd[0], frame.fwd[2])
   const wide = Math.atan(frameTangents(camera)[0])
   const eye = P(frame.pos)

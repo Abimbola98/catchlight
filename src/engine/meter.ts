@@ -1,9 +1,10 @@
-/** The light meter: what each light gives at the face, how they compare, and what the pattern is called. */
+/** The light meter: what each light gives at each face, how they compare, and what the pattern is called. */
 
+import { type Blocks, bodyOf } from './body.ts'
 import { type Emitter, buildEmitter, domeResponse, faceWeight, lightAt, samplePoint, spreadAt } from './emitter.ts'
 import { lightSpec, modifierFor } from './gear.ts'
 import { apertureFor, luxSecondsFor } from './photometry.ts'
-import { type CameraRig, EYE, type LightItem, type PanelItem, type SetScene, type Subject, cameraPos } from './scene.ts'
+import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Subject, cameraPos, headPoint, people } from './scene.ts'
 import { DEG, type Vec3, add, basis, clamp, direction, dot, len, norm, scale, sub, wrap180, yawOf } from './vec.ts'
 
 /** Sun and sky, as light recorded in one exposure. */
@@ -21,6 +22,8 @@ export interface Reading {
   id: string
   /** lux-seconds with the meter pointed at this light */
   lux: number
+  /** how much of it gets past the other person, 0 to 1 */
+  clear: number
   /** metres, front of the light to the head */
   distance: number
   /** degrees round from the nose and from the lens; positive is camera right */
@@ -31,24 +34,35 @@ export interface Reading {
   role: Role
 }
 
-export interface SetReading {
+/** What a meter finds at one face. */
+export interface FaceReading {
   lights: Reading[]
   panels: { id: string; lux: number }[]
   /** meter at the face, dome towards the lens, everything on */
   total: number
   /** the same without flash or lamps */
   ambient: number
-  /** share of the sun that gets past the gear to the face; 1 in the studio */
+  /** share of the sun that gets past the gear and the other person to the face; 1 in the studio */
   sun: number
+  /** share of the sun that gets past the other person alone */
+  sunClear: number
   key: Reading | null
   /** stops between the lit side and the shadow side of the face */
   ratio: number | null
   pattern: { name: string; detail: string } | null
-  /** light on the backdrop straight behind the head */
+}
+
+/** The first person's face, and the second's when there is one. */
+export interface SetReading extends FaceReading {
+  second: FaceReading | null
+  /** stops more light on the first face than on the second; null unless there is light on both */
+  gap: number | null
+  /** light on the backdrop straight behind the head, or behind the middle of two */
   background: number | null
 }
 
-export const headPoint = (s: Subject): Vec3 => [s.x, s.tall * EYE - 0.03, s.z]
+/** Metres towards the sun that stand for all the way there. */
+const FAR = 40
 
 /** The meter is held at the side of the head that the light strikes. */
 function meterPoint(s: Subject, towards: Vec3): Vec3 {
@@ -92,8 +106,8 @@ const SURFACE = {
   black: { albedo: 0.02, rough: 0 },
 } as const
 
-/** Light thrown on to a point by a reflector or V-flat. */
-export function bounceAt(panel: PanelItem, emitters: Emitter[], p: Vec3, ambient: Ambient | null = null): number {
+/** Light thrown on to a point by a reflector or V-flat. `inWay` is the other person, who can shade the board or stand in its bounce. */
+export function bounceAt(panel: PanelItem, emitters: Emitter[], p: Vec3, ambient: Ambient | null = null, inWay: Blocks | null = null): number {
   const c = panelCard(panel)
   const { albedo, rough } = SURFACE[panel.surface]
   const n = dot(sub(p, c.pos), c.n) >= 0 ? c.n : scale(c.n, -1)
@@ -110,7 +124,7 @@ export function bounceAt(panel: PanelItem, emitters: Emitter[], p: Vec3, ambient
     const d = Math.sqrt(d2)
     const v0 = scale(out, 1 / d)
     const nv = dot(n, v0)
-    if (nv <= 0) continue
+    if (nv <= 0 || inWay?.(p, at)) continue
     let lum = 0
     const receive = (l: Vec3, e: number) => {
       const nl = dot(n, l)
@@ -135,11 +149,12 @@ export function bounceAt(panel: PanelItem, emitters: Emitter[], p: Vec3, ambient
         const l = sub(x, at)
         const r2 = Math.max(dot(l, l), 1e-3)
         const dir = scale(l, 1 / Math.sqrt(r2))
+        if (inWay?.(at, x)) continue
         receive(dir, (e.i0 * spreadAt(e, scale(dir, -1)) * faceWeight(e, qx, qy)) / r2 / 6)
       }
     }
     if (ambient) {
-      receive(ambient.sunDir, ambient.sun)
+      if (!inWay?.(at, add(at, scale(ambient.sunDir, FAR)))) receive(ambient.sunDir, ambient.sun)
       lum += (ambient.sky * 0.5 * albedo) / Math.PI
     }
     sum += (lum * nv * area) / d2
@@ -171,8 +186,19 @@ function patternFor(key: Reading, s: Subject, c: CameraRig) {
   return { name, detail }
 }
 
+/** Places across the face, in metres sideways and up, on a sheet facing the light. */
+function facePlaces(who: Subject, towards: Vec3, at: [number, number][]): Vec3[] {
+  const k = who.tall / 1.75
+  const { right, up } = basis(towards)
+  const middle = add(headPoint(who), scale(towards, 0.1 * k))
+  return at.map(([x, y]) => add(add(middle, scale(right, x * k)), scale(up, y * k)))
+}
+const FIVE: [number, number][] = [[0, 0], [0, 0.07], [0, -0.07], [0.05, 0], [-0.05, 0]]
+/** Closer together, because the edge of a shadow across a face is what makes one of two people darker. */
+const FINE = [-0.08, -0.04, 0, 0.04, 0.08].flatMap((y) => [-0.06, -0.03, 0, 0.03, 0.06].map((x): [number, number] => [x, y])).filter(([x, y]) => Math.abs(x) + Math.abs(y) < 0.13)
+
 /** How much of the sun gets past the gear to the face, 0 to 1. */
-export function sunOnFace(s: SetScene, emitters: Emitter[], sunDir: Vec3): number {
+export function sunOnFace(s: SetScene, emitters: Emitter[], sunDir: Vec3, who = s.subject): number {
   const blocks = s.panels.map(panelCard)
   emitters.forEach((e, i) => {
     if (e.shape === 'globe') return
@@ -184,37 +210,54 @@ export function sunOnFace(s: SetScene, emitters: Emitter[], sunDir: Vec3): numbe
     blocks.push({ pos: mid, n: e.right, right: e.fwd, up: e.up, hw: depth * 0.35, hh: e.hh * 0.7, round: false })
     blocks.push({ pos: mid, n: e.up, right: e.fwd, up: e.right, hw: depth * 0.35, hh: e.hw * 0.7, round: false })
   })
-  const k = s.subject.tall / 1.75
-  const { right, up } = basis(sunDir)
-  const middle = add(headPoint(s.subject), scale(sunDir, 0.1 * k))
-  const spots: [number, number][] = [[0, 0], [0, 0.07], [0, -0.07], [0.05, 0], [-0.05, 0]]
-  const open = spots.filter(([x, y]) => {
-    const p = add(add(middle, scale(right, x * k)), scale(up, y * k))
-    const far = add(p, scale(sunDir, 40))
+  const open = facePlaces(who, sunDir, FIVE).filter((p) => {
+    const far = add(p, scale(sunDir, FAR))
     return !blocks.some((c) => crosses(c, p, far))
   })
-  return open.length / spots.length
+  return open.length / FIVE.length
 }
 
-export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = s.lights.map((l) => buildEmitter(l, s.subject, s.camera))): SetReading {
-  const head = headPoint(s.subject)
+/** How much of the sun gets past the other person to the face, 0 to 1. */
+function sunPast(who: Subject, sunDir: Vec3, inWay: Blocks): number {
+  const open = facePlaces(who, sunDir, FINE).filter((p) => !inWay(p, add(p, scale(sunDir, FAR))))
+  return open.length / FINE.length
+}
+
+/** How much of a light gets past the other person to the face, 0 to 1. */
+function lightPast(e: Emitter, who: Subject, inWay: Blocks): number {
+  let all = 0
+  let got = 0
+  for (const p of facePlaces(who, norm(sub(e.pos, headPoint(who))), FINE)) {
+    all += lightAt(e, p, 8).direct
+    got += lightAt(e, p, 8, inWay).direct
+  }
+  return all > 0 ? got / all : 1
+}
+
+/** `inWay` is the other person, when there is one. */
+function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambient | null, emitters: Emitter[]): FaceReading {
+  const head = headPoint(who)
   const cards = s.panels.map(panelCard)
-  const nose = s.subject.yaw + s.subject.headYaw
+  const nose = who.yaw + who.headYaw
   const toLens = norm(sub(cameraPos(s.camera), head))
   const lens = yawOf(toLens)
 
   const lights = emitters.map((e, i): Reading => {
-    const p = meterPoint(s.subject, e.pos)
+    const p = meterPoint(who, e.pos)
     const others = [...cards, ...emitters.filter((o) => o !== e && o.shape !== 'globe').map(cardOf)]
     const { direct } = lightAt(e, p, 24, (a, b) => others.some((c) => crosses(c, a, b)))
+    const clear = inWay && direct > 0 ? lightPast(e, who, inWay) : 1
+    const lux = direct * clear
     const to = sub(e.pos, head)
     const yaw = yawOf(to)
     return {
-      id: s.lights[i].id, lux: direct, distance: len(to), fromNose: wrap180(yaw - nose), fromLens: wrap180(yaw - lens),
-      rise: Math.asin(clamp(to[1] / (len(to) || 1), -1, 1)) * DEG, role: direct > 0 ? 'fill' : 'off',
+      id: s.lights[i].id, lux, clear, distance: len(to), fromNose: wrap180(yaw - nose), fromLens: wrap180(yaw - lens),
+      rise: Math.asin(clamp(to[1] / (len(to) || 1), -1, 1)) * DEG, role: lux > 0 ? 'fill' : 'off',
     }
   })
-  const sun = ambient && ambient.sun > 0 ? sunOnFace(s, emitters, ambient.sunDir) : 1
+  const sunny = ambient && ambient.sun > 0
+  const sunClear = sunny && inWay ? sunPast(who, ambient.sunDir, inWay) : 1
+  const sun = sunny ? sunOnFace(s, emitters, ambient.sunDir, who) * sunClear : 1
   const sunLux = ambient ? ambient.sun * sun : 0
   const strongest = Math.max(0, ...lights.map((l) => l.lux))
   for (const l of lights) {
@@ -228,13 +271,13 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
     const fromNose = wrap180(yaw - nose)
     const fromLens = wrap180(yaw - lens)
     // The sun competes for the main light like anything else that reaches the front of the face
-    if (Math.abs(fromNose) <= 100) front.push({ id: 'sun', lux: sunLux, distance: Infinity, fromNose, fromLens, rise: Math.asin(clamp(ambient.sunDir[1], -1, 1)) * DEG, role: 'fill' })
+    if (Math.abs(fromNose) <= 100) front.push({ id: 'sun', lux: sunLux, clear: sunClear, distance: Infinity, fromNose, fromLens, rise: Math.asin(clamp(ambient.sunDir[1], -1, 1)) * DEG, role: 'fill' })
   }
   const key = front.reduce<Reading | null>((a, b) => (!a || b.lux > a.lux ? b : a), null) ?? lights.reduce<Reading | null>((a, b) => (b.role === 'rim' && (!a || b.lux > a.lux) ? b : a), null)
   if (key) key.role = key.role === 'rim' ? 'rim' : 'key'
 
   const face = add(head, scale(toLens, 0.095))
-  const panels = s.panels.map((p) => ({ id: p.id, lux: bounceAt(p, emitters, face, ambient) }))
+  const panels = s.panels.map((p) => ({ id: p.id, lux: bounceAt(p, emitters, face, ambient, inWay) }))
   const dome = (dir: Vec3) => domeResponse(toLens, dir)
   let total = 0
   lights.forEach((l, i) => (total += l.lux * dome(norm(sub(emitters[i].pos, head)))))
@@ -258,26 +301,42 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
     const dark = at(cheek(-on))
     ratio = dark > 0 ? Math.min(8, Math.log2(at(cheek(on)) / dark)) : 8
   }
-
-  let background: number | null = null
-  if (s.where === 'studio' && s.backdrop.on) {
-    const cam = cameraPos(s.camera)
-    const d = sub(head, cam)
-    const t = d[2] < -1e-3 ? (-s.backdrop.distance - cam[2]) / d[2] : 0
-    if (t > 0) {
-      const p = add(cam, scale(d, t))
-      p[1] = clamp(p[1], 0.3, 2.7)
-      const all = [...cards, ...emitters.filter((o) => o.shape !== 'globe').map(cardOf)]
-      background = emitters.reduce((sum, e) => {
-        const r = lightAt(e, [p[0], p[1], p[2] + 0.02], 16, (a, b) => throughBody(s.subject, a, b) || all.some((c) => c.pos !== e.pos && crosses(c, a, b)))
-        return sum + r.direct * Math.max(0, r.dir[2])
-      }, 0)
-    }
-  }
-  return { lights, panels, total, ambient: amb, sun, key, ratio, pattern: key ? patternFor(key, s.subject, s.camera) : null, background }
+  return { lights, panels, total, ambient: amb, sun, sunClear, key, ratio, pattern: key ? patternFor(key, who, s.camera) : null }
 }
 
-/** A stand-in for the person: a ball for the head, an upright post for the body. */
+/** Light on the backdrop where the lens looks past them, with everyone's shadow on it. */
+function readBackdrop(s: SetScene, emitters: Emitter[]): number | null {
+  if (s.where !== 'studio' || !s.backdrop.on) return null
+  const all = people(s)
+  const cam = cameraPos(s.camera)
+  const heads = all.map(headPoint)
+  const d = sub(heads.length > 1 ? scale(add(heads[0], heads[1]), 0.5) : heads[0], cam)
+  const t = d[2] < -1e-3 ? (-s.backdrop.distance - cam[2]) / d[2] : 0
+  if (t <= 0) return null
+  const p = add(cam, scale(d, t))
+  p[1] = clamp(p[1], 0.3, 2.7)
+  const cards = [...s.panels.map(panelCard), ...emitters.filter((o) => o.shape !== 'globe').map(cardOf)]
+  return emitters.reduce((sum, e) => {
+    const r = lightAt(e, [p[0], p[1], p[2] + 0.02], 16, (a, b) => all.some((q) => throughBody(q, a, b)) || cards.some((c) => c.pos !== e.pos && crosses(c, a, b)))
+    return sum + r.direct * Math.max(0, r.dir[2])
+  }, 0)
+}
+
+export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = s.lights.map((l) => buildEmitter(l, s, s.camera))): SetReading {
+  const { subject, second } = s
+  const first = readFace(s, subject, second ? bodyOf(second) : null, ambient, emitters)
+  const other = second ? readFace(s, second, bodyOf(subject), ambient, emitters) : null
+  return {
+    ...first, second: other,
+    gap: other && first.total > 0 && other.total > 0 ? Math.log2(first.total / other.total) : null,
+    background: readBackdrop(s, emitters),
+  }
+}
+
+/** The faces of everyone on set, the first person's first. */
+export const faces = (r: SetReading): FaceReading[] => (r.second ? [r, r.second] : [r])
+
+/** A rougher stand-in for a person, a ball for the head on an upright post: near enough for the light on a backdrop. */
 export function throughBody(s: Subject, a: Vec3, b: Vec3): boolean {
   const k = s.tall / 1.75
   const dx = b[0] - a[0]
@@ -290,7 +349,10 @@ export function throughBody(s: Subject, a: Vec3, b: Vec3): boolean {
   return y < 1.78 * k && off < 0.095 * k
 }
 
-/** Power that puts this light at a given f-number on the face. `short` is how far full power falls below it. */
+/**
+ * Power that puts this light at a given f-number on the face it points at. With two people and a light that
+ * points at neither, that is the brighter face, so nobody is overexposed. `short` is how far full power falls below it.
+ */
 export function powerFor(s: SetScene, id: string, aperture: number): { power: number; short: number } | null {
   const i = s.lights.findIndex((l) => l.id === id)
   if (i < 0) return null
@@ -298,9 +360,10 @@ export function powerFor(s: SetScene, id: string, aperture: number): { power: nu
   const spec = lightSpec(l.specId)
   const full: LightItem = { ...l, on: true, power: 0 }
   const lights = s.lights.map((o, k) => (k === i ? full : o))
-  const r = readSet({ ...s, lights }).lights[i]
-  if (!r.lux) return null
-  const need = Math.log2(luxSecondsFor(aperture, s.camera.iso) / r.lux)
+  const [a, b = a] = faces(readSet({ ...s, lights })).map((f) => f.lights[i].lux)
+  const lux = l.aim === 'subject' ? a : l.aim === 'second' ? b : Math.max(a, b)
+  if (!lux) return null
+  const need = Math.log2(luxSecondsFor(aperture, s.camera.iso) / lux)
   return { power: Math.round(clamp(need, spec.minStops, 0) * 10) / 10, short: Math.max(0, need) }
 }
 

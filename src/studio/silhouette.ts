@@ -2,7 +2,7 @@
 
 import type { Emitter } from '../engine/emitter.ts'
 import { type Modifier, lightSpec, modifierFor } from '../engine/gear.ts'
-import { type SetScene, lightDirection } from '../engine/scene.ts'
+import { type SetScene, lightDirection, people } from '../engine/scene.ts'
 import { type Vec3, add, clamp, scale } from '../engine/vec.ts'
 import { outline } from '../render/gearMesh.ts'
 
@@ -21,11 +21,11 @@ export interface PlanFrame {
 
 /** A plan view of this size that shows everything on set. */
 export function around(s: SetScene, w: number, h: number): PlanFrame {
-  const xs = [s.subject.x, s.camera.x, ...s.panels.map((p) => p.x)]
-  const zs = [s.subject.z, s.camera.z + 0.25, ...s.panels.map((p) => p.z)]
+  const xs = [...people(s).map((p) => p.x), s.camera.x, ...s.panels.map((p) => p.x)]
+  const zs = [...people(s).map((p) => p.z), s.camera.z + 0.25, ...s.panels.map((p) => p.z)]
   for (const l of s.lights) {
     // A light stands behind its modifier, which can be deep
-    const [dx, , dz] = lightDirection(l, s.subject)
+    const [dx, , dz] = lightDirection(l, s)
     const back = modifierFor(lightSpec(l.specId), l.modifierId).depth + 0.2
     xs.push(l.x, l.x - dx * back)
     zs.push(l.z, l.z - dz * back)

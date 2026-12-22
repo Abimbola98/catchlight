@@ -1,19 +1,19 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type Subject, people } from '../engine/scene.ts'
 import { type View, assemble, buildProps, photoScale } from '../render/assemble.ts'
 import { type FigureData, type Hair, type PosedFigure, loadFigure, poseFigure } from '../render/figure.ts'
 import { type Look, PathTracer } from '../render/pathtracer.ts'
 import type { Now } from './reading.ts'
 
-/* One posed person shared by every view that draws them. */
+/* Everyone on set as last posed, shared by every view that draws them. */
 let data: FigureData | null = null
-let current: { hair: Hair; yaw: number; pitch: number; posed: PosedFigure } | null = null
+const cast: { hair: Hair; yaw: number; pitch: number; posed: PosedFigure }[] = []
 
-function posed(hair: Hair, yaw: number, pitch: number): PosedFigure | null {
-  if (!data) return null
-  if (current && current.hair === hair && current.yaw === yaw && current.pitch === pitch) return current.posed
-  const p = poseFigure(data, hair, yaw, pitch, current ?? undefined)
-  current = { hair, yaw, pitch, posed: p }
-  return p
+function posed(d: FigureData, { hair, headYaw: yaw, headPitch: pitch }: Subject, i: number): PosedFigure {
+  const last = cast[i]
+  if (last && last.hair === hair && last.yaw === yaw && last.pitch === pitch) return last.posed
+  cast[i] = { hair, yaw, pitch, posed: poseFigure(d, hair, yaw, pitch, last) }
+  return cast[i].posed
 }
 
 /* One heartbeat for every picture on the page, so they can take turns. */
@@ -103,19 +103,19 @@ export function useTracer(canvas: RefObject<HTMLCanvasElement | null>, now: Now,
   }, [canvas])
 
   const s = now.scene
-  const { hair, headYaw, headPitch } = s.subject
+  const poses = people(s).map((p) => `${p.hair} ${p.headYaw} ${p.headPitch}`).join()
   useEffect(() => {
     const id = requestAnimationFrame(() => {
-      if (loaded) tracer.current?.setFigure(posed(hair, headYaw, headPitch))
+      if (loaded) tracer.current?.setFigures(people(s).map((p, i) => posed(data!, p, i)))
     })
     return () => cancelAnimationFrame(id)
-  }, [loaded, hair, headYaw, headPitch])
+  }, [loaded, poses]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { lights, panels, subject, camera } = s
+  const { lights, panels, subject, second, camera } = s
   const { x, z, height, aimHeight, focal } = camera
   useEffect(() => {
     tracer.current?.setProps(buildProps(s, assemble(s, now.outdoors), o.rig))
-  }, [lights, panels, subject, x, z, height, aimHeight, focal, o.rig]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lights, panels, subject, second, x, z, height, aimHeight, focal, o.rig]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const v = o.view
   useEffect(() => {
