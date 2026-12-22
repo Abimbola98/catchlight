@@ -8,7 +8,17 @@ https://catchlight-studio.vercel.app
 
 Only you can open it. It asks you to sign in to Vercel once on each device.
 
-Your sets, kit and places are kept in the browser you use, not on the website, so a phone and a computer each have their own. To move a set, use **Save to a file** in the set-up menu, then **Open a file** on the other device.
+Your saved sets, kit, the lights you typed in and your outdoor plan are the same on every device you sign in on. A change shows on the others when you open or come back to the app there. If two devices change the same thing, the later change stays. The set you are working on stays on that device until you save it.
+
+Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. Maps need a connection.
+
+This needs a private store, which you add once:
+
+1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Storage**, **Blob**.
+2. Choose **Private** and a region near you, such as London, then **Create**. Neither can be changed later.
+3. Under **Deployments**, choose **Redeploy** on the newest one, so the website learns about the store.
+
+The set-up menu then says "Your set-ups are shared with your other devices." If it still says "in this browser only", check that **Enable access to System Environment Variables** is ticked under **Environment Variables**. Until there is a store, each browser keeps its own sets, and **Save to a file** and **Open a file** move them.
 
 ## Set
 
@@ -48,10 +58,11 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 
 ## What goes over the internet
 
-The Set side works offline. These are contacted only when you use them:
+Your own store is contacted when you open the app, come back to it or change something. The others are contacted only when you use them:
 
 | Service | When | What it gets |
 | --- | --- | --- |
+| Your private store on Vercel | the app is open | your saved sets, kit, the lights you typed in and your outdoor plan, never your Google key |
 | OpenFreeMap | Location is open, or the set is outdoors | the map area you look at |
 | Nominatim (OpenStreetMap) | you search for a place | the words you typed |
 | Open-Meteo | you press Forecast | the pin's position and date |
