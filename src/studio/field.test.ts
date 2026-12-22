@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import { buildEmitter, lightAt } from '../engine/emitter.ts'
+import { headPoint, panelCard } from '../engine/meter.ts'
+import { buildRecipe, lightAround, panelAround } from '../engine/presets.ts'
+import { contour, lightField } from './field.ts'
+
+const base = buildRecipe('rembrandt')
+const grid = { x0: -2, z0: -2, step: 0.25, nx: 17, nz: 17 }
+
+describe('light map', () => {
+  it.each(['octa-85', 'box-30x120', 'dish-55', 'fresnel', 'reflector', 'bare', 'shoot-105', 'snoot'])('matches the meter for %s', (mod) => {
+    const l = lightAround('ad200proii', mod, -50, 1.6, 2, { grid: true })
+    const e = buildEmitter(l, base.subject, base.camera)
+    const f = lightField([e], [], { ...base.subject, x: 50 }, 1.6, grid, 6)
+    const pairs = [[8, 8], [12, 6], [6, 4], [10, 10], [7, 9], [9, 7]].map(([i, j]) => ({
+      want: lightAt(e, [-2 + i * 0.25, 1.6, -2 + j * 0.25], 32).direct,
+      got: f.lux[j * 17 + i],
+    }))
+    // Leave out the last sliver of a honeycomb's beam, where a degree is worth several stops
+    const usable = pairs.filter((p) => p.want > Math.max(...pairs.map((q) => q.want)) / 16)
+    expect(usable.length).toBeGreaterThan(1)
+    for (const p of usable) expect(Math.abs(Math.log2(p.got / p.want))).toBeLessThan(0.25)
+  })
+  it('puts a shadow behind the person and behind a board', () => {
+    const l = lightAround('ad200proii', 'fresnel', 0, 1.8, 1.61)
+    const e = buildEmitter(l, base.subject, base.camera)
+    const fine = { x0: -1, z0: -1.5, step: 0.05, nx: 41, nz: 61 }
+    const at = (f: { lux: Float32Array }, x: number, z: number) => f.lux[Math.round((z + 1.5) / 0.05) * 41 + Math.round((x + 1) / 0.05)]
+    const open = lightField([e], [], base.subject, headPoint(base.subject)[1], fine)
+    expect(at(open, 0, -0.5)).toBe(0)
+    expect(at(open, 0, 0.5)).toBeGreaterThan(0)
+    const flag = panelCard(panelAround('flag', 0, 1, 1.6))
+    expect(at(lightField([e], [flag], base.subject, 1.6, fine), 0, 0.5)).toBe(0)
+  })
+  it('draws the contour where the level is', () => {
+    const l = lightAround('ad200proii', 'bare', 0, 0, 1.6)
+    const e = buildEmitter(l, base.subject, base.camera)
+    const f = lightField([e], [], { ...base.subject, x: 50 }, 1.6, { x0: -2, z0: -2, step: 0.05, nx: 81, nz: 81 })
+    const lines = contour(f, e.i0) // one metre from the bulb
+    const r = lines.flat().map(([x, z]) => Math.hypot(x, z))
+    expect(r.length).toBeGreaterThan(50)
+    expect(Math.min(...r)).toBeGreaterThan(0.97)
+    expect(Math.max(...r)).toBeLessThan(1.03)
+  })
+  it('is quick enough to follow a drag', () => {
+    const es = base.lights.map((x) => buildEmitter(x, base.subject, base.camera))
+    const t = performance.now()
+    lightField(es, [], base.subject, 1.6, { x0: -3, z0: -3, step: 0.04, nx: 150, nz: 170 })
+    expect(performance.now() - t).toBeLessThan(120)
+  })
+})

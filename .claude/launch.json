@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "catchlight", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5178, "autoPort": true }
+  ]
+}

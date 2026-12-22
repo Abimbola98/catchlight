@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest'
+import { CITIES, reopen } from './state.ts'
+import { localDate } from './engine/sun.ts'
+
+const NOW = Date.UTC(2026, 11, 22, 12)
+const plan = { name: 'Brockwell Park', lat: 51.4505, lon: -0.1064, zone: 'Europe/London', date: '2027-03-06', minutes: 990, heading: 210, sky: 'hazy', ground: 'grass', shade: 'open', mapShade: true }
+
+describe('opening a kept plan', () => {
+  it('leaves a coming shoot alone', () => expect(reopen(plan, NOW)).toEqual({ ...plan, mapShade: null }))
+  it('moves a day that has passed to today, by the clock where the shoot is', () => {
+    expect(reopen({ ...plan, date: '2026-12-01' }, NOW)!.date).toBe('2026-12-22')
+    expect(reopen({ ...plan, date: '2026-12-22', zone: 'Pacific/Auckland' }, NOW)!.date).toBe('2026-12-23')
+    expect(reopen({ ...plan, date: '2026-12-01' }, NOW)!.minutes).toBe(990)
+  })
+  it('takes a pin out of the river', () => {
+    const [, lat, lon] = CITIES['Europe/London']
+    expect(reopen({ ...plan, name: 'London', lat: 51.5071, lon: -0.077 }, NOW)).toMatchObject({ name: 'London', lat, lon })
+  })
+  it('turns down damaged plans', () => {
+    for (const bad of [undefined, null, 7, {}, { ...plan, lat: null }, { ...plan, lat: 120 }, { ...plan, date: 'soon' }, { ...plan, zone: 'Mars/Base' }, { ...plan, minutes: Number.NaN }]) expect(reopen(bad, NOW)).toBeNull()
+  })
+})
+
+describe('starting cities', () => {
+  it.each(Object.entries(CITIES))('%s is a real time zone with a pin on the earth', (zone, [name, lat, lon]) => {
+    expect(localDate(NOW, zone)).toMatch(/^2026-12-2[23]$/)
+    expect(name.length).toBeGreaterThan(2)
+    expect(Math.abs(lat)).toBeLessThan(60)
+    expect(Math.abs(lon)).toBeLessThan(180)
+  })
+})

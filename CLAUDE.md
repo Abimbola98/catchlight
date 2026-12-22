@@ -1,0 +1,47 @@
+# Catchlight
+
+A photographer's planner: lay out a lighting set or an outdoor shoot and see the picture before setting up. The owner has two Godox AD200 Pro IIs, so those are on set by default. README.md explains the app from their side.
+
+Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deploys `main`, and gives each pull request a test link.
+
+## Working here
+
+- One improvement per chat, on its own branch from `main`, finished with a pull request. Merging updates the live site, so merge only when the owner asks.
+- A new worktree needs `npm ci` first.
+- Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
+- Look at the result in a browser, on both Set and Location, and at phone width (390 px).
+- The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks.
+- Write for a photographer in plain words. The subject is "they".
+
+## Where things are
+
+- `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, exposure, sun and sky.
+- `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
+- `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
+- `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
+- `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
+
+Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
+
+## Rules that keep it honest
+
+- Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together.
+- A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
+- Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
+- Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
+- The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
+- Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
+
+## Traps
+
+- Shaders have to work in Safari as well as Chrome. Safari painted a black band over the mouth because `pow` was given a negative number. Never swap `smoothstep`'s edges, and square by multiplying. `shaders.test.ts` catches the usual cases.
+- `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
+- The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
+- Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
+
+## Known limits
+
+- One standing adult subject, with a turnable head.
+- Shade ignores trees, hills and awnings.
+- Google's city has only been tested against a stand-in server, never with a real key.
+- Sets do not sync between devices.

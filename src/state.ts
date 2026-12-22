@@ -1,0 +1,314 @@
+/** Everything the app remembers: the set, undo history, saved set-ups, the user's kit and the outdoor plan. */
+
+import { create } from 'zustand'
+import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
+import { type OutdoorPlan } from './engine/outdoors.ts'
+import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround } from './engine/presets.ts'
+import { type LightItem, type PanelItem, type SetScene } from './engine/scene.ts'
+import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
+import { wrap180 } from './engine/vec.ts'
+
+export type Selection = { kind: 'light' | 'panel'; id: string } | { kind: 'subject' | 'camera' | 'set' } | null
+export type Units = 'm' | 'ft'
+export type Stage = 'plan' | 'side' | 'set'
+
+export interface SavedSetup {
+  id: string
+  name: string
+  at: number
+  scene: SetScene
+}
+
+interface Kept {
+  scene: SetScene
+  plan: OutdoorPlan
+  saved: SavedSetup[]
+  /** how many of each light the user owns */
+  kit: Record<string, number>
+  custom: CustomLight[]
+  units: Units
+}
+
+export interface AppState extends Kept {
+  mode: 'studio' | 'location'
+  stage: Stage
+  selected: Selection
+  past: SetScene[]
+  future: SetScene[]
+  setMode: (m: AppState['mode']) => void
+  setStage: (s: Stage) => void
+  select: (s: Selection) => void
+  /** Change the set. Edits sharing a `key` in quick succession count as one step for undo. */
+  edit: (fn: (s: SetScene) => SetScene, key?: string) => void
+  undo: () => void
+  redo: () => void
+  load: (s: SetScene) => void
+  addLight: (specId: string) => void
+  addPanel: (kind: string) => void
+  duplicate: () => void
+  removeSelected: () => void
+  save: (name: string) => void
+  forget: (id: string) => void
+  own: (specId: string, count: number) => void
+  addCustom: (c: CustomLight) => void
+  removeCustom: (id: string) => void
+  setUnits: (u: Units) => void
+  setPlan: (p: Partial<OutdoorPlan>) => void
+}
+
+/** Tells whether buildings hide the sun from the pin; the map supplies this once it has the buildings. */
+let findShade: ((p: OutdoorPlan) => boolean | null) | null = null
+export function setShadeFinder(f: typeof findShade) {
+  findShade = f
+  const s = useApp.getState()
+  const mapShade = f?.(s.plan) ?? null
+  if (mapShade !== s.plan.mapShade) useApp.setState({ plan: { ...s.plan, mapShade } })
+}
+
+/** A city per time zone, so the map opens somewhere sensible without asking where the user is. */
+export const CITIES: Record<string, [name: string, lat: number, lon: number]> = {
+  'Europe/London': ['London', 51.5072, -0.0765],
+  'Europe/Dublin': ['Dublin', 53.3382, -6.2591],
+  'Europe/Paris': ['Paris', 48.8634, 2.3275],
+  'Europe/Berlin': ['Berlin', 52.5186, 13.3730],
+  'Europe/Madrid': ['Madrid', 40.4154, -3.7074],
+  'Europe/Rome': ['Rome', 41.9107, 12.4767],
+  'Europe/Amsterdam': ['Amsterdam', 52.3573, 4.8828],
+  'Europe/Lisbon': ['Lisbon', 38.7072, -9.1372],
+  'Europe/Stockholm': ['Stockholm', 59.3313, 18.0716],
+  'Europe/Athens': ['Athens', 37.9755, 23.7348],
+  'Africa/Lagos': ['Lagos', 6.4474, 3.4023],
+  'Africa/Accra': ['Accra', 5.5471, -0.1925],
+  'Africa/Nairobi': ['Nairobi', -1.2897, 36.8166],
+  'Africa/Johannesburg': ['Johannesburg', -26.2023, 28.0315],
+  'America/New_York': ['New York', 40.7024, -73.9962],
+  'America/Toronto': ['Toronto', 43.6374, -79.3880],
+  'America/Chicago': ['Chicago', 41.8826, -87.6226],
+  'America/Denver': ['Denver', 39.7390, -104.9877],
+  'America/Los_Angeles': ['Los Angeles', 34.0560, -118.2465],
+  'America/Sao_Paulo': ['São Paulo', -23.5874, -46.6576],
+  'Asia/Dubai': ['Dubai', 25.1930, 55.2768],
+  'Asia/Kolkata': ['Mumbai', 18.9225, 72.8341],
+  'Asia/Singapore': ['Singapore', 1.2868, 103.8545],
+  'Asia/Tokyo': ['Tokyo', 35.6700, 139.6950],
+  'Australia/Sydney': ['Sydney', -33.8587, 151.2140],
+  'Pacific/Auckland': ['Auckland', -36.8590, 174.7750],
+}
+
+function firstPlan(): OutdoorPlan {
+  let zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/London'
+  if (!CITIES[zone]) {
+    // Same clock, nearest listed city; otherwise London
+    const now = Date.now()
+    zone = Object.keys(CITIES).find((z) => zoneOffset(now, z) === zoneOffset(now, zone)) ?? 'Europe/London'
+  }
+  const [name, lat, lon] = CITIES[zone]
+  const date = localDate(Date.now(), zone)
+  const start = zonedTime(date, 0, zone)
+  const day = sunDay({ lat, lon }, start, start + 86400000)
+  const minutes = day.sunset ? Math.round((day.sunset - start) / 60000 / 5) * 5 - 60 : 15 * 60
+  return { name, lat, lon, zone, date, minutes, heading: 300, sky: 'clear', ground: 'paving', shade: 'auto', mapShade: null }
+}
+
+/** Spots the app used to open on that turned out to be in the river or beside a wall. */
+const RETIRED: Record<string, string> = { '51.5055,-0.0754': 'Europe/London', '51.5049,-0.0778': 'Europe/London', '51.5071,-0.077': 'Europe/London', '25.1955,55.275': 'Asia/Dubai' }
+
+/** A kept plan made ready to open again: days that have passed become today. Null if it is damaged. */
+export function reopen(v: unknown, now = Date.now()): OutdoorPlan | null {
+  const p = v as OutdoorPlan
+  const within = (x: unknown, most: number) => typeof x === 'number' && Math.abs(x) <= most
+  if (!p || typeof p !== 'object' || typeof p.name !== 'string' || !within(p.lat, 90) || !within(p.lon, 180) || !within(p.minutes, 1440) || !within(p.heading, 360) || !/^\d{4}-\d\d-\d\d$/.test(p.date)) return null
+  try {
+    const today = localDate(now, p.zone)
+    const [, lat, lon] = CITIES[RETIRED[`${p.lat},${p.lon}`]] ?? [p.name, p.lat, p.lon]
+    return { ...firstPlan(), ...p, lat, lon, date: p.date < today ? today : p.date, mapShade: null }
+  } catch {
+    return null // a time zone this browser does not know
+  }
+}
+
+const KEY = 'catchlight:1'
+
+function restore(): Partial<Kept> {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (!raw) return {}
+    const k = JSON.parse(raw) as Partial<Kept>
+    if (k.scene && !isScene(k.scene)) delete k.scene
+    k.saved = (k.saved ?? []).filter((s) => isScene(s.scene))
+    k.plan = reopen(k.plan) ?? firstPlan()
+    return k
+  } catch {
+    return {}
+  }
+}
+
+/** Enough of a check to keep a damaged or foreign file from breaking the app. */
+export function isScene(v: unknown): v is SetScene {
+  const s = v as SetScene
+  const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  return (
+    !!s && typeof s === 'object' && Array.isArray(s.lights) && Array.isArray(s.panels) && !!s.subject && !!s.camera && !!s.backdrop && !!s.room &&
+    num(s.subject.x) && num(s.subject.z) && num(s.subject.tall) && num(s.camera.x) && num(s.camera.z) && num(s.camera.aperture) && num(s.camera.focal) &&
+    s.lights.every((l) => typeof l.id === 'string' && typeof l.specId === 'string' && num(l.x) && num(l.z) && num(l.height) && num(l.power)) &&
+    s.panels.every((p) => typeof p.id === 'string' && num(p.x) && num(p.z) && num(p.w) && num(p.h))
+  )
+}
+
+const kept = restore()
+setCustomLights(kept.custom ?? [])
+
+let lastKey = ''
+let lastAt = 0
+
+export const nextTag = (lights: LightItem[]) => TAGS.find((t) => !lights.some((l) => l.tag === t)) ?? '+'
+
+export const useApp = create<AppState>()((set, get) => ({
+  scene: buildRecipe('rembrandt'),
+  plan: firstPlan(),
+  saved: [],
+  kit: { [MY_LIGHT]: 2 },
+  custom: [],
+  units: 'm',
+  ...kept,
+  mode: 'studio',
+  stage: 'plan',
+  selected: null,
+  past: [],
+  future: [],
+
+  setMode: (mode) => set({ mode }),
+  setStage: (stage) => set({ stage }),
+  select: (selected) => set({ selected }),
+
+  edit: (fn, key) => {
+    const { scene, past } = get()
+    const next = fn(scene)
+    if (next === scene) return
+    const now = Date.now()
+    const same = !!key && key === lastKey && now - lastAt < 900
+    lastKey = key ?? ''
+    lastAt = now
+    set({ scene: next, future: [], past: same ? past : [...past.slice(-99), scene] })
+  },
+  undo: () => {
+    const { past, scene, future } = get()
+    if (!past.length) return
+    lastKey = ''
+    set({ scene: past[past.length - 1], past: past.slice(0, -1), future: [scene, ...future] })
+  },
+  redo: () => {
+    const { past, scene, future } = get()
+    if (!future.length) return
+    lastKey = ''
+    set({ scene: future[0], past: [...past, scene], future: future.slice(1) })
+  },
+  load: (s) => {
+    get().edit(() => structuredClone(s))
+    set({ selected: null })
+  },
+
+  addLight: (specId) => {
+    const { scene, edit } = get()
+    if (scene.lights.length >= TAGS.length) return
+    // Somewhere useful that is not already taken
+    const spots: [number, number, number][] = [[-45, 1.4, 2.1], [140, 1.6, 1.8], [40, 1.4, 1.9], [-140, 1.6, 1.8], [90, 1.6, 1.8], [-90, 1.6, 1.8], [0, 1.5, 2.3], [180, 1.6, 1.2]]
+    const free = spots.find(([a, d]) => {
+      const x = scene.subject.x + Math.sin((a * Math.PI) / 180) * d
+      const z = scene.subject.z + Math.cos((a * Math.PI) / 180) * d
+      return scene.lights.every((l) => Math.hypot(l.x - x, l.z - z) > 0.7)
+    }) ?? [20 * scene.lights.length, 1.9, 2]
+    const spec = lightSpec(specId)
+    const l = lightAround(specId, spec.kind === 'led' || specId === MY_LIGHT || spec.power >= 100 ? 'octa-85' : spec.own[0].id, free[0], free[1], free[2])
+    l.tag = nextTag(scene.lights)
+    l.x += scene.subject.x
+    l.z += scene.subject.z
+    l.power = spec.kind === 'led' ? 0 : -3
+    edit((s) => ({ ...s, lights: [...s.lights, l] }))
+    set({ selected: { kind: 'light', id: l.id } })
+  },
+  addPanel: (kind) => {
+    const { scene, edit } = get()
+    if (scene.panels.length >= 8) return
+    const key = scene.lights.find((l) => l.on)
+    const side = key ? -Math.sign(key.x - scene.subject.x || -1) : 1
+    const p = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
+    p.x += scene.subject.x
+    p.z += scene.subject.z
+    edit((s) => ({ ...s, panels: [...s.panels, p] }))
+    set({ selected: { kind: 'panel', id: p.id } })
+  },
+  duplicate: () => {
+    const { selected, scene, edit } = get()
+    if (selected?.kind === 'light') {
+      const l = scene.lights.find((x) => x.id === selected.id)
+      if (!l || scene.lights.length >= TAGS.length) return
+      const copy = { ...l, id: newId(), tag: nextTag(scene.lights), x: 2 * scene.subject.x - l.x, yaw: wrap180(-l.yaw) }
+      if (Math.abs(copy.x - l.x) < 0.3) copy.x += 0.8
+      edit((s) => ({ ...s, lights: [...s.lights, copy] }))
+      set({ selected: { kind: 'light', id: copy.id } })
+    } else if (selected?.kind === 'panel') {
+      const p = scene.panels.find((x) => x.id === selected.id)
+      if (!p || scene.panels.length >= 8) return
+      const copy: PanelItem = { ...p, id: newId(), x: 2 * scene.subject.x - p.x, yaw: wrap180(-p.yaw) }
+      if (Math.abs(copy.x - p.x) < 0.2) copy.x += 0.6
+      edit((s) => ({ ...s, panels: [...s.panels, copy] }))
+      set({ selected: { kind: 'panel', id: copy.id } })
+    }
+  },
+  removeSelected: () => {
+    const { selected, edit } = get()
+    if (selected?.kind === 'light') edit((s) => ({ ...s, lights: s.lights.filter((l) => l.id !== selected.id) }))
+    else if (selected?.kind === 'panel') edit((s) => ({ ...s, panels: s.panels.filter((p) => p.id !== selected.id) }))
+    else return
+    set({ selected: null })
+  },
+
+  save: (name) => {
+    const { scene, saved } = get()
+    const named = { ...structuredClone(scene), name }
+    const old = saved.find((s) => s.name.toLowerCase() === name.toLowerCase())
+    const entry = { id: old?.id ?? newId(), name, at: Date.now(), scene: named }
+    set({ saved: [entry, ...saved.filter((s) => s !== old)], scene: named })
+  },
+  forget: (id) => set({ saved: get().saved.filter((s) => s.id !== id) }),
+  own: (specId, count) => {
+    const kit = { ...get().kit }
+    if (count > 0) kit[specId] = count
+    else delete kit[specId]
+    set({ kit })
+  },
+  addCustom: (c) => {
+    const custom = [...get().custom, c]
+    setCustomLights(custom)
+    set({ custom, kit: { ...get().kit, [c.id]: 1 } })
+  },
+  removeCustom: (id) => {
+    const custom = get().custom.filter((c) => c.id !== id)
+    setCustomLights(custom)
+    const kit = { ...get().kit }
+    delete kit[id]
+    set({ custom, kit })
+  },
+  setUnits: (units) => set({ units }),
+  setPlan: (p) => {
+    const plan = { ...get().plan, ...p }
+    // A new place, day or time makes the last shade answer out of date
+    if ('lat' in p || 'lon' in p || 'date' in p || 'minutes' in p) plan.mapShade = findShade?.(plan) ?? null
+    set({ plan })
+  },
+}))
+
+let timer = 0
+useApp.subscribe((s, old) => {
+  if (s.scene === old.scene && s.plan === old.plan && s.saved === old.saved && s.kit === old.kit && s.custom === old.custom && s.units === old.units) return
+  clearTimeout(timer)
+  timer = window.setTimeout(() => {
+    const k: Kept = { scene: s.scene, plan: s.plan, saved: s.saved, kit: s.kit, custom: s.custom, units: s.units }
+    try {
+      localStorage.setItem(KEY, JSON.stringify(k))
+    } catch {
+      // Storage full or blocked: the app still works, it just will not remember
+    }
+  }, 300)
+})

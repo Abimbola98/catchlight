@@ -1,0 +1,80 @@
+/** Flat outlines of the gear, taken from the same 3D shapes the renderer uses. */
+
+import type { Emitter } from '../engine/emitter.ts'
+import { type Modifier, lightSpec, modifierFor } from '../engine/gear.ts'
+import { type SetScene, lightDirection } from '../engine/scene.ts'
+import { type Vec3, add, clamp, scale } from '../engine/vec.ts'
+import { outline } from '../render/gearMesh.ts'
+
+export type P2 = [number, number]
+
+/** The person from above, in metres, facing down the page. */
+export const SHOULDERS = 'M-.245 -.02C-.245 -.12 -.15 -.125 0 -.115S.245 -.12 .245 -.02 .17 .085 0 .1 -.245 .08 -.245 -.02Z'
+export const NOSE = 'M-.018 .108L0 .135L.018 .108Z'
+
+export interface PlanFrame {
+  cx: number
+  cz: number
+  /** pixels per metre */
+  k: number
+}
+
+/** A plan view of this size that shows everything on set. */
+export function around(s: SetScene, w: number, h: number): PlanFrame {
+  const xs = [s.subject.x, s.camera.x, ...s.panels.map((p) => p.x)]
+  const zs = [s.subject.z, s.camera.z + 0.25, ...s.panels.map((p) => p.z)]
+  for (const l of s.lights) {
+    // A light stands behind its modifier, which can be deep
+    const [dx, , dz] = lightDirection(l, s.subject)
+    const back = modifierFor(lightSpec(l.specId), l.modifierId).depth + 0.2
+    xs.push(l.x, l.x - dx * back)
+    zs.push(l.z, l.z - dz * back)
+  }
+  if (s.where === 'studio' && s.backdrop.on) {
+    zs.push(-s.backdrop.distance)
+    xs.push(-s.backdrop.width / 2, s.backdrop.width / 2)
+  }
+  const pad = 0.5
+  const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, z0 = Math.min(...zs) - pad * 0.7, z1 = Math.max(...zs) + pad * 0.7
+  return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, k: clamp(Math.min(w / (x1 - x0), h / (z1 - z0)), 25, 260) }
+}
+
+/** Smallest outline that contains all the points. */
+export function hull(points: P2[]): P2[] {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  if (p.length < 3) return p
+  const turn = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const half = (list: P2[]) => {
+    const h: P2[] = []
+    for (const q of list) {
+      while (h.length > 1 && turn(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop()
+      h.push(q)
+    }
+    h.pop()
+    return h
+  }
+  return [...half(p), ...half(p.reverse())]
+}
+
+const ball = (c: Vec3, r: number): Vec3[] =>
+  Array.from({ length: 48 }, (_, i) => {
+    const t = ((i % 24) / 24) * 2 * Math.PI
+    return i < 24 ? [c[0] + r * Math.cos(t), c[1], c[2] + r * Math.sin(t)] : [c[0] + r * Math.cos(t) * 0.7, c[1] + r * Math.sin(t), c[2] + r * Math.cos(t) * 0.7]
+  })
+
+export function gearPoints(e: Emitter, mod: Modifier): { face: Vec3[]; shell: Vec3[]; head: Vec3[] } {
+  const at = (f: number, r = 0, u = 0): Vec3 => add(add(add(e.pos, scale(e.fwd, f)), scale(e.right, r)), scale(e.up, u))
+  const block = (from: number, to: number, w: number, h: number) => [from, to].flatMap((f) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => at(f, x * w, y * h)))
+  if (e.shape === 'globe') {
+    const r = Math.max(e.hw, 0.035)
+    return { face: ball(e.pos, r), shell: ball(e.pos, r), head: block(-r, -r - 0.2, 0.045, 0.04) }
+  }
+  const face = outline(e.shape, e.pos, e.right, e.up, Math.max(e.hw, 0.04), Math.max(e.hh, 0.03))
+  const deep = mod.depth
+  if (mod.look === 'umbrella-back') return { face, shell: [...face, at(-deep, 0.08, 0), at(-deep, -0.08, 0), at(-deep, 0, 0.08), at(-deep, 0, -0.08)], head: block(0.36, 0.55, 0.045, 0.04) }
+  if (mod.look === 'umbrella') return { face, shell: [...face, at(0.03)], head: block(-0.42, -0.6, 0.045, 0.04) }
+  const tail = outline(mod.look === 'softbox' ? e.shape : 'round', at(-deep), e.right, e.up, 0.075, 0.075)
+  return { face, shell: [...face, ...tail], head: block(-deep, -deep - 0.18, 0.045, 0.04) }
+}
+
+export const path = (points: P2[], close = true) => (points.length ? `M${points.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join('L')}${close ? 'Z' : ''}` : '')

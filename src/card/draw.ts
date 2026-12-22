@@ -1,0 +1,413 @@
+/** Draws the shot card: one tall picture on white, so that it prints well and can be read in the sun. */
+
+import { modifierFor, lightSpec } from '../engine/gear.ts'
+import { panelCard } from '../engine/meter.ts'
+import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
+import { formatPower } from '../engine/photometry.ts'
+import { type CameraRig, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { sunPosition } from '../engine/sun.ts'
+import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
+import { type Building, PAPER, type Shape, metreAt, paintPlan, toMercator, traceShadows } from '../location/buildings.ts'
+import { clock } from '../location/spot.ts'
+import type { Units } from '../state.ts'
+import { type Now, tagColor } from '../studio/reading.ts'
+import { NOSE, type P2, SHOULDERS, around, gearPoints, hull } from '../studio/silhouette.ts'
+import { formatLength } from '../ui/format.ts'
+import type { CardText, Cell } from './facts.ts'
+
+const W = 1500
+const M = 72
+const IN = W - 2 * M
+const GAP = 36
+const INK = '#151515'
+const SOFT = '#5c5c58'
+const RULE = '#d6d6d1'
+const FLOOR = '#f0f0ec'
+const SUN = '#f2a900'
+
+export const FACES = ['400 26px Barlow', '500 26px Barlow', '600 26px Barlow', '500 26px "Barlow Semi Condensed"', '600 26px "Barlow Semi Condensed"']
+const text = (px: number, weight = 400) => `${weight} ${px}px Barlow, system-ui, sans-serif`
+const figures = (px: number, weight = 600) => `${weight} ${px}px "Barlow Semi Condensed", Barlow, system-ui, sans-serif`
+
+type G = CanvasRenderingContext2D
+interface Box { x: number; y: number; w: number; h: number }
+/** The neighbourhood, for the site plan. */
+export interface Site { buildings: Building[]; shapes: Shape[] }
+
+/** Writes one line, cut short with … when it does not fit. */
+function say(g: G, words: string, x: number, y: number, font: string, fill = INK, room = Infinity, align: CanvasTextAlign = 'left') {
+  g.font = font
+  g.fillStyle = fill
+  g.textAlign = align
+  let t = words
+  while (t.length > 2 && g.measureText(t).width > room) t = `${t.slice(0, -2).trimEnd()}…`
+  g.fillText(t, x, y)
+}
+
+function lines(g: G, words: string, font: string, room: number): string[] {
+  g.font = font
+  const out: string[] = []
+  for (const w of words.split(' ')) {
+    const longer = out.length ? `${out[out.length - 1]} ${w}` : w
+    if (out.length && g.measureText(longer).width <= room) out[out.length - 1] = longer
+    else out.push(w)
+  }
+  return out
+}
+
+/** Writes as many lines as it takes and returns where the next thing can go. */
+function wrap(g: G, words: string, x: number, y: number, px: number, room: number, fill = SOFT, weight = 400): number {
+  for (const l of words ? lines(g, words, text(px, weight), room) : []) {
+    say(g, l, x, y + px, text(px, weight), fill, room)
+    y += px * 1.32
+  }
+  return y
+}
+
+function framed(g: G, b: Box, draw: () => void) {
+  g.save()
+  g.beginPath()
+  g.roundRect(b.x, b.y, b.w, b.h, 10)
+  g.clip()
+  draw()
+  g.restore()
+}
+
+function shape(g: G, pts: P2[], fill?: string, stroke?: string, width = 2) {
+  g.beginPath()
+  pts.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)))
+  g.closePath()
+  if (fill) { g.fillStyle = fill; g.fill() }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = width; g.lineJoin = 'round'; g.stroke() }
+}
+
+function line(g: G, a: P2, b: P2, stroke: string, width = 2, dash: number[] = []) {
+  g.beginPath()
+  g.moveTo(...a)
+  g.lineTo(...b)
+  g.strokeStyle = stroke
+  g.lineWidth = width
+  g.setLineDash(dash)
+  g.stroke()
+  g.setLineDash([])
+}
+
+/** A small white label, optionally led by a light's letter. */
+function pill(g: G, words: string, x: number, y: number, b: Box, letter?: { tag: string; color: string }) {
+  g.font = figures(25)
+  const w = g.measureText(words).width + 22 + (letter ? 32 : 0)
+  const h = 38
+  const cx = Math.min(b.x + b.w - w / 2 - 8, Math.max(b.x + w / 2 + 8, x))
+  const cy = Math.min(b.y + b.h - h / 2 - 8, Math.max(b.y + h / 2 + 8, y))
+  g.beginPath()
+  g.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2)
+  g.fillStyle = '#fffffff2'
+  g.fill()
+  if (letter) {
+    g.strokeStyle = '#0003'
+    g.lineWidth = 1.5
+    g.stroke()
+    disc(g, letter.tag, letter.color, cx - w / 2 + h / 2, cy, 15, 20)
+  }
+  say(g, words, cx + (letter ? 15 : 0), cy + 9, figures(25), INK, Infinity, 'center')
+}
+
+function disc(g: G, tag: string, color: string, x: number, y: number, r: number, px: number) {
+  g.beginPath()
+  g.arc(x, y, r, 0, 7)
+  g.fillStyle = color
+  g.fill()
+  say(g, tag, x, y + px * 0.35, figures(px), INK, Infinity, 'center')
+}
+
+function cameraMark(g: G, x: number, y: number, turn: number, k: number) {
+  g.save()
+  g.translate(x, y)
+  g.rotate(turn)
+  g.scale(k, k)
+  g.fillStyle = INK
+  g.strokeStyle = '#fff'
+  g.lineWidth = 1.2
+  for (const [left, top, w, h, r] of [[-9, -15, 18, 10, 1.8], [-5, -6, 10, 12, 1]]) {
+    g.beginPath()
+    g.roundRect(left, top, w, h, r)
+    g.fill()
+    g.stroke()
+  }
+  g.restore()
+}
+
+function sunMark(g: G, x: number, y: number, r: number) {
+  g.beginPath()
+  g.arc(x, y, r, 0, 7)
+  g.fillStyle = '#ffd23f'
+  g.fill()
+  g.strokeStyle = '#7a4d00'
+  g.lineWidth = 2
+  g.stroke()
+}
+
+/** The set from above, camera at the bottom, on a floor of one-metre squares. */
+function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, units: Units) {
+  const v = around(s, b.w, b.h)
+  const X = (x: number) => b.x + b.w / 2 + (x - v.cx) * v.k
+  const Y = (z: number) => b.y + b.h / 2 + (z - v.cz) * v.k
+  const P = (p: Vec3): P2 => [X(p[0]), Y(p[2])]
+  const { subject, camera, backdrop } = s
+  const them: P2 = [X(subject.x), Y(subject.z)]
+  g.fillStyle = FLOOR
+  g.fillRect(b.x, b.y, b.w, b.h)
+  const half = [b.w / v.k / 2, b.h / v.k / 2]
+  for (let x = Math.ceil(v.cx - half[0]); x < v.cx + half[0]; x++) line(g, [X(x), b.y], [X(x), b.y + b.h], '#dededa', 1.5)
+  for (let z = Math.ceil(v.cz - half[1]); z < v.cz + half[1]; z++) line(g, [b.x, Y(z)], [b.x + b.w, Y(z)], '#dededa', 1.5)
+
+  if (s.where === 'studio' && backdrop.on) {
+    const w = backdrop.width * v.k
+    g.fillStyle = '#0000000b'
+    g.fillRect(X(-backdrop.width / 2), Y(-backdrop.distance), w, (backdrop.distance + 1.3) * v.k)
+    g.fillStyle = backdrop.color
+    g.fillRect(X(-backdrop.width / 2), Y(-backdrop.distance) - 9, w, 11)
+    g.strokeStyle = '#0008'
+    g.lineWidth = 1.5
+    g.strokeRect(X(-backdrop.width / 2), Y(-backdrop.distance) - 9, w, 11)
+  }
+
+  // What the lens sees
+  const frame = cameraFrame(camera, subject)
+  const turn = Math.atan2(frame.fwd[0], frame.fwd[2])
+  const wide = Math.atan(frameTangents(camera)[0])
+  const eye = P(frame.pos)
+  const ray = (a: number): P2 => [eye[0] + Math.sin(turn + a) * 4000, eye[1] + Math.cos(turn + a) * 4000]
+  shape(g, [eye, ray(-wide), ray(wide)], '#0000000a')
+  for (const a of [-wide, wide]) line(g, eye, ray(a), '#0004', 1.5, [8, 7])
+
+  if (outdoors && outdoors.altitude > 0 && !outdoors.shaded && outdoors.light.sunLux > 500) {
+    const flat = Math.hypot(outdoors.sunDir[0], outdoors.sunDir[2]) || 1
+    const [ux, uy] = [outdoors.sunDir[0] / flat, outdoors.sunDir[2] / flat]
+    const room = Math.min(...[((ux > 0 ? b.x + b.w - 46 : b.x + 46) - them[0]) / ux, ((uy > 0 ? b.y + b.h - 70 : b.y + 46) - them[1]) / uy].filter((q) => q > 0 && Number.isFinite(q)))
+    const at: P2 = [them[0] + ux * room, them[1] + uy * room]
+    line(g, at, them, SUN, 4, [14, 9])
+    sunMark(g, ...at, 19)
+    pill(g, `${Math.round(outdoors.altitude)}° up`, at[0], at[1] + 44, b)
+  }
+
+  const lit = s.lights.flatMap((l, i) => (l.on ? [{ l, e: emitters[i], r: reading.lights[i], mod: modifierFor(lightSpec(l.specId), l.modifierId) }] : []))
+  for (const { l, e } of lit) if (l.aim === 'subject') line(g, P(e.pos), them, '#0006', 2, [3, 7])
+  line(g, eye, them, '#0004', 1.5)
+
+  for (const p of s.panels) {
+    const c = panelCard(p)
+    const n = p.round ? 24 : 4
+    const rim = Array.from({ length: n }, (_, i): P2 => {
+      const a = (i / n) * 2 * Math.PI
+      const [u, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
+      return [X(c.pos[0] + c.right[0] * u * c.hw + c.up[0] * t * c.hh), Y(c.pos[2] + c.right[2] * u * c.hw + c.up[2] * t * c.hh)]
+    })
+    shape(g, hull(rim), '#222', '#222', 9)
+    shape(g, hull(rim), { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
+  }
+
+  const k = (subject.tall / 1.75) * v.k
+  const body = (yaw: number, draw: () => void) => {
+    g.save()
+    g.translate(...them)
+    g.rotate(-yaw * RAD)
+    g.scale(k, k)
+    g.strokeStyle = '#000a'
+    g.lineWidth = 0.012
+    draw()
+    g.restore()
+  }
+  const solid = (d: Path2D, fill: string) => { g.fillStyle = fill; g.fill(d); g.stroke(d) }
+  body(subject.yaw, () => solid(new Path2D(SHOULDERS), subject.top))
+  body(subject.yaw + subject.headYaw, () => {
+    const head = new Path2D()
+    head.ellipse(0, 0.012, 0.077, 0.1, 0, 0, 7)
+    solid(new Path2D(NOSE), '#c9a288')
+    solid(head, '#c9a288')
+  })
+
+  for (const { l, e, mod } of lit) {
+    const gear = gearPoints(e, mod)
+    shape(g, hull([...gear.shell, ...gear.head].map(P)), '#2a2a2a', '#111', 2)
+    shape(g, hull(gear.face.map(P)), tagColor(l.tag), '#111', 7)
+    shape(g, hull(gear.face.map(P)), tagColor(l.tag), tagColor(l.tag), 4)
+  }
+  cameraMark(g, ...eye, -turn, Math.max(2, v.k / 75))
+
+  // Labels last, so that nothing covers them
+  const mid = (a: P2, c: P2, t: number): P2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t]
+  pill(g, formatLength(Math.hypot(camera.x - subject.x, camera.z - subject.z), units), ...mid(them, eye, 0.62), b)
+  for (const { l, e, r, mod } of lit) {
+    const out = Math.atan2(l.x - subject.x, l.z - subject.z)
+    const back = (0.27 + mod.depth) * v.k + 14
+    const at = P(e.pos)
+    if (Math.hypot(at[0] - them[0], at[1] - them[1]) > 100) pill(g, formatLength(r.distance, units), ...mid(them, at, 0.56), b)
+    pill(g, formatPower(l.power), at[0] + Math.sin(out) * back, at[1] + Math.cos(out) * back, b, { tag: l.tag, color: tagColor(l.tag) })
+  }
+  say(g, 'Each square is 1 m', b.x + 16, b.y + b.h - 16, text(20), SOFT)
+}
+
+/** The street from above with north up, as the sun leaves it at the chosen time. */
+function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: CameraRig) {
+  const per = b.w / Math.max(150, Math.min(260, b.w / 2.6))
+  const m = metreAt(plan.lat)
+  const [px, py] = toMercator(plan.lon, plan.lat)
+  const scale = per / m
+  const view = { x: px - b.w / 2 / scale, y: py - b.h / 2 / scale, scale }
+  const sun = sunPosition(planMoment(plan), plan)
+  const pin: P2 = [b.x + b.w / 2, b.y + b.h / 2]
+  g.fillStyle = PAPER
+  g.fillRect(b.x, b.y, b.w, b.h)
+  if (site) {
+    g.save()
+    g.translate(b.x, b.y)
+    paintPlan(g, site.shapes, view, per)
+    g.fillStyle = '#ffffff73'
+    g.fillRect(0, 0, b.w, b.h)
+    if (sun.altitude > 0 && plan.sky !== 'overcast') {
+      const shade = new Path2D()
+      traceShadows(shade, site.buildings, sun, plan.lat, view)
+      g.fillStyle = plan.sky === 'hazy' ? '#26304a4d' : '#26304a80'
+      g.fill(shade)
+    }
+    g.fillStyle = '#f7f6f2'
+    g.strokeStyle = '#8d8a83'
+    g.lineWidth = 1.5
+    for (const h of site.buildings) {
+      g.beginPath()
+      for (const r of h.rings) {
+        for (let i = 0; i < r.length; i += 2) g[i ? 'lineTo' : 'moveTo']((r[i] - view.x) * scale, (r[i + 1] - view.y) * scale)
+        g.closePath()
+      }
+      g.fill('evenodd')
+      g.stroke()
+    }
+    g.restore()
+  }
+
+  const way = (bearing: number, r: number, from = pin): P2 => [from[0] + Math.sin(bearing * RAD) * r, from[1] - Math.cos(bearing * RAD) * r]
+  const eye = way(plan.heading + 180, 74)
+  const wide = Math.atan(frameTangents(camera)[0]) * DEG
+  shape(g, [eye, way(plan.heading - wide, 330, eye), way(plan.heading + wide, 330, eye)], '#ffffff8c', '#0007', 1.5)
+  if (sun.altitude > -0.27) {
+    const reach = Math.min(b.w, b.h) / 2 - 52
+    const at = way(sun.azimuth, reach)
+    line(g, pin, at, '#7a4d00', 7)
+    line(g, pin, at, '#ffc21a', 4)
+    sunMark(g, ...at, 20)
+    pill(g, clock(plan.minutes), at[0], at[1] + (at[1] > pin[1] ? -42 : 42), b)
+  }
+  cameraMark(g, ...eye, plan.heading * RAD + Math.PI, 2.1)
+  g.beginPath()
+  g.arc(...pin, 11, 0, 7)
+  g.fillStyle = '#fff'
+  g.fill()
+  g.strokeStyle = INK
+  g.lineWidth = 5
+  g.stroke()
+
+  // North, and how far things are
+  shape(g, [[b.x + 36, b.y + 20], [b.x + 48, b.y + 54], [b.x + 36, b.y + 46], [b.x + 24, b.y + 54]], INK)
+  say(g, 'N', b.x + 36, b.y + 80, figures(26), INK, Infinity, 'center')
+  const base = b.y + b.h - 18
+  g.fillStyle = '#ffffffd9'
+  g.fillRect(b.x, base - 24, b.w, 60)
+  line(g, [b.x + 18, base - 6], [b.x + 18 + 50 * per, base - 6], INK, 4)
+  say(g, '50 m', b.x + 30 + 50 * per, base + 2, text(20, 500))
+  say(g, site ? '© OpenStreetMap contributors' : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
+}
+
+/** Small labels with large figures under them, spread evenly. */
+function row(g: G, cells: Cell[], x: number, y: number, w: number, px: number) {
+  const each = w / cells.length
+  cells.forEach(([label, value], i) => {
+    if (!value) return
+    say(g, label, x + i * each, y + 20, text(21), SOFT, each - 10)
+    say(g, value, x + i * each, y + 26 + px, figures(px), INK, each - 14)
+  })
+}
+
+const rule = (g: G, y: number) => { g.fillStyle = RULE; g.fillRect(M, y, IN, 2) }
+
+export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | null, picture: CanvasImageSource | null, units: Units): HTMLCanvasElement {
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: 1700 + t.items.length * 190 + 900 })
+  const g = c.getContext('2d')!
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, c.width, c.height)
+
+  let y = M
+  say(g, t.title, M, y + 44, text(58, 600), INK, IN)
+  y += 66
+  y = wrap(g, t.summary, M, y, 28, IN) + 26
+
+  const upright = now.scene.camera.portrait
+  const photo: Box = upright ? { x: M, y, w: 600, h: 900 } : { x: M, y, w: 800, h: 533 }
+  const beside: Box = { x: M + photo.w + GAP, y, w: IN - photo.w - GAP, h: photo.h }
+  framed(g, photo, () => {
+    g.fillStyle = '#1a1a1a'
+    g.fillRect(photo.x, photo.y, photo.w, photo.h)
+    if (picture) g.drawImage(picture, photo.x, photo.y, photo.w, photo.h)
+  })
+  const gear = t.items.length > 0
+  framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))
+  y += photo.h + 30
+
+  row(g, t.camera, M, y, IN, 42)
+  y += 96
+
+  const names = 500
+  for (const i of t.items) {
+    rule(g, y)
+    y += 24
+    if (i.tag) disc(g, i.tag, i.color, M + 25, y + 32, 25, 32)
+    else {
+      g.beginPath()
+      g.roundRect(M, y + 17, 50, 30, 5)
+      g.fillStyle = i.color
+      g.fill()
+      g.strokeStyle = '#0006'
+      g.lineWidth = 1.5
+      g.stroke()
+    }
+    say(g, i.name, M + 72, y + 26, text(31, 600), INK, names - 90)
+    const under = wrap(g, i.detail, M + 72, y + 36, 25, names - 90)
+    row(g, i.cells, M + names, y - 4, IN - names, 34)
+    y = Math.max(y + 84, under + 14)
+  }
+
+  if (t.place) {
+    rule(g, y)
+    y += 26
+    if (gear) {
+      say(g, t.place.name, M, y + 34, text(38, 600), INK, IN)
+      y += 44
+    }
+    y = wrap(g, t.place.when, M, y, 29, IN, INK, 500) + 14
+    const map: Box = { x: M, y, w: 700, h: 460 }
+    if (gear) framed(g, map, () => sitePlan(g, map, site, plan, now.scene.camera))
+    const x = gear ? M + map.w + GAP : M
+    const cols = gear ? 1 : 2
+    const wide = (W - M - x) / cols
+    const each = Math.ceil(t.place.facts.length / cols)
+    const down = Array.from({ length: cols }, () => y)
+    t.place.facts.forEach(([label, value], i) => {
+      const col = Math.floor(i / each)
+      const fx = x + col * wide
+      say(g, label, fx, down[col] + 27, text(25), SOFT, 190)
+      down[col] = wrap(g, value, fx + 200, down[col], 27, wide - 215, INK, 500) + 17
+    })
+    y = Math.max(gear ? y + map.h : 0, ...down) + 16
+  }
+
+  rule(g, y)
+  y += 14
+  const shaded = t.place && site && plan.sky !== 'overcast' && sunPosition(planMoment(plan), plan).altitude > 0
+  y = wrap(g, `${gear ? 'Angles are seen from the camera. ' : ''}The picture and readings are calculated, so take a meter reading before you shoot.${shaded ? ' Dark ground on the map is in shade at that time, worked out from building heights. Trees and hills are not in it.' : ''}`, M, y, 21, IN - 190)
+  say(g, 'Catchlight', W - M, y - 7, text(23, 600), SOFT, Infinity, 'right')
+  y += 40
+
+  const out = Object.assign(document.createElement('canvas'), { width: W, height: Math.round(y) })
+  out.getContext('2d')!.drawImage(c, 0, 0)
+  return out
+}

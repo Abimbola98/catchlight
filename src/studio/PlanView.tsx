@@ -1,0 +1,385 @@
+import { type PointerEvent as RPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lightSpec, modifierFor } from '../engine/gear.ts'
+import { type Card, metered, panelCard } from '../engine/meter.ts'
+import { exposureScale, formatAperture, luxSecondsFor } from '../engine/photometry.ts'
+import { EYE, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { type Vec3, DEG, clamp } from '../engine/vec.ts'
+import { type Selection, useApp } from '../state.ts'
+import { aside, formatLength } from '../ui/format.ts'
+import { type Line, contour, lightField } from './field.ts'
+import { tagColor, useNow } from './reading.ts'
+import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, path } from './silhouette.ts'
+
+const tone = (v: number) => {
+  const x = 0.2 * (v / 0.18) ** 1.18
+  const y = x < 0.5 ? x : 0.5 + 0.5 * (1 - Math.exp(-((x - 0.5) / 0.5) * 0.9))
+  return y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055
+}
+
+export function PlanView() {
+  const { scene, emitters, reading, outdoors } = useNow()
+  const selected = useApp((s) => s.selected)
+  const select = useApp((s) => s.select)
+  const edit = useApp((s) => s.edit)
+  const units = useApp((s) => s.units)
+  const box = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const [size, setSize] = useState<P2>([600, 500])
+  const [own, setOwn] = useState<PlanFrame | null>(null)
+  const [held, setHeld] = useState<PlanFrame | null>(null)
+  const [levels, setLevels] = useState<{ f: number; own: boolean; lines: Line[]; label: P2 | null }[]>([])
+
+  useLayoutEffect(() => {
+    const el = box.current!
+    const ro = new ResizeObserver(() => setSize([Math.max(80, el.clientWidth), Math.max(80, el.clientHeight)]))
+    ro.observe(el)
+    setSize([Math.max(80, el.clientWidth), Math.max(80, el.clientHeight)])
+    return () => ro.disconnect()
+  }, [])
+
+  const [w, h] = size
+  const auto = useMemo(() => around(scene, w, h), [scene, w, h])
+  // Hold the view still while something is being dragged
+  const v = held ?? own ?? auto
+  const X = useCallback((x: number) => w / 2 + (x - v.cx) * v.k, [w, v])
+  const Y = useCallback((z: number) => h / 2 + (z - v.cz) * v.k, [h, v])
+  const P = useCallback((p: Vec3): P2 => [X(p[0]), Y(p[2])], [X, Y])
+  const world = useCallback((px: number, py: number): P2 => [(px - w / 2) / v.k + v.cx, (py - h / 2) / v.k + v.cz], [w, h, v])
+
+  const { subject, camera, backdrop, room } = scene
+  const studio = scene.where === 'studio'
+  const face = subject.tall * EYE - 0.03
+
+  // The light on the floor plan, at the height of the face
+  const quick = !!held
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const c = canvas.current
+      if (!c) return
+      const step = Math.max((quick ? 9 : 4.5) / v.k, 0.012)
+      const [x0, z0] = world(0, 0)
+      const nx = Math.ceil(w / v.k / step) + 2
+      const nz = Math.ceil(h / v.k / step) + 2
+      const cards: Card[] = [
+        ...scene.panels.map(panelCard),
+        ...emitters.filter((e) => e.shape !== 'globe').map((e): Card => ({ pos: e.pos, n: e.fwd, right: e.right, up: e.up, hw: e.hw, hh: e.hh, round: e.shape !== 'rect' })),
+      ]
+      const f = lightField(emitters, cards, subject, face, { x0, z0, step, nx, nz }, quick ? 3 : 5)
+      const gain = exposureScale(camera) * 0.18
+      const img = new ImageData(nx, nz)
+      for (let i = 0; i < nx * nz; i++) {
+        for (let a = 0; a < 3; a++) img.data[i * 4 + a] = 18 + 226 * clamp(tone(Math.max(0, f.rgb[i * 3 + a] * gain)), 0, 1)
+        img.data[i * 4 + 3] = 255
+      }
+      const small = document.createElement('canvas')
+      small.width = nx
+      small.height = nz
+      small.getContext('2d')!.putImageData(img, 0, 0)
+      const dpr = Math.min(2, devicePixelRatio || 1)
+      c.width = Math.round(w * dpr)
+      c.height = Math.round(h * dpr)
+      const g = c.getContext('2d')!
+      g.imageSmoothingQuality = 'high'
+      const px = step * v.k * dpr
+      g.drawImage(small, -px / 2, -px / 2, nx * px, nz * px)
+
+      const busy: P2[] = [[subject.x, subject.z], [camera.x, camera.z], ...scene.lights.map((l): P2 => [l.x, l.z]), ...scene.panels.map((p): P2 => [p.x, p.z])]
+      const out: typeof levels = []
+      for (let s = -4; s <= 4; s++) {
+        const stop = camera.aperture * 2 ** (s / 2)
+        if (stop < 0.95 || stop > 46) continue
+        const lines = contour(f, luxSecondsFor(stop, camera.iso) * 2 ** camera.nd)
+        if (!lines.length) continue
+        // Label each line where there is room, close to the subject if possible
+        let best = 0.1
+        let label: P2 | null = null
+        for (const l of lines) {
+          for (let i = 0; i < l.length; i += 3) {
+            const [x, z] = l[i]
+            const sx = X(x), sy = Y(z)
+            if (sx < 34 || sy < 16 || sx > w - 34 || sy > h - 44) continue
+            const clear = Math.min(...busy.map(([bx, bz]) => Math.hypot(bx - x, bz - z)))
+            const score = Math.min(clear, 0.75) - 0.12 * Math.hypot(x - subject.x, z - subject.z)
+            if (score > best) {
+              best = score
+              label = [x, z]
+            }
+          }
+        }
+        if (label) busy.push(label, [label[0] + 0.15, label[1]], [label[0] - 0.15, label[1]])
+        out.push({ f: stop, own: s === 0, lines, label })
+      }
+      setLevels(out)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [scene, emitters, v, w, h, quick, world, X, Y, face, subject, camera])
+
+  /* ---- Moving things ---- */
+  const drag = useRef<{ sel: Selection; dx: number; dz: number; r: number; turn?: boolean; moved: boolean } | { pan: PlanFrame; x: number; y: number; moved: boolean } | null>(null)
+  const local = (e: { clientX: number; clientY: number }): P2 => {
+    const r = box.current!.getBoundingClientRect()
+    return world(e.clientX - r.left, e.clientY - r.top)
+  }
+  const at = (sel: Selection): P2 | null => {
+    if (!sel) return null
+    if (sel.kind === 'subject') return [subject.x, subject.z]
+    if (sel.kind === 'camera') return [camera.x, camera.z]
+    const o = sel.kind === 'light' ? scene.lights.find((l) => l.id === sel.id) : sel.kind === 'panel' ? scene.panels.find((p) => p.id === sel.id) : null
+    return o ? [o.x, o.z] : null
+  }
+  const grab = (sel: NonNullable<Selection>, turn = false) => (e: RPointerEvent) => {
+    if (e.button) return
+    e.stopPropagation()
+    box.current!.setPointerCapture(e.pointerId)
+    select(sel)
+    const o = at(sel)!
+    const [x, z] = local(e)
+    drag.current = { sel, dx: o[0] - x, dz: o[1] - z, r: Math.hypot(o[0] - subject.x, o[1] - subject.z), turn, moved: false }
+    setHeld(v)
+  }
+  const down = (e: RPointerEvent) => {
+    if (e.button) return
+    box.current!.setPointerCapture(e.pointerId)
+    drag.current = { pan: v, x: e.clientX, y: e.clientY, moved: false }
+  }
+  const move = (e: RPointerEvent) => {
+    const d = drag.current
+    if (!d) return
+    if ('pan' in d) {
+      const dx = e.clientX - d.x, dy = e.clientY - d.y
+      if (!d.moved && Math.hypot(dx, dy) < 4) return
+      d.moved = true
+      setOwn({ ...d.pan, cx: d.pan.cx - dx / d.pan.k, cz: d.pan.cz - dy / d.pan.k })
+      return
+    }
+    d.moved = true
+    const [mx, mz] = local(e)
+    const sel = d.sel!
+    if (d.turn) {
+      const o = at(sel)!
+      const yaw = Math.round(Math.atan2(mx - o[0], mz - o[1]) * DEG)
+      const y = e.shiftKey ? Math.round(yaw / 15) * 15 : yaw
+      edit((s) => {
+        if (sel.kind === 'subject') return { ...s, subject: { ...s.subject, yaw: y } }
+        if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, aim: 'free', yaw: y } : l)) }
+        if (sel.kind === 'panel') return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, yaw: y } : p)) }
+        return s
+      }, 'turn')
+      return
+    }
+    const snap = (n: number) => (e.altKey ? Math.round(n * 1000) / 1000 : Math.round(n / 0.05) * 0.05)
+    let x = mx + d.dx
+    let z = mz + d.dz
+    if (e.shiftKey && sel.kind !== 'subject' && d.r > 0.1) {
+      const a = Math.atan2(x - subject.x, z - subject.z)
+      x = subject.x + Math.sin(a) * d.r
+      z = subject.z + Math.cos(a) * d.r
+    } else {
+      x = snap(x)
+      z = snap(z)
+    }
+    x = clamp(x, -30, 30)
+    z = clamp(z, -30, 30)
+    edit((s) => {
+      if (sel.kind === 'subject') return { ...s, subject: { ...s.subject, x, z } }
+      if (sel.kind === 'camera') return Math.hypot(x - s.subject.x, z - s.subject.z) < 0.35 ? s : { ...s, camera: { ...s.camera, x, z } }
+      if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, x, z } : l)) }
+      if (sel.kind === 'panel') return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, x, z } : p)) }
+      return s
+    }, 'move')
+  }
+  const up = () => {
+    const d = drag.current
+    drag.current = null
+    setHeld(null)
+    if (d && 'pan' in d && !d.moved) select(null)
+  }
+  const viewNow = useRef(v)
+  viewNow.current = v
+  useEffect(() => {
+    const el = box.current!
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      const px = e.clientX - r.left - r.width / 2
+      const py = e.clientY - r.top - r.height / 2
+      const o = viewNow.current
+      const k = clamp(o.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), 18, 600)
+      setOwn({ k, cx: o.cx + px / o.k - px / k, cz: o.cz + py / o.k - py / k })
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
+
+  /* ---- Drawing ---- */
+  const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
+  const frame = cameraFrame(camera, subject)
+  const [tanX] = frameTangents(camera)
+  const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
+  const reach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - subject.x, camera.z - subject.z) + 1.5
+  const edge = (s: number): Vec3 => {
+    const a = camYaw + Math.atan(tanX) * s
+    const l = reach / Math.cos(Math.atan(tanX))
+    return [camera.x + Math.sin(a) * l, 0, camera.z + Math.cos(a) * l]
+  }
+  const gridLines = useMemo(() => {
+    const [x0, z0] = world(0, 0)
+    const [x1, z1] = world(w, h)
+    const every = v.k > 45 ? 1 : 2
+    const out: string[] = []
+    for (let x = Math.ceil(x0 / every) * every; x < x1; x += every) out.push(`M${X(x).toFixed(1)} 0V${h}`)
+    for (let z = Math.ceil(z0 / every) * every; z < z1; z += every) out.push(`M0 ${Y(z).toFixed(1)}H${w}`)
+    return out.join('')
+  }, [world, w, h, v.k, X, Y])
+
+  const bodyDeg = -subject.yaw
+  const headDeg = -(subject.yaw + subject.headYaw)
+  const k = (subject.tall / 1.75) * v.k
+  const [sx, sy] = [X(subject.x), Y(subject.z)]
+  const bar = v.k > 90 ? 0.5 : v.k > 40 ? 1 : 2
+  const turnHandle = (sel: NonNullable<Selection>, x: number, z: number, yaw: number, len: number) => {
+    const a = (yaw * Math.PI) / 180
+    const [hx, hy] = [X(x) + Math.sin(a) * len, Y(z) + Math.cos(a) * len]
+    return (
+      <g className="turn" onPointerDown={grab(sel, true)}>
+        <line x1={X(x)} y1={Y(z)} x2={hx} y2={hy} />
+        <circle cx={hx} cy={hy} r={16} className="hit" />
+        <circle cx={hx} cy={hy} r={5.5} />
+        <title>Drag to turn. Hold Shift for 15° steps.</title>
+      </g>
+    )
+  }
+
+  return (
+    <div ref={box} className="plan" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={() => setOwn(null)}>
+      <canvas ref={canvas} style={{ width: w, height: h }} />
+      <svg width={w} height={h} aria-label="Plan of the set from above">
+        <path d={gridLines} className="grid" />
+        {studio && room.on && (() => {
+          const back = -Math.max(room.d * 0.45, backdrop.on ? backdrop.distance + 0.12 : 0)
+          return <rect x={X(-room.w / 2)} y={Y(back)} width={room.w * v.k} height={room.d * v.k} className="room" />
+        })()}
+        {studio && backdrop.on && (
+          <g className="backdrop">
+            <rect x={X(-backdrop.width / 2)} y={Y(-backdrop.distance)} width={backdrop.width * v.k} height={(backdrop.distance + 1.3) * v.k} className="sweep" />
+            <rect x={X(-backdrop.width / 2)} y={Y(-backdrop.distance) - 4} width={backdrop.width * v.k} height={5} fill={backdrop.color} className="roll" />
+          </g>
+        )}
+        <path d={path([P(frame.pos), P(edge(-1)), P(edge(1))])} className="cone" />
+        {levels.map((l) => (
+          <g key={l.f} className={l.own ? 'iso own' : 'iso'}>
+            {l.lines.map((line, i) => <path key={i} d={path(line.map(([x, z]): P2 => [X(x), Y(z)]), false)} />)}
+          </g>
+        ))}
+
+        {scene.panels.map((p) => {
+          const c = panelCard(p)
+          const pts = (p.round ? 20 : 4)
+          const rim = Array.from({ length: pts }, (_, i): Vec3 => {
+            const a = p.round ? (i / pts) * 2 * Math.PI : 0
+            const [u, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
+            return [c.pos[0] + c.right[0] * u * c.hw + c.up[0] * t * c.hh, 0, c.pos[2] + c.right[2] * u * c.hw + c.up[2] * t * c.hh]
+          })
+          const on = is('panel', p.id)
+          return (
+            <g key={p.id} className={`item panel ${p.surface}${on ? ' on' : ''}`} onPointerDown={grab({ kind: 'panel', id: p.id })}>
+              <path d={path(hull(rim.map(P)))} className="hit-line" />
+              <path d={path(hull(rim.map(P)))} className="board" />
+              <title>{p.name}</title>
+              {on && turnHandle({ kind: 'panel', id: p.id }, p.x, p.z, p.yaw, 42)}
+            </g>
+          )
+        })}
+
+        <g className={`item person${is('subject') ? ' on' : ''}`} onPointerDown={grab({ kind: 'subject' })}>
+          <title>Subject</title>
+          <circle cx={sx} cy={sy} r={Math.max(18, 0.26 * k)} className="hit" />
+          <g transform={`translate(${sx} ${sy}) rotate(${bodyDeg}) scale(${k})`}>
+            <path d={SHOULDERS} className="shoulders" style={{ fill: subject.top }} />
+          </g>
+          <g transform={`translate(${sx} ${sy}) rotate(${headDeg}) scale(${k})`}>
+            <path d={NOSE} className="nose" />
+            <ellipse cx={0} cy={0.012} rx={0.077} ry={0.1} className="head" />
+          </g>
+          {is('subject') && turnHandle({ kind: 'subject' }, subject.x, subject.z, subject.yaw, Math.max(40, 0.36 * k))}
+        </g>
+
+        {scene.lights.map((l, i) => {
+          const e = emitters[i]
+          const spec = lightSpec(l.specId)
+          const mod = modifierFor(spec, l.modifierId)
+          const g = gearPoints(e, mod)
+          const on = is('light', l.id)
+          const r = reading.lights[i]
+          const shell = hull([...g.shell, ...g.head].map(P))
+          const [lx, ly] = P(e.pos)
+          const away = Math.atan2(l.x - subject.x, l.z - subject.z)
+          const back = 0.3 + mod.depth
+          const tx = clamp(lx + Math.sin(away) * back * v.k, 46, w - 46)
+          const ty = clamp(ly + Math.cos(away) * back * v.k, 16, h - 16)
+          return (
+            <g key={l.id} className={`item light${on ? ' on' : ''}${l.on ? '' : ' dark'}`} style={{ color: tagColor(l.tag) }} onPointerDown={grab({ kind: 'light', id: l.id })}>
+              {on && l.aim === 'subject' && <line x1={lx} y1={ly} x2={sx} y2={sy} className="aim" />}
+              <circle cx={lx} cy={ly} r={20} className="hit" />
+              <path d={path(shell)} className="shell" />
+              <path d={path(hull(g.face.map(P)))} className="glow" />
+              <g transform={`translate(${tx} ${ty})`} className="tag">
+                <rect x={-33} y={-10} width={66} height={20} rx={10} />
+                <circle cx={-23} cy={0} r={7.5} />
+                <text x={-23} y={3.6} textAnchor="middle" className="letter">{l.tag}</text>
+                <text x={9} y={4} textAnchor="middle">{l.on ? (r.lux > 0 ? `${formatAperture(metered(r.lux, camera))}` : 'no hit') : 'off'}</text>
+              </g>
+              <title>{`${l.tag}: ${spec.short}, ${mod.short}`}</title>
+              {on && l.aim === 'free' && turnHandle({ kind: 'light', id: l.id }, l.x, l.z, l.yaw, 54)}
+              {on && l.aim === 'subject' && (() => {
+                const mx = (lx + sx) / 2, my = (ly + sy) / 2
+                return Math.hypot(lx - sx, ly - sy) > 70 && (
+                  <g transform={`translate(${mx} ${my})`} className="note">
+                    <text textAnchor="middle" y={-3}>{formatLength(r.distance, units)}</text>
+                    <text textAnchor="middle" y={11}>{aside(r.fromLens)}</text>
+                  </g>
+                )
+              })()}
+            </g>
+          )
+        })}
+
+        <g className={`item camera${is('camera') ? ' on' : ''}`} onPointerDown={grab({ kind: 'camera' })} transform={`translate(${X(camera.x)} ${Y(camera.z)}) rotate(${-camYaw * DEG})`}>
+          <title>Camera</title>
+          <circle r={20} className="hit" />
+          <g transform={`scale(${Math.max(v.k, 70) / 100})`}>
+            <rect x={-8.5} y={-15} width={17} height={9} rx={1.6} />
+            <rect x={-4.6} y={-7} width={9.2} height={7 + Math.min(9, camera.focal * 0.05)} rx={1} />
+          </g>
+        </g>
+        {outdoors && outdoors.altitude > 0 && !outdoors.shaded && outdoors.light.sunLux > 500 && (() => {
+          // From the edge of the drawing towards the subject, the way the sun shines
+          const [dx, , dz] = outdoors.sunDir
+          const flat = Math.hypot(dx, dz) || 1
+          const ux = dx / flat, uy = dz / flat
+          const [ax, ay] = [X(subject.x), Y(subject.z)]
+          const t = Math.min(...[(ux > 0 ? w - 44 - ax : 44 - ax) / ux, (uy > 0 ? h - 44 - ay : 44 - ay) / uy].filter((q) => q > 0 && Number.isFinite(q)))
+          const [bx, by] = [ax + ux * t, ay + uy * t]
+          return (
+            <g className="sunray">
+              <title>The sun</title>
+              <line x1={bx} y1={by} x2={ax + ux * 0.32 * v.k} y2={ay + uy * 0.32 * v.k} />
+              <circle cx={bx} cy={by} r={12} />
+              <text x={bx} y={by + 29} textAnchor="middle">{Math.round(outdoors.altitude)}° up</text>
+            </g>
+          )
+        })()}
+        {levels.map((l) => l.label && (
+          <g key={l.f} className={l.own ? 'iso-label own' : 'iso-label'} transform={`translate(${X(l.label[0])} ${Y(l.label[1])})`}>
+            <text textAnchor="middle" y={4}>{formatAperture(l.f)}</text>
+          </g>
+        ))}
+        <g className="scalebar" transform={`translate(14 ${h - 16})`}>
+          <path d={`M0 -5V0H${bar * v.k}V-5`} />
+          <text x={bar * v.k + 8} y={1}>{formatLength(bar, units)}</text>
+        </g>
+      </svg>
+      {own && <button type="button" className="btn small fit" onPointerDown={(e) => e.stopPropagation()} onClick={() => setOwn(null)}>Fit</button>}
+    </div>
+  )
+}
