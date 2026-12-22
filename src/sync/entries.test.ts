@@ -7,26 +7,41 @@ const NOW = Date.UTC(2026, 11, 22, 12)
 const MINE = 'ad200proii'
 const SHOOT = { name: 'Brockwell Park', lat: 51.4505, lon: -0.1064, zone: 'Europe/London', date: '2027-03-06', minutes: 990, heading: 210, sky: 'hazy', ground: 'grass', shade: 'open', mapShade: null }
 
+let inHand: Map<string, string> | null = null
+
 /** A browser with its own memory, opening the app with whatever it kept before. */
 async function device(kept?: object) {
   const memory = new Map(kept ? [[KEY, JSON.stringify(kept)]] : [])
-  const open = async () => {
-    vi.resetModules()
+  const pickUp = () => {
+    if (inHand === memory) return
+    vi.advanceTimersByTime(400) // the one put down finishes writing to its own memory
+    inHand = memory
     vi.stubGlobal('localStorage', { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => memory.set(k, v) })
+  }
+  const open = async () => {
+    pickUp()
+    vi.resetModules()
     vi.stubGlobal('window', globalThis)
     return { ...(await import('../state.ts')), ...(await import('../engine/gear.ts')) }
   }
   let app = await open()
-  const now = () => app.useApp.getState()
+  const now = () => {
+    pickUp()
+    return app.useApp.getState()
+  }
   return {
     now,
     names: () => now().saved.map((s) => s.name),
     light: (id: string) => app.lightSpec(id).name,
     entries: () => toEntries(now()),
-    receive: (e: Entries) => app.receive(e),
+    receive: (e: Entries) => {
+      pickUp()
+      app.receive(e)
+    },
     /** closes the app and opens it again */
     reopen: async () => {
-      vi.advanceTimersByTime(1000)
+      pickUp()
+      vi.advanceTimersByTime(400)
       app = await open()
     },
   }
@@ -50,7 +65,10 @@ const plain = (v: unknown) => JSON.parse(JSON.stringify(v))
 const later = (ms = 60_000) => vi.setSystemTime(Date.now() + ms)
 const old = (id: string, name: string, at: number) => ({ id, name, at, scene: { ...buildRecipe('rembrandt'), name } })
 
-beforeEach(() => vi.useFakeTimers({ now: NOW }))
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW })
+  inHand = null
+})
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -135,6 +153,7 @@ describe('two devices', () => {
     store.visit(phone)
     store.visit(desk)
     await desk.reopen()
+    expect(desk.names()).toEqual(['Keep'])
     store.visit(desk)
     expect(desk.names()).toEqual(['Keep'])
     expect(phone.names()).toEqual(['Keep'])

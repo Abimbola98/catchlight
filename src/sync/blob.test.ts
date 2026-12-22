@@ -13,7 +13,7 @@ const connected = (env: typeof LIVE) => storeFor(env) as Store
 function service() {
   const files = new Map<string, { text: string; etag: string }>()
   const asked: string[] = []
-  const state = { down: false }
+  const state = { down: false, squash: false }
   let n = 0
   const no = (status: number, code: string, message = code) => Response.json({ error: { code, message } }, { status })
   vi.stubGlobal('fetch', async (to: string | URL, init: RequestInit = {}) => {
@@ -24,9 +24,9 @@ function service() {
     if (state.down) return no(403, 'store_suspended')
     if (url.origin === 'https://abc.private.blob.vercel-storage.com' && init.method === 'GET') {
       const f = files.get(url.pathname.slice(1))
-      // A copy that came through the cache may be old, and a squashed one has a weak mark
+      // A copy that came through the cache may be old, and a squashed one has another mark
       if (url.searchParams.get('cache') !== '0') return no(500, 'stale')
-      return f ? new Response(f.text, { headers: { etag: h.get('accept-encoding') === 'identity' ? f.etag : `W/${f.etag}` } }) : new Response('', { status: 404 })
+      return f ? new Response(f.text, { headers: { etag: state.squash ? `W/${f.etag}` : h.get('accept-encoding') === 'identity' ? f.etag : '"squashed"' } }) : new Response('', { status: 404 })
     }
     if (`${url.origin}${url.pathname}` !== 'https://vercel.com/api/blob/' || init.method !== 'PUT') return no(500, 'unexpected')
     if (h.get('x-vercel-blob-access') !== 'private') return no(400, 'bad_request', 'Cannot use public access on a private store')
@@ -71,8 +71,8 @@ describe('the private store', () => {
     expect(asked.slice(1).every((a) => a.includes('test'))).toBe(true)
   })
 
-  it('writes only over what it last read', async () => {
-    service()
+  it.each([false, true])('writes only over what it last read (squashed all the same: %s)', async (squash) => {
+    service().state.squash = squash
     const store = connected(LIVE)
     expect(await store.write('first', null)).toBe(true)
     expect(await store.write('also first', null)).toBe(false)
