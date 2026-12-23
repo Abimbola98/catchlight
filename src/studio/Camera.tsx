@@ -6,7 +6,7 @@ import { useApp } from '../state.ts'
 import { Length, Num, Segmented, Select } from '../ui/bits.tsx'
 import { overUnder } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
-import { useNow } from './reading.ts'
+import { patternOf, useNow } from './reading.ts'
 
 const ticks = (marks: Mark[], label: (m: Mark) => string): Tick[] => marks.map((m, i) => ({ at: i, size: m.full ? 2 : 0, label: m.full ? label(m) : undefined }))
 const F_TICKS = ticks(APERTURES, (m) => m.label)
@@ -15,7 +15,9 @@ const S_TICKS = ticks(ISOS, (m) => m.label)
 
 /** How the light on the face reads, in words, under the picture. */
 export function Caption() {
-  const { scene, reading, outdoors } = useNow()
+  const now = useNow()
+  const { scene, reading, outdoors } = now
+  const pattern = patternOf(now)
   const edit = useApp((s) => s.edit)
   const c = scene.camera
   const f = metered(reading.total, c)
@@ -25,8 +27,8 @@ export function Caption() {
   return (
     <div className="caption">
       <div>
-        <h2>{reading.pattern ? `${reading.pattern.name}${bySun ? ', from the sun' : ''}` : scene.where === 'outdoor' ? outdoors?.words.name ?? 'Daylight' : 'No light on the subject'}</h2>
-        <p>{reading.pattern?.detail ?? outdoors?.words.detail}</p>
+        <h2>{pattern ? `${pattern.name}${bySun ? ', from the sun' : ''}` : scene.where === 'outdoor' ? outdoors?.words.name ?? 'Daylight' : 'No light on the subject'}</h2>
+        <p>{pattern?.detail ?? outdoors?.words.detail}</p>
         {reading.sun < 0.5 && <p className="warn">Your gear is standing between them and the sun.</p>}
       </div>
       {Math.abs(off) > 0.25 && f > 0.95 && f < 34 && (

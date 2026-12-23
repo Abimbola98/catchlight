@@ -9,7 +9,7 @@ import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { type DayLine, SKY_NAMES, spells, sunSide } from '../location/spot.ts'
 import type { Units } from '../state.ts'
-import { type Now, tagColor } from '../studio/reading.ts'
+import { type Now, patternOf, tagColor } from '../studio/reading.ts'
 import { aside, formatLength } from '../ui/format.ts'
 
 export type Cell = [label: string, value: string]
@@ -34,12 +34,14 @@ const BOARDS = { white: '#f4f4f0', silver: '#b3b8bd', gold: '#cfa049', black: '#
 
 const signed = (stops: number) => (Math.abs(stops) < 0.15 ? 'level with the exposure' : `${Math.abs(stops).toFixed(1)} stops ${stops > 0 ? 'over' : 'under'}`)
 
-function summary({ scene, reading }: Now): string {
+function summary(now: Now): string {
+  const { scene, reading } = now
+  const pattern = patternOf(now)
   const parts: string[] = []
-  if (reading.pattern) {
+  if (pattern) {
     const from = reading.key?.id === 'sun' ? ', from the sun' : ''
     const across = reading.ratio === null ? '' : reading.ratio < 0.15 ? ', even across the face' : `, ${reading.ratio.toFixed(1)} stops across the face`
-    parts.push(`${reading.pattern.name}${from}${across}.`)
+    parts.push(`${pattern.name}${from}${across}.`)
   }
   if (reading.background) {
     const off = 2 * Math.log2(metered(reading.background, scene.camera) / scene.camera.aperture)

@@ -14,6 +14,9 @@ export interface Now {
   reading: SetReading
 }
 
+/** The pattern the main light makes on the face. Under leaves so little of the sun comes through that it makes none. */
+export const patternOf = ({ reading, outdoors }: Pick<Now, 'reading' | 'outdoors'>) => (reading.key?.id === 'sun' && outdoors?.shaded ? null : reading.pattern)
+
 let last: { scene: SetScene; plan: unknown; now: Now } | null = null
 
 const same = (a: PanelItem, b: PanelItem) => a === b || ([...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof PanelItem)[]).every((k) => a[k] === b[k])
