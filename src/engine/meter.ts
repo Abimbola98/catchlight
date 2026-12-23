@@ -4,7 +4,7 @@ import { type Blocks, bodyOf, faceOf } from './body.ts'
 import { type Emitter, buildEmitter, domeResponse, faceWeight, lightAt, samplePoint, spreadAt } from './emitter.ts'
 import { lightSpec, modifierFor } from './gear.ts'
 import { apertureFor, luxSecondsFor } from './photometry.ts'
-import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Subject, cameraPos, headPoint, people } from './scene.ts'
+import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Subject, type Who, cameraPos, headPoint, people } from './scene.ts'
 import { DEG, type Vec3, add, basis, clamp, direction, dot, len, norm, scale, sub, wrap180, yawOf } from './vec.ts'
 
 /** Sun and sky, as light recorded in one exposure. */
@@ -26,6 +26,8 @@ export interface Reading {
   lux: number
   /** how much of it gets past the other person, 0 to 1 */
   clear: number
+  /** lux-seconds it would give with the other person out of the way */
+  open: number
   /** metres, front of the light to the head */
   distance: number
   /** degrees round from the nose and from the lens; positive is camera right */
@@ -285,7 +287,7 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
     const to = sub(e.pos, head)
     const yaw = yawOf(to)
     return {
-      id: s.lights[i].id, lux, clear, distance: len(to), fromNose: wrap180(yaw - nose), fromLens: wrap180(yaw - lens),
+      id: s.lights[i].id, lux, clear, open: direct, distance: len(to), fromNose: wrap180(yaw - nose), fromLens: wrap180(yaw - lens),
       rise: Math.asin(clamp(to[1] / (len(to) || 1), -1, 1)) * DEG, role: lux > 0 ? 'fill' : 'off',
     }
   })
@@ -307,7 +309,7 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
     const fromNose = wrap180(yaw - nose)
     const fromLens = wrap180(yaw - lens)
     // The sun competes for the main light like anything else that reaches the front of the face
-    if (Math.abs(fromNose) <= 100) front.push({ id: 'sun', lux: sunLux, clear: sunClear, distance: Infinity, fromNose, fromLens, rise: Math.asin(clamp(ambient.sunDir[1], -1, 1)) * DEG, role: 'fill' })
+    if (Math.abs(fromNose) <= 100) front.push({ id: 'sun', lux: sunLux, clear: sunClear, open: sunLux / sunClear, distance: Infinity, fromNose, fromLens, rise: Math.asin(clamp(ambient.sunDir[1], -1, 1)) * DEG, role: 'fill' })
   }
   const key = front.reduce<Reading | null>((a, b) => (!a || b.lux > a.lux ? b : a), null) ?? lights.reduce<Reading | null>((a, b) => (b.role === 'rim' && (!a || b.lux > a.lux) ? b : a), null)
   if (key) key.role = key.role === 'rim' ? 'rim' : 'key'
@@ -371,6 +373,16 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
 
 /** The faces of everyone on set, the first person's first. */
 export const faces = (r: SetReading): FaceReading[] => (r.second ? [r, r.second] : [r])
+export const faceOn = (r: SetReading, who: Who): FaceReading => (who === 'second' && r.second) || r
+/** The face to expose for: the brighter of two, so that neither is overexposed. */
+export const brighter = (r: SetReading): FaceReading => (r.second && r.second.total > r.total ? r.second : r)
+
+/** Whose reading of a light to go by: the person it points at, or the one it lights more when it points at neither. */
+export function leads(r: SetReading, l: LightItem): Who {
+  if (!r.second || l.aim === 'subject') return 'subject'
+  const at = (f: FaceReading) => f.lights.find((x) => x.id === l.id)?.lux ?? 0
+  return l.aim === 'second' || at(r.second) > at(r) ? 'second' : 'subject'
+}
 
 /** A rougher stand-in for a person, a ball for the head on an upright post: near enough for the light on a backdrop. */
 export function throughBody(s: Subject, a: Vec3, b: Vec3): boolean {
@@ -386,8 +398,8 @@ export function throughBody(s: Subject, a: Vec3, b: Vec3): boolean {
 }
 
 /**
- * Power that puts this light at a given f-number on the face it points at. With two people and a light that
- * points at neither, that is the brighter face, so nobody is overexposed. `short` is how far full power falls below it.
+ * Power that puts this light at a given f-number on the face it leads on, so with a light on two people nobody is
+ * overexposed. `short` is how far full power falls below it.
  */
 export function powerFor(s: SetScene, id: string, aperture: number): { power: number; short: number } | null {
   const i = s.lights.findIndex((l) => l.id === id)
@@ -395,9 +407,8 @@ export function powerFor(s: SetScene, id: string, aperture: number): { power: nu
   const l = s.lights[i]
   const spec = lightSpec(l.specId)
   const full: LightItem = { ...l, on: true, power: 0 }
-  const lights = s.lights.map((o, k) => (k === i ? full : o))
-  const [a, b = a] = faces(readSet({ ...s, lights })).map((f) => f.lights[i].lux)
-  const lux = l.aim === 'subject' ? a : l.aim === 'second' ? b : Math.max(a, b)
+  const r = readSet({ ...s, lights: s.lights.map((o, k) => (k === i ? full : o)) })
+  const { lux } = faceOn(r, leads(r, l)).lights[i]
   if (!lux) return null
   const need = Math.log2(luxSecondsFor(aperture, s.camera.iso) / lux)
   return { power: Math.round(clamp(need, spec.minStops, 0) * 10) / 10, short: Math.max(0, need) }

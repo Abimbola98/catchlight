@@ -127,12 +127,14 @@ describe('two people', () => {
   })
   it('leaves a face in the shadow of the other the sky and what comes off the ground', () => {
     const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 9 }
-    const shut = readSet({ ...beside(-0.32, 0.4), where: 'outdoor', lights: [], panels: [] }, low)
+    const outside = { ...beside(-0.32, 0.4), where: 'outdoor' as const, lights: [], panels: [] }
+    const shut = readSet(outside, low)
     expect(shut.sunClear).toBeLessThan(0.01)
     expect(shut.total).toBeGreaterThan(60 * 0.62 + 8.9)
     expect(shut.total).toBeLessThan(60 * 0.62 + 9 + 400 * 0.01)
     expect(shut.second!.sunClear).toBe(1)
     // With the sun on the face the ground is left out, as it is for one person
-    expect(shut.second!.total).toBe(readSet({ ...one, where: 'outdoor', lights: [], panels: [] }, { ...low, ground: 0 }).total)
+    const alone = { ...outside, subject: outside.second!, second: undefined }
+    expect(shut.second!.total).toBe(readSet(alone, { ...low, ground: 0 }).total)
   })
 })

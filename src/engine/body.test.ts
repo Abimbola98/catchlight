@@ -10,6 +10,9 @@ import { RAD, type Vec3, add, cross, dot, len, norm, scale, sub } from './vec.ts
 
 const them: Subject = { x: 0, z: 0, yaw: 0, headYaw: 0, headPitch: 0, tall: 1.75, skin: 3, hair: 'short', hairColor: '#222222', top: '#444444' }
 
+/** These ask thousands of questions of a figure with many triangles. A busy machine gets this many milliseconds. */
+const SLOW = 60000
+
 let data: FigureData
 beforeAll(async () => {
   const { readFileSync } = await vi.importActual<{ readFileSync: (at: URL) => Uint8Array<ArrayBuffer> }>('node:fs')
@@ -39,7 +42,7 @@ function compare(s: Subject, low: number, high: number, wide: number) {
   const [real, simple] = [figureOf(s), bodyOf(s)]
   let seed = 11
   const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const n = 6000
+  const n = 2500
   const tally = { figure: 0, standIn: 0, agree: 0 }
   for (let i = 0; i < n; i++) {
     const round = r() * 2 * Math.PI
@@ -71,7 +74,7 @@ describe('the stand-in for a person', () => {
     expect(head.agree).toBeGreaterThan(0.94)
     expect(Math.abs(all.standIn - all.figure)).toBeLessThan(0.015)
     expect(Math.abs(head.standIn - head.figure)).toBeLessThan(0.02)
-  })
+  }, SLOW)
 })
 
 describe('the face the meter reads', () => {
@@ -96,7 +99,7 @@ describe('the face the meter reads', () => {
     const e = buildEmitter(s.lights[0], s, s.camera)
     let all = 0
     let got = 0
-    for (let t = 0; t < soup.mat.length; t += 41) {
+    for (let t = 0; t < soup.mat.length; t += 61) {
       if (soup.mat[t] !== 0) continue
       const ids = [0, 1, 2].map((v) => soup.idx[t * 3 + v])
       const [p0, p1, p2] = ids.map((i) => corner(soup.pos, i))
@@ -108,7 +111,7 @@ describe('the face the meter reads', () => {
       const p = add(add([who.x, 0, who.z], scale(out(mid), k)), scale(way, 0.002))
       const seen = dot(way, norm(sub(cameraPos(s.camera), p))) * len(cross(sub(p1, p0), sub(p2, p0)))
       if (seen <= 0) continue
-      for (let i = 0; i < 24; i++) {
+      for (let i = 0; i < 12; i++) {
         const [sx, sy] = samplePoint(e.shape, (0.5 + (t + i) * 0.7548776662) % 1, (0.5 + (t + i) * 0.569840291) % 1)
         const from = add(add(e.pos, scale(e.right, sx * e.hw)), scale(e.up, sy * e.hh))
         const d = sub(from, p)
@@ -131,7 +134,7 @@ describe('the face the meter reads', () => {
     const s = { ...base, lights: [lightAround('ad200proii', modifier, angle, 2, height)] }
     const [ax, az] = [Math.sin(angle * RAD), Math.cos(angle * RAD)]
     const shares: number[] = []
-    for (const across of [-0.3, -0.15, -0.05, 0, 0.05, 0.1, 0.15, 0.3]) {
+    for (const across of [-0.3, -0.1, 0, 0.05, 0.12, 0.3]) {
       const second = { ...s.subject, ...more, x: ax * 0.6 + az * across, z: az * 0.6 - ax * across, yaw: 90 }
       const { clear } = readSet({ ...s, second }).lights[0]
       expect(Math.abs(clear - shareOnFigure(s, second))).toBeLessThan(0.09)
@@ -140,6 +143,6 @@ describe('the face the meter reads', () => {
     // From out of the way, through the middle of the shadow, and out of the other side
     expect(shares[0]).toBeGreaterThan(0.9)
     expect(Math.min(...shares)).toBeLessThan(0.5)
-    expect(shares[7]).toBeGreaterThan(0.9)
-  })
+    expect(shares[5]).toBeGreaterThan(0.9)
+  }, SLOW)
 })

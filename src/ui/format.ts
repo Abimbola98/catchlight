@@ -31,11 +31,16 @@ export const aside = (d: number) => (Math.abs(d) < 1.5 ? 'over the lens' : Math.
 
 export const formatAngle = (d: number) => `${Math.round(d)}°`
 
+export function stopsOf(stops: number): string {
+  const r = Math.abs(Math.round(stops * 10) / 10)
+  return `${r.toFixed(1)} ${r === 1 ? 'stop' : 'stops'}`
+}
+
 /** A difference in stops, in words a photographer would use. */
 export function overUnder(stops: number): string {
   const r = Math.round(stops * 10) / 10
   if (Math.abs(r) < 0.15) return 'spot on'
-  return `${Math.abs(r).toFixed(1)} ${Math.abs(r) === 1 ? 'stop' : 'stops'} ${r > 0 ? 'over' : 'under'}`
+  return `${stopsOf(r)} ${r > 0 ? 'over' : 'under'}`
 }
 
 export const seconds = (s: number) => (s >= 0.95 ? `${s.toFixed(1)} s` : s >= 0.095 ? `${s.toFixed(1)} s` : `1/${Math.round(1 / s / (1 / s > 1000 ? 100 : 10)) * (1 / s > 1000 ? 100 : 10)} s`)

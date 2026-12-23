@@ -56,6 +56,7 @@ button:disabled { cursor: default; opacity: .4; }
 .fields { display: grid; gap: 10px; }
 .fields.two { grid-template-columns: 1fr 1fr; }
 .fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fields .whole { grid-column: 1 / -1; margin-top: -4px; }
 .field { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .field label, .field .label, .range { font-size: 12.5px; color: var(--text-2); }
 .field.num label { cursor: ew-resize; touch-action: none; user-select: none; }
@@ -355,8 +356,10 @@ canvas:has(+ .photo-wait) { visibility: hidden; }
 .warn, .meter dd small.warn { color: var(--warn); }
 .ring-top small { font-size: 12.5px; order: 1; }
 .ring-top .ring-read { order: 2; }
-@media (max-width: 900px) { .exposure { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .exposure .meter { grid-column: 1 / -1; } }
-@media (max-width: 560px) { .exposure { grid-template-columns: minmax(0, 1fr); } }
+.exposure.pair { grid-template-columns: minmax(390px, 1.6fr) repeat(3, minmax(0, 1fr)); }
+.pair .meter { grid-template-columns: repeat(4, auto); }
+@media (max-width: 900px) { .exposure, .exposure.pair { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .exposure .meter { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .exposure, .exposure.pair { grid-template-columns: minmax(0, 1fr); } .pair .meter { grid-template-columns: 1fr 1fr; gap: 10px 14px; } }
 
 .framing { display: flex; gap: 5px; flex-wrap: wrap; }
 
@@ -410,6 +413,7 @@ li:hover > .count, .count:focus-within { opacity: 1; }
 .insp-foot { display: flex; gap: 6px; }
 .verdict { display: flex; align-items: center; gap: 10px; }
 .verdict p { flex: 1; font-size: 13.5px; color: var(--text-2); }
+.verdict .line { display: block; }
 .verdict strong { font: 600 17px var(--narrow); color: var(--text); }
 .aim { display: grid; gap: 10px; justify-items: start; }
 .aim .fields { width: 100%; }

@@ -1,14 +1,14 @@
 import { type PointerEvent as RPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
-import { type Card, metered, panelCard } from '../engine/meter.ts'
+import { type Card, faces, metered, panelCard } from '../engine/meter.ts'
 import { exposureScale, formatAperture, luxSecondsFor } from '../engine/photometry.ts'
-import { EYE, cameraFrame, frameTangents, middle, people } from '../engine/scene.ts'
+import { NAMES, WHO, aimPoint, cameraFrame, frameTangents, headPoint, middle, people, standpoint, withPerson } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
 import { type Line, contour, lightField } from './field.ts'
-import { tagColor, useNow } from './reading.ts'
-import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, path } from './silhouette.ts'
+import { readLight, tagColor, useNow } from './reading.ts'
+import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, labelSpot, path } from './silhouette.ts'
 
 const tone = (v: number) => {
   const x = 0.2 * (v / 0.18) ** 1.18
@@ -17,7 +17,8 @@ const tone = (v: number) => {
 }
 
 export function PlanView() {
-  const { scene, emitters, reading, outdoors } = useNow()
+  const now = useNow()
+  const { scene, emitters, reading, outdoors } = now
   const selected = useApp((s) => s.selected)
   const select = useApp((s) => s.select)
   const edit = useApp((s) => s.edit)
@@ -46,9 +47,29 @@ export function PlanView() {
   const P = useCallback((p: Vec3): P2 => [X(p[0]), Y(p[2])], [X, Y])
   const world = useCallback((px: number, py: number): P2 => [(px - w / 2) / v.k + v.cx, (py - h / 2) / v.k + v.cz], [w, h, v])
 
-  const { subject, camera, backdrop, room } = scene
+  const { camera, backdrop, room } = scene
   const studio = scene.where === 'studio'
-  const face = subject.tall * EYE - 0.03
+  const all = people(scene)
+  const mid = middle(scene)
+  const face = all.reduce((sum, s) => sum + headPoint(s)[1], 0) / all.length
+
+  /** Where each light's label goes: behind it, seen from what it points at. */
+  const lightTags = useMemo(() => scene.lights.map((l): P2 => {
+    const from = standpoint(l.aim, scene)
+    const away = Math.atan2(l.x - from.x, l.z - from.z)
+    const back = (0.3 + modifierFor(lightSpec(l.specId), l.modifierId).depth) * v.k
+    return [clamp(X(l.x) + Math.sin(away) * back, 46, w - 46), clamp(Y(l.z) + Math.cos(away) * back, 16, h - 16)]
+  }), [scene, v, w, h, X, Y])
+  /** Where each of two people has theirs. One person needs none. */
+  const tags = useMemo(() => {
+    if (!scene.second) return []
+    const at = people(scene).map((s): P2 => [X(s.x), Y(s.z)])
+    const busy: P2[] = [...lightTags, ...[...scene.lights, ...scene.panels, scene.camera].map((o): P2 => [X(o.x), Y(o.z)])]
+    return at.map((q, i): P2 => {
+      const [x, y] = labelSpot(q, at[1 - i], busy, 0.27 * v.k + 38, 0.2 * v.k + 16)
+      return [clamp(x, 40, w - 40), clamp(y, 16, h - 16)]
+    })
+  }, [scene, lightTags, v, w, h, X, Y])
 
   // The light on the floor plan, at the height of the face
   const quick = !!held
@@ -83,7 +104,7 @@ export function PlanView() {
       const px = step * v.k * dpr
       g.drawImage(small, -px / 2, -px / 2, nx * px, nz * px)
 
-      const busy: P2[] = [[subject.x, subject.z], [camera.x, camera.z], ...scene.lights.map((l): P2 => [l.x, l.z]), ...scene.panels.map((p): P2 => [p.x, p.z])]
+      const busy: P2[] = [...people(scene).map((s): P2 => [s.x, s.z]), ...tags.map(([x, y]) => world(x, y)), [camera.x, camera.z], ...scene.lights.map((l): P2 => [l.x, l.z]), ...scene.panels.map((p): P2 => [p.x, p.z])]
       const out: typeof levels = []
       for (let s = -4; s <= 4; s++) {
         const stop = camera.aperture * 2 ** (s / 2)
@@ -99,7 +120,7 @@ export function PlanView() {
             const sx = X(x), sy = Y(z)
             if (sx < 34 || sy < 16 || sx > w - 34 || sy > h - 44) continue
             const clear = Math.min(...busy.map(([bx, bz]) => Math.hypot(bx - x, bz - z)))
-            const score = Math.min(clear, 0.75) - 0.12 * Math.hypot(x - subject.x, z - subject.z)
+            const score = Math.min(clear, 0.75) - 0.12 * Math.hypot(x - mid.x, z - mid.z)
             if (score > best) {
               best = score
               label = [x, z]
@@ -112,20 +133,26 @@ export function PlanView() {
       setLevels(out)
     })
     return () => cancelAnimationFrame(id)
-  }, [scene, emitters, v, w, h, quick, world, X, Y, face, subject, camera])
+  }, [scene, emitters, v, w, h, quick, world, X, Y, face, mid.x, mid.z, camera, tags])
 
   /* ---- Moving things ---- */
-  const drag = useRef<{ sel: Selection; dx: number; dz: number; r: number; turn?: boolean; moved: boolean } | { pan: PlanFrame; x: number; y: number; moved: boolean } | null>(null)
+  const drag = useRef<{ sel: Selection; dx: number; dz: number; from: { x: number; z: number } | undefined; r: number; turn?: boolean; moved: boolean } | { pan: PlanFrame; x: number; y: number; moved: boolean } | null>(null)
   const local = (e: { clientX: number; clientY: number }): P2 => {
     const r = box.current!.getBoundingClientRect()
     return world(e.clientX - r.left, e.clientY - r.top)
   }
   const at = (sel: Selection): P2 | null => {
     if (!sel) return null
-    if (sel.kind === 'subject') return [subject.x, subject.z]
     if (sel.kind === 'camera') return [camera.x, camera.z]
-    const o = sel.kind === 'light' ? scene.lights.find((l) => l.id === sel.id) : sel.kind === 'panel' ? scene.panels.find((p) => p.id === sel.id) : null
+    const o = sel.kind === 'subject' || sel.kind === 'second' ? scene[sel.kind] : sel.kind === 'light' ? scene.lights.find((l) => l.id === sel.id) : sel.kind === 'panel' ? scene.panels.find((p) => p.id === sel.id) : null
     return o ? [o.x, o.z] : null
+  }
+  /** What Shift keeps this at the same distance from. One of two people circles the other. */
+  const pivot = (sel: NonNullable<Selection>) => {
+    if (sel.kind === 'subject') return scene.second
+    if (sel.kind === 'second') return scene.subject
+    const l = sel.kind === 'light' && scene.lights.find((x) => x.id === sel.id)
+    return l ? standpoint(l.aim, scene) : mid
   }
   const grab = (sel: NonNullable<Selection>, turn = false) => (e: RPointerEvent) => {
     if (e.button) return
@@ -134,7 +161,8 @@ export function PlanView() {
     select(sel)
     const o = at(sel)!
     const [x, z] = local(e)
-    drag.current = { sel, dx: o[0] - x, dz: o[1] - z, r: Math.hypot(o[0] - subject.x, o[1] - subject.z), turn, moved: false }
+    const from = pivot(sel)
+    drag.current = { sel, dx: o[0] - x, dz: o[1] - z, from, r: from ? Math.hypot(o[0] - from.x, o[1] - from.z) : 0, turn, moved: false }
     setHeld(v)
   }
   const down = (e: RPointerEvent) => {
@@ -160,7 +188,7 @@ export function PlanView() {
       const yaw = Math.round(Math.atan2(mx - o[0], mz - o[1]) * DEG)
       const y = e.shiftKey ? Math.round(yaw / 15) * 15 : yaw
       edit((s) => {
-        if (sel.kind === 'subject') return { ...s, subject: { ...s.subject, yaw: y } }
+        if (sel.kind === 'subject' || sel.kind === 'second') return withPerson(s, sel.kind, { yaw: y })
         if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, aim: 'free', yaw: y } : l)) }
         if (sel.kind === 'panel') return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, yaw: y } : p)) }
         return s
@@ -170,10 +198,10 @@ export function PlanView() {
     const snap = (n: number) => (e.altKey ? Math.round(n * 1000) / 1000 : Math.round(n / 0.05) * 0.05)
     let x = mx + d.dx
     let z = mz + d.dz
-    if (e.shiftKey && sel.kind !== 'subject' && d.r > 0.1) {
-      const a = Math.atan2(x - subject.x, z - subject.z)
-      x = subject.x + Math.sin(a) * d.r
-      z = subject.z + Math.cos(a) * d.r
+    if (e.shiftKey && d.from && d.r > 0.1) {
+      const a = Math.atan2(x - d.from.x, z - d.from.z)
+      x = d.from.x + Math.sin(a) * d.r
+      z = d.from.z + Math.cos(a) * d.r
     } else {
       x = snap(x)
       z = snap(z)
@@ -181,8 +209,8 @@ export function PlanView() {
     x = clamp(x, -30, 30)
     z = clamp(z, -30, 30)
     edit((s) => {
-      if (sel.kind === 'subject') return { ...s, subject: { ...s.subject, x, z } }
-      if (sel.kind === 'camera') return Math.hypot(x - s.subject.x, z - s.subject.z) < 0.35 ? s : { ...s, camera: { ...s.camera, x, z } }
+      if (sel.kind === 'subject' || sel.kind === 'second') return withPerson(s, sel.kind, { x, z })
+      if (sel.kind === 'camera') return [...people(s), middle(s)].some((p) => Math.hypot(x - p.x, z - p.z) < 0.35) ? s : { ...s, camera: { ...s.camera, x, z } }
       if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, x, z } : l)) }
       if (sel.kind === 'panel') return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, x, z } : p)) }
       return s
@@ -213,10 +241,10 @@ export function PlanView() {
 
   /* ---- Drawing ---- */
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
-  const frame = cameraFrame(camera, middle(scene))
+  const frame = cameraFrame(camera, mid)
   const [tanX] = frameTangents(camera)
   const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
-  const reach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - subject.x, camera.z - subject.z) + 1.5
+  const reach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - mid.x, camera.z - mid.z) + 1.5
   const edge = (s: number): Vec3 => {
     const a = camYaw + Math.atan(tanX) * s
     const l = reach / Math.cos(Math.atan(tanX))
@@ -232,10 +260,6 @@ export function PlanView() {
     return out.join('')
   }, [world, w, h, v.k, X, Y])
 
-  const bodyDeg = -subject.yaw
-  const headDeg = -(subject.yaw + subject.headYaw)
-  const k = (subject.tall / 1.75) * v.k
-  const [sx, sy] = [X(subject.x), Y(subject.z)]
   const bar = v.k > 90 ? 0.5 : v.k > 40 ? 1 : 2
   const turnHandle = (sel: NonNullable<Selection>, x: number, z: number, yaw: number, len: number) => {
     const a = (yaw * Math.PI) / 180
@@ -291,18 +315,25 @@ export function PlanView() {
           )
         })}
 
-        <g className={`item person${is('subject') ? ' on' : ''}`} onPointerDown={grab({ kind: 'subject' })}>
-          <title>Subject</title>
-          <circle cx={sx} cy={sy} r={Math.max(18, 0.26 * k)} className="hit" />
-          <g transform={`translate(${sx} ${sy}) rotate(${bodyDeg}) scale(${k})`}>
-            <path d={SHOULDERS} className="shoulders" style={{ fill: subject.top }} />
-          </g>
-          <g transform={`translate(${sx} ${sy}) rotate(${headDeg}) scale(${k})`}>
-            <path d={NOSE} className="nose" />
-            <ellipse cx={0} cy={0.012} rx={0.077} ry={0.1} className="head" />
-          </g>
-          {is('subject') && turnHandle({ kind: 'subject' }, subject.x, subject.z, subject.yaw, Math.max(40, 0.36 * k))}
-        </g>
+        {all.map((s, i) => {
+          const who = WHO[i]
+          const [sx, sy] = [X(s.x), Y(s.z)]
+          const k = (s.tall / 1.75) * v.k
+          return (
+            <g key={who} className={`item person${is(who) ? ' on' : ''}`} onPointerDown={grab({ kind: who })}>
+              <title>{scene.second ? NAMES[who] : 'Subject'}</title>
+              <circle cx={sx} cy={sy} r={Math.max(18, 0.26 * k)} className="hit" />
+              <g transform={`translate(${sx} ${sy}) rotate(${-s.yaw}) scale(${k})`}>
+                <path d={SHOULDERS} className="shoulders" style={{ fill: s.top }} />
+              </g>
+              <g transform={`translate(${sx} ${sy}) rotate(${-(s.yaw + s.headYaw)}) scale(${k})`}>
+                <path d={NOSE} className="nose" />
+                <ellipse cx={0} cy={0.012} rx={0.077} ry={0.1} className="head" />
+              </g>
+              {is(who) && turnHandle({ kind: who }, s.x, s.z, s.yaw, Math.max(40, 0.36 * k))}
+            </g>
+          )
+        })}
 
         {scene.lights.map((l, i) => {
           const e = emitters[i]
@@ -310,20 +341,18 @@ export function PlanView() {
           const mod = modifierFor(spec, l.modifierId)
           const g = gearPoints(e, mod)
           const on = is('light', l.id)
-          const r = reading.lights[i]
+          const r = readLight(now, i)
           const shell = hull([...g.shell, ...g.head].map(P))
           const [lx, ly] = P(e.pos)
-          const away = Math.atan2(l.x - subject.x, l.z - subject.z)
-          const back = 0.3 + mod.depth
-          const tx = clamp(lx + Math.sin(away) * back * v.k, 46, w - 46)
-          const ty = clamp(ly + Math.cos(away) * back * v.k, 16, h - 16)
+          const target = aimPoint(l.aim, scene)
+          const [sx, sy] = P(target ?? e.pos)
           return (
             <g key={l.id} className={`item light${on ? ' on' : ''}${l.on ? '' : ' dark'}`} style={{ color: tagColor(l.tag) }} onPointerDown={grab({ kind: 'light', id: l.id })}>
-              {on && l.aim === 'subject' && <line x1={lx} y1={ly} x2={sx} y2={sy} className="aim" />}
+              {on && target && <line x1={lx} y1={ly} x2={sx} y2={sy} className="aim" />}
               <circle cx={lx} cy={ly} r={20} className="hit" />
               <path d={path(shell)} className="shell" />
               <path d={path(hull(g.face.map(P)))} className="glow" />
-              <g transform={`translate(${tx} ${ty})`} className="tag">
+              <g transform={`translate(${lightTags[i][0]} ${lightTags[i][1]})`} className="tag">
                 <rect x={-33} y={-10} width={66} height={20} rx={10} />
                 <circle cx={-23} cy={0} r={7.5} />
                 <text x={-23} y={3.6} textAnchor="middle" className="letter">{l.tag}</text>
@@ -331,7 +360,7 @@ export function PlanView() {
               </g>
               <title>{`${l.tag}: ${spec.short}, ${mod.short}`}</title>
               {on && l.aim === 'free' && turnHandle({ kind: 'light', id: l.id }, l.x, l.z, l.yaw, 54)}
-              {on && l.aim === 'subject' && (() => {
+              {on && target && (() => {
                 const mx = (lx + sx) / 2, my = (ly + sy) / 2
                 return Math.hypot(lx - sx, ly - sy) > 70 && (
                   <g transform={`translate(${mx} ${my})`} className="note">
@@ -340,6 +369,22 @@ export function PlanView() {
                   </g>
                 )
               })()}
+            </g>
+          )
+        })}
+
+        {tags.map(([x, y], i) => {
+          const who = WHO[i]
+          const { total } = faces(reading)[i]
+          return (
+            <g key={who} className={`item person${is(who) ? ' on' : ''}`} onPointerDown={grab({ kind: who })}>
+              <title>{NAMES[who]}</title>
+              <g transform={`translate(${x} ${y})`} className="tag">
+                <rect x={-33} y={-10} width={66} height={20} rx={10} />
+                <circle cx={-23} cy={0} r={7.5} />
+                <text x={-23} y={3.6} textAnchor="middle" className="letter">{i + 1}</text>
+                <text x={9} y={4} textAnchor="middle">{total > 0 ? formatAperture(metered(total, camera)) : 'no light'}</text>
+              </g>
             </g>
           )
         })}
@@ -353,11 +398,11 @@ export function PlanView() {
           </g>
         </g>
         {outdoors && outdoors.altitude > 0 && !outdoors.shaded && outdoors.light.sunLux > 500 && (() => {
-          // From the edge of the drawing towards the subject, the way the sun shines
+          // From the edge of the drawing towards the people, the way the sun shines
           const [dx, , dz] = outdoors.sunDir
           const flat = Math.hypot(dx, dz) || 1
           const ux = dx / flat, uy = dz / flat
-          const [ax, ay] = [X(subject.x), Y(subject.z)]
+          const [ax, ay] = [X(mid.x), Y(mid.z)]
           const t = Math.min(...[(ux > 0 ? w - 44 - ax : 44 - ax) / ux, (uy > 0 ? h - 44 - ay : 44 - ay) / uy].filter((q) => q > 0 && Number.isFinite(q)))
           const [bx, by] = [ax + ux * t, ay + uy * t]
           return (

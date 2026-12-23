@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useApp } from '../state.ts'
-import type { Now } from '../studio/reading.ts'
+import { type Now, evenness, inTheWay } from '../studio/reading.ts'
 import { Boundary } from '../ui/Boundary.tsx'
 import { Segmented } from '../ui/bits.tsx'
 import { DayStrip } from './DayStrip.tsx'
@@ -65,7 +65,8 @@ export function DaylightCaption({ now }: { now: Now }) {
     <div className="caption">
       <div>
         <h2>{o.words.name}{o.altitude > 0 && !o.shaded && o.light.sunLux > 500 ? `, ${sunSide(o.azimuth, heading)}` : ''}</h2>
-        <p>{o.words.detail} Natural light only.</p>
+        <p>{o.words.detail} Natural light only.{now.scene.second && ` ${evenness(now.reading)}.`}</p>
+        {inTheWay(now).map((w) => <p key={w.words} className="warn">{w.words}</p>)}
       </div>
       <button type="button" className="btn primary" title="Opens the set outdoors in this light, with daylight a stop under your lights and the two together on exposure." onClick={bringLights}>Add my lights</button>
     </div>

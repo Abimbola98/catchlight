@@ -50,6 +50,8 @@ export interface PanelItem {
 /** The two places for a person on set. The first is always filled. */
 export type Who = 'subject' | 'second'
 
+export const WHO: Who[] = ['subject', 'second']
+
 /** What to call them once there are two. */
 export const NAMES: Record<Who, string> = { subject: 'Person 1', second: 'Person 2' }
 
@@ -126,6 +128,9 @@ export type People = Pick<SetScene, 'subject' | 'second'>
 /** Everyone on set, the first person first. */
 export const people = (p: People): Subject[] => (p.second ? [p.subject, p.second] : [p.subject])
 
+/** The same set with something about one person changed. Nothing happens if they are not there. */
+export const withPerson = (s: SetScene, who: Who, change: Partial<Subject>): SetScene => (s[who] ? { ...s, [who]: { ...s[who], ...change } } : s)
+
 /** What the lens points at on the floor: the person, or halfway between two. */
 export const middle = ({ subject: a, second: b }: People): { x: number; z: number } => (b ? { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 } : a)
 
@@ -152,6 +157,12 @@ export function aimPoint(aim: LightItem['aim'], p: People): Vec3 | null {
   const { subject: a, second: b } = p
   if (!b || aim === 'subject') return headPoint(a)
   return aim === 'second' ? headPoint(b) : scale(add(headPoint(a), headPoint(b)), 0.5)
+}
+
+/** The spot on the floor that a light's distance is measured from: under the point it follows, or the middle of the people. */
+export function standpoint(aim: LightItem['aim'], p: People): { x: number; z: number } {
+  if (aim === 'subject') return p.subject
+  return (aim === 'second' && p.second) || middle(p)
 }
 
 export function lightDirection(l: LightItem, p: People): Vec3 {

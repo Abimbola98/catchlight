@@ -39,6 +39,29 @@ export function around(s: SetScene, w: number, h: number): PlanFrame {
   return { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, k: clamp(Math.min(w / (x1 - x0), h / (z1 - z0)), 25, 260) }
 }
 
+/**
+ * A free spot for a label beside one of two people: on the side away from the `other`, unless something `busy` is there.
+ * `wide` and `deep` are how far the label stands off, sideways and up or down.
+ */
+export function labelSpot(at: P2, other: P2, busy: P2[], wide: number, deep: number): P2 {
+  const [dx, dy] = [at[0] - other[0], at[1] - other[1]]
+  const away = Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : 0
+  let best = at
+  let most = -Infinity
+  for (let i = 0; i < 8; i++) {
+    const turn = (i * Math.PI) / 4
+    const q: P2 = [at[0] + Math.cos(away + turn) * wide, at[1] + Math.sin(away + turn) * deep]
+    // Labels are wide and low, so things above and below them count as further off
+    const room = Math.min(wide, ...[other, ...busy].map(([x, y]) => Math.hypot(q[0] - x, (q[1] - y) * 1.8)))
+    const score = room + wide * 0.2 * Math.cos(turn)
+    if (score > most + 1e-6) {
+      most = score
+      best = q
+    }
+  }
+  return best
+}
+
 /** Smallest outline that contains all the points. */
 export function hull(points: P2[]): P2[] {
   const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])

@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
-import { type SetReading, readSet } from '../engine/meter.ts'
+import { type Reading, type SetReading, faceOn, faces, leads, readSet } from '../engine/meter.ts'
 import { type Outdoors, outdoorLight } from '../engine/outdoors.ts'
-import type { SetScene } from '../engine/scene.ts'
+import { NAMES, type SetScene, aimPoint, cameraPos } from '../engine/scene.ts'
+import { DEG, type Vec3, len, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
+import { stopsOf } from '../ui/format.ts'
 
 export interface Now {
   scene: SetScene
@@ -28,6 +30,46 @@ export function useNow(): Now {
     last = { scene, plan: key, now }
     return now
   }, [scene, key, plan])
+}
+
+/**
+ * One line's worth about a light: the reading at the face it leads on, and how it stands to `from`.
+ * That is the point it aims at, or that same face for a fixed aim.
+ */
+export function readLight({ scene, reading, emitters }: Pick<Now, 'scene' | 'reading' | 'emitters'>, i: number): Pick<Reading, 'lux' | 'distance' | 'fromLens' | 'rise'> & { from: Vec3 } {
+  const l = scene.lights[i]
+  const who = leads(reading, l)
+  const from = aimPoint(l.aim === 'free' ? who : l.aim, scene)!
+  const r = faceOn(reading, who).lights[i]
+  if (!scene.second || l.aim !== 'both') return { ...r, from }
+  const to = sub(emitters[i].pos, from)
+  return { lux: r.lux, from, distance: len(to), fromLens: wrap180(yawOf(to) - yawOf(sub(cameraPos(scene.camera), from))), rise: Math.asin(to[1] / (len(to) || 1)) * DEG }
+}
+
+/** The gap between two faces. Past nine stops one of them is simply dark. */
+export const gapOf = (gap: number) => (Math.abs(gap) > 9 ? 'over 9 stops' : stopsOf(gap))
+
+/** How evenly two faces are lit, in a few words. */
+export function evenness({ total, second, gap }: SetReading): string {
+  if (gap === null) return total ? `No light on ${NAMES.second}` : second?.total ? `No light on ${NAMES.subject}` : 'No light on either face'
+  return Math.abs(gap) < 0.25 ? 'Even light on both faces' : `${NAMES[gap > 0 ? 'subject' : 'second']} is ${gapOf(gap)} brighter`
+}
+
+/** Who stands in whose light, in words. `id` is the light, or 'sun'. */
+export function inTheWay({ scene, reading, outdoors }: Pick<Now, 'scene' | 'reading' | 'outdoors'>): { id: string; words: string }[] {
+  if (!reading.second) return []
+  return faces(reading).flatMap((f, i) => {
+    const [them, other] = i ? [NAMES.second, NAMES.subject] : [NAMES.subject, NAMES.second]
+    const strongest = Math.max(...f.lights.map((l) => l.open))
+    const out = f.lights.flatMap((l, k) => {
+      // A light that would hardly touch this face is no loss, and nor is a fifth of a stop
+      if (l.open < strongest * 0.1 || l.clear > 0.87) return []
+      const { tag } = scene.lights[k]
+      return [{ id: l.id, words: l.clear < 0.03 ? `${other} blocks light ${tag} from ${them}.` : `${other} is in the way of light ${tag}, so ${them} gets ${stopsOf(-Math.log2(l.clear))} less of it.` }]
+    })
+    if (outdoors?.ambient.sun && f.sunClear < 0.87) out.push({ id: 'sun', words: `${other} hides ${f.sunClear < 0.1 ? '' : 'part of '}the sun from ${them}.` })
+    return out
+  })
 }
 
 export const TAG_COLORS: Record<string, string> = {

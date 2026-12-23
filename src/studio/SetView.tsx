@@ -1,12 +1,13 @@
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
-import { metered } from '../engine/meter.ts'
+import { faces, metered } from '../engine/meter.ts'
 import { formatAperture } from '../engine/photometry.ts'
+import { NAMES, WHO, people, withPerson } from '../engine/scene.ts'
 import { type Vec3, RAD, add, basis, clamp, dot, scale, sub } from '../engine/vec.ts'
 import type { View } from '../render/assemble.ts'
-import { useApp } from '../state.ts'
+import { type Selection, useApp } from '../state.ts'
 import { Toggle } from '../ui/bits.tsx'
-import { tagColor, useNow } from './reading.ts'
+import { readLight, tagColor, useNow } from './reading.ts'
 import { useTracer } from './tracer.ts'
 
 interface Orbit {
@@ -99,26 +100,31 @@ export function SetView() {
     return () => el.removeEventListener('wheel', wheel)
   }, [])
 
-  const hold = useRef<{ id: string; kind: 'light' | 'panel'; y: number; dx: number; dz: number; cy: number } | null>(null)
-  const pick = (kind: 'light' | 'panel', id: string, p: Vec3) => (e: PointerEvent) => {
+  const hold = useRef<{ sel: NonNullable<Selection>; y: number; dx: number; dz: number; cy: number } | null>(null)
+  const pick = (sel: NonNullable<Selection>, p: Vec3) => (e: PointerEvent) => {
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
-    select({ kind, id })
+    select(sel)
     const g = onLevel(e, p[1])
-    if (g) hold.current = { id, kind, y: p[1], dx: p[0] - g[0], dz: p[2] - g[1], cy: e.clientY }
+    if (g) hold.current = { sel, y: p[1], dx: p[0] - g[0], dz: p[2] - g[1], cy: e.clientY }
   }
   const shift = (e: PointerEvent) => {
     const d = hold.current
     if (!d) return
     e.stopPropagation()
+    const { sel } = d
     const by = Math.round((((d.cy - e.clientY) * 2 * view.tan[1] * orbit.away) / h) * 20) / 20
     const g = e.shiftKey ? null : onLevel(e, d.y)
-    const put = <T extends { id: string; x: number; z: number; height: number }>(o: T): T => {
-      if (o.id !== d.id) return o
+    const spot = g && { x: clamp(Math.round((g[0] + d.dx) * 20) / 20, -12, 12), z: clamp(Math.round((g[1] + d.dz) * 20) / 20, -12, 12) }
+    const put = <T extends { id: string; height: number }>(o: T): T => {
+      if (!('id' in sel) || o.id !== sel.id) return o
       if (e.shiftKey) return { ...o, height: clamp(Math.round((d.y + by) * 20) / 20, 0.1, 6) }
-      return g ? { ...o, height: d.y, x: clamp(Math.round((g[0] + d.dx) * 20) / 20, -12, 12), z: clamp(Math.round((g[1] + d.dz) * 20) / 20, -12, 12) } : o
+      return spot ? { ...o, height: d.y, ...spot } : o
     }
-    edit((s) => (d.kind === 'light' ? { ...s, lights: s.lights.map(put) } : { ...s, panels: s.panels.map(put) }), 'move3d')
+    edit((s) => {
+      if (sel.kind === 'subject' || sel.kind === 'second') return spot ? withPerson(s, sel.kind, spot) : s
+      return sel.kind === 'light' ? { ...s, lights: s.lights.map(put) } : { ...s, panels: s.panels.map(put) }
+    }, 'move3d')
   }
   const drop = () => (hold.current = null)
 
@@ -131,12 +137,12 @@ export function SetView() {
         const at = project(add(emitters[i].pos, [0, emitters[i].hh * 0.9 + 0.12, 0]))
         if (!at || at[0] < 0 || at[1] < 0 || at[0] > w || at[1] > h) return null
         const spec = lightSpec(l.specId)
-        const lux = reading.lights[i].lux
+        const { lux } = readLight(now, i)
         return (
           <button
             key={l.id} type="button" className={`pin${selected?.kind === 'light' && selected.id === l.id ? ' on' : ''}`} style={{ left: at[0], top: at[1] }}
             title={`${spec.short}, ${modifierFor(spec, l.modifierId).short}. Drag to move, Shift and drag for height.`}
-            onPointerDown={pick('light', l.id, emitters[i].pos)} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
+            onPointerDown={pick({ kind: 'light', id: l.id }, emitters[i].pos)} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
           ><b style={{ background: tagColor(l.tag) }}>{l.tag}</b>{l.on ? (lux > 0 ? `${formatAperture(metered(lux, scene.camera))}` : 'no hit') : 'off'}</button>
         )
       })}
@@ -146,8 +152,20 @@ export function SetView() {
         return (
           <button
             key={p.id} type="button" className={`pin plain${selected?.kind === 'panel' && selected.id === p.id ? ' on' : ''}`} style={{ left: at[0], top: at[1] }}
-            onPointerDown={pick('panel', p.id, [p.x, p.height, p.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
+            onPointerDown={pick({ kind: 'panel', id: p.id }, [p.x, p.height, p.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
           >{p.name.split(',')[0]}</button>
+        )
+      })}
+      {state.phase === 'ready' && scene.second && people(scene).map((s, i) => {
+        const at = project([s.x, s.tall + 0.1, s.z])
+        if (!at || at[0] < 0 || at[1] < 0 || at[0] > w || at[1] > h) return null
+        const { total } = faces(reading)[i]
+        return (
+          <button
+            key={WHO[i]} type="button" className={`pin${selected?.kind === WHO[i] ? ' on' : ''}`} style={{ left: at[0], top: at[1] }}
+            title={`${NAMES[WHO[i]]}. Drag to move.`}
+            onPointerDown={pick({ kind: WHO[i] }, [s.x, s.tall, s.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
+          ><b style={{ background: 'var(--text)' }}>{i + 1}</b>{total > 0 ? formatAperture(metered(total, scene.camera)) : 'no light'}</button>
         )
       })}
       <div className="set3d-tools" onPointerDown={(e) => e.stopPropagation()}>

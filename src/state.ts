@@ -50,6 +50,8 @@ export interface AppState extends Kept {
   addPanel: (kind: string) => void
   /** Put a second person on set, or do nothing if there are two. */
   addPerson: () => void
+  /** Take one of two people off the set. The other becomes the only one. */
+  removePerson: (who: Who) => void
   duplicate: () => void
   removeSelected: () => void
   save: (name: string) => void
@@ -286,6 +288,12 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     get().edit((s) => withSecond(s, personBeside(s)))
     set({ selected: { kind: 'second' } })
   },
+  removePerson: (who) => {
+    const { selected, scene, edit } = get()
+    if (!scene.second) return
+    edit((s) => without(s, who))
+    if (selected?.kind === 'subject' || selected?.kind === 'second') set({ selected: null })
+  },
   duplicate: () => {
     const { selected, scene, edit } = get()
     const over = (x: number) => 2 * middle(scene).x - x
@@ -309,13 +317,11 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     }
   },
   removeSelected: () => {
-    const { selected, scene, edit } = get()
+    const { selected, edit, removePerson } = get()
+    if (selected?.kind === 'subject' || selected?.kind === 'second') return removePerson(selected.kind)
     if (selected?.kind === 'light') edit((s) => ({ ...s, lights: s.lights.filter((l) => l.id !== selected.id) }))
     else if (selected?.kind === 'panel') edit((s) => ({ ...s, panels: s.panels.filter((p) => p.id !== selected.id) }))
-    else if (scene.second && (selected?.kind === 'subject' || selected?.kind === 'second')) {
-      const who = selected.kind
-      edit((s) => without(s, who))
-    } else return
+    else return
     set({ selected: null })
   },
 

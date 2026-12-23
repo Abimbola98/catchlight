@@ -1,9 +1,9 @@
 import { type FormEvent, useMemo, useState } from 'react'
 import { type LightSpec, allLights, lightSpec, modifierFor } from '../engine/gear.ts'
-import { metered } from '../engine/meter.ts'
+import { faces, metered } from '../engine/meter.ts'
 import { formatAperture, formatPower } from '../engine/photometry.ts'
 import { MY_LIGHT, PANEL_KINDS, newId } from '../engine/presets.ts'
-import type { SetScene } from '../engine/scene.ts'
+import { NAMES, type SetScene, WHO, people } from '../engine/scene.ts'
 import { useApp } from '../state.ts'
 import { Popover } from '../ui/bits.tsx'
 import { tagColor, useNow } from './reading.ts'
@@ -122,10 +122,12 @@ export function AddLight() {
 
 export function GearList() {
   const { scene, reading } = useNow()
-  const { selected, select, edit, addPanel, kit } = useApp()
+  const { selected, select, edit, addPanel, addPerson, removePerson, kit } = useApp()
   const used = inUse(scene)
   const over = Object.entries(used).filter(([id, n]) => n > (kit[id] ?? 0))
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
+  const c = scene.camera
+  const two = !!scene.second
   return (
     <section className="gear" aria-label="On set">
       <div className="gear-add">
@@ -139,17 +141,18 @@ export function GearList() {
             </ul>
           )}
         </Popover>
+        {!two && <button type="button" className="btn" title="Put a second person on the set" onClick={addPerson}>Add person</button>}
       </div>
       <ul className="gear-list">
         {scene.lights.map((l, i) => {
           const spec = lightSpec(l.specId)
-          const lux = reading.lights[i].lux
+          const each = faces(reading).map((f) => f.lights[i].lux)
           return (
             <li key={l.id} className={`${is('light', l.id) ? 'on' : ''}${l.on ? '' : ' dim'}`}>
               <button type="button" className="gear-row" aria-pressed={is('light', l.id)} onClick={() => select({ kind: 'light', id: l.id })}>
                 <b className="letter" style={{ background: tagColor(l.tag) }}>{l.tag}</b>
                 <span className="gear-name">{spec.short}<small>{modifierFor(spec, l.modifierId).short}{l.grid && modifierFor(spec, l.modifierId).grid ? ' with grid' : ''}</small></span>
-                <span className="gear-read">{l.on ? formatPower(l.power) : 'off'}<small>{l.on ? (lux > 0 ? `${formatAperture(metered(lux, scene.camera))}` : 'misses') : ''}</small></span>
+                <span className="gear-read">{l.on ? formatPower(l.power) : 'off'}<small title={two && l.on ? 'By itself, on Person 1 and on Person 2' : undefined}>{l.on ? (each.some(Boolean) ? each.map((lux) => (lux > 0 ? formatAperture(metered(lux, c)) : '–')).join(' | ') : 'misses') : ''}</small></span>
               </button>
               <button
                 type="button" className="icon power" role="switch" aria-checked={l.on} aria-label={`Light ${l.tag}`} title={l.on ? 'Turn off' : 'Turn on'}
@@ -167,12 +170,22 @@ export function GearList() {
         ))}
         <li className={is('camera') ? 'on' : ''}>
           <button type="button" className="gear-row" aria-pressed={is('camera')} onClick={() => select({ kind: 'camera' })}>
-            <i className="swatch cam" /><span className="gear-name">Camera</span><span className="gear-read quiet">{Math.round(scene.camera.focal)} mm</span>
+            <i className="swatch cam" /><span className="gear-name">Camera</span><span className="gear-read quiet">{Math.round(c.focal)} mm</span>
           </button>
         </li>
-        <li className={is('subject') ? 'on' : ''}>
-          <button type="button" className="gear-row" aria-pressed={is('subject')} onClick={() => select({ kind: 'subject' })}><i className="swatch" style={{ background: scene.subject.top }} /><span className="gear-name">Subject</span></button>
-        </li>
+        {people(scene).map((p, i) => {
+          const who = WHO[i]
+          const { total } = faces(reading)[i]
+          return (
+            <li key={who} className={is(who) ? 'on' : ''}>
+              <button type="button" className="gear-row" aria-pressed={is(who)} onClick={() => select({ kind: who })}>
+                <i className="swatch" style={{ background: p.top }} /><span className="gear-name">{two ? NAMES[who] : 'Subject'}</span>
+                {two && <span className="gear-read" title="A meter held at this face, with every light on">{total > 0 ? formatAperture(metered(total, c)) : 'no light'}</span>}
+              </button>
+              {two && <button type="button" className="icon" aria-label={`Take ${NAMES[who]} off the set`} title={`Take ${NAMES[who]} off the set`} onClick={() => removePerson(who)}>×</button>}
+            </li>
+          )
+        })}
         <li className={is('set') ? 'on' : ''}>
           <button type="button" className="gear-row" aria-pressed={is('set')} onClick={() => select({ kind: 'set' })}><i className="swatch" style={{ background: scene.where === 'studio' ? scene.backdrop.color : '#71804f' }} /><span className="gear-name">{scene.where === 'studio' ? 'Backdrop and room' : 'Outdoors'}</span></button>
         </li>
