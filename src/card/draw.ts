@@ -4,7 +4,7 @@ import { modifierFor, lightSpec } from '../engine/gear.ts'
 import { panelCard } from '../engine/meter.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatPower } from '../engine/photometry.ts'
-import { type CameraRig, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { type CameraRig, cameraFrame, frameTangents, isUp } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
 import { PAPER, type Shape, metreAt, paintPlan, toMercator } from '../location/buildings.ts'
@@ -13,7 +13,7 @@ import { clock } from '../location/spot.ts'
 import { isBare } from '../location/trees.ts'
 import type { Units } from '../state.ts'
 import { type Now, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, gearPoints, hull } from '../studio/silhouette.ts'
+import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
 import type { CardText, Cell } from './facts.ts'
 
@@ -201,16 +201,10 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
   for (const { l, e } of lit) if (l.aim === 'subject') line(g, P(e.pos), them, '#0006', 2, [3, 7])
   line(g, eye, them, '#0004', 1.5)
 
-  for (const p of s.panels) {
-    const c = panelCard(p)
-    const n = p.round ? 24 : 4
-    const rim = Array.from({ length: n }, (_, i): P2 => {
-      const a = (i / n) * 2 * Math.PI
-      const [u, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
-      return [X(c.pos[0] + c.right[0] * u * c.hw + c.up[0] * t * c.hh), Y(c.pos[2] + c.right[2] * u * c.hw + c.up[2] * t * c.hh)]
-    })
-    shape(g, hull(rim), '#222', '#222', 9)
-    shape(g, hull(rim), { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
+  for (const p of s.panels.filter(isUp)) {
+    const outline = boardOutline(panelCard(p), P)
+    shape(g, outline, '#222', '#222', 9)
+    shape(g, outline, { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
   }
 
   const k = (subject.tall / 1.75) * v.k
@@ -355,6 +349,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     g.fillStyle = '#1a1a1a'
     g.fillRect(photo.x, photo.y, photo.w, photo.h)
     if (picture) g.drawImage(picture, photo.x, photo.y, photo.w, photo.h)
+    else say(g, 'No picture preview', photo.x + photo.w / 2, photo.y + photo.h / 2, text(28), '#b2b2b2', photo.w - GAP, 'center')
   })
   const gear = t.items.length > 0
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))

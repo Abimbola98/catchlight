@@ -45,7 +45,15 @@ export interface PanelItem {
   height: number
   yaw: number
   pitch: number
+  /** 'light' keeps turning a reflector so that it throws the main light on to the face; otherwise it holds yaw and pitch */
+  aim?: 'light' | 'free'
+  /** false while it is taken off the set. Boards had no switch at first, so nothing here means it is up. */
+  on?: boolean
 }
+
+export const isUp = (p: PanelItem) => p.on !== false
+/** V-flats stand on the floor, so they turn but do not tilt. Everything else is held by a stand. */
+export const standsAlone = (p: PanelItem) => p.kind.startsWith('vflat')
 
 export interface Subject {
   x: number

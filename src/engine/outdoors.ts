@@ -1,10 +1,11 @@
 /** Daylight at a place and time, turned into light on set. */
 
-import { type SkyKind, daylight, describeLight, skyModel } from './atmosphere.ts'
+import { type SkyKind, daylight, describeLight, skyModel, skyPattern } from './atmosphere.ts'
+import { hexToLinear, luminance } from './color.ts'
 import type { Ambient } from './meter.ts'
 import type { CameraRig } from './scene.ts'
 import { type Place, sunPosition, zonedTime } from './sun.ts'
-import { direction, wrap180 } from './vec.ts'
+import { clamp, direction, dot, wrap180 } from './vec.ts'
 
 /** What stands between the sun and the spot, as far as the map can tell. */
 export interface Shade {
@@ -61,16 +62,19 @@ export function outdoorLight(p: OutdoorPlan, c: CameraRig) {
   const shade = p.shade === 'shade' ? WALL : (p.shade === 'auto' && p.mapShade) || OPEN
   const kind = sunKind(shade.sun)
   const sunDir = direction(bearingToYaw(sun.azimuth, p.heading), sun.altitude)
+  const sky = skyModel(sun.altitude, p.sky, light, c.wb)
+  const ground = (GROUNDS.find((g) => g.id === p.ground) ?? GROUNDS[0]).hex
   const ambient: Ambient = {
     sunDir,
     sun: light.sunLux * c.shutter * shade.sun,
     sky: light.skyLux * c.shutter * shade.sky,
+    // The same sky as in the shader
+    glow: (way) => (skyPattern(sky, way[1], Math.acos(clamp(dot(way, sunDir), -1, 1))) * sky.scale * Math.PI) / light.skyLux,
+    ground: luminance(hexToLinear(ground)),
   }
   return {
     sunDir, altitude: sun.altitude, azimuth: sun.azimuth, hazy: p.sky === 'hazy', light, shade, shaded: kind === 'none',
-    sky: skyModel(sun.altitude, p.sky, light, c.wb),
-    ground: (GROUNDS.find((g) => g.id === p.ground) ?? GROUNDS[0]).hex,
-    ambient,
+    sky, ground, ambient,
     words: kind === 'full' || sun.altitude <= 0 || p.sky === 'overcast'
       ? describeLight(sun.altitude, p.sky, light)
       : kind === 'none'

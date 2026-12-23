@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { changes, standNew } from '../engine/boards.ts'
+import { buildEmitter } from '../engine/emitter.ts'
 import { metered, readSet } from '../engine/meter.ts'
 import { OPEN, type OutdoorPlan, WALL, outdoorLight } from '../engine/outdoors.ts'
-import { buildRecipe } from '../engine/presets.ts'
+import { PANEL_KINDS, buildRecipe, panelAround } from '../engine/presets.ts'
 import { formatShutter } from '../engine/photometry.ts'
 import { useApp } from '../state.ts'
 import { type Round, dayLine, naturalNow, outdoorsWith, shadeFrom, survey, useSpot } from './spot.ts'
@@ -22,6 +24,18 @@ describe('taking the lights outdoors', () => {
     expect(s.lights[1].power - s.lights[0].power).toBeCloseTo(studio.lights[1].power - studio.lights[0].power, 1)
     expect(s.camera.shutter).toBe(studio.camera.sync)
     expect(s.where).toBe('outdoor')
+  })
+  it.each(PANEL_KINDS.map((k) => k.kind))('%s still shows beside the lights, though daylight fills the shadows already', (kind) => {
+    for (const p of [plan({ minutes: 720, sky: 'overcast' }), plan({ minutes: 720, shade: 'shade' }), plan({ heading: 228 }), plan({ heading: 228, ground: 'grass' })]) {
+      const s = { ...outdoorsWith(studio, p), panels: [] }
+      const { ambient } = outdoorLight(p, s.camera)
+      const lamps = s.lights.map((l) => buildEmitter(l, s.subject, s.camera))
+      const b = standNew(panelAround(kind, 70, 1), s, ambient, lamps)
+      const does = changes({ ...s, panels: [b] }, ambient, lamps).get(b.id)!
+      const shadow = does.find((c) => c.part === 'shadow')!.stops
+      if (b.surface !== 'black') expect(shadow, `${p.sky} ${p.shade}`).toBeGreaterThan(0.3)
+      else expect(Math.min(...does.map((c) => c.stops)), `${p.sky} ${p.shade}`).toBeLessThan(-0.35)
+    }
   })
   it('slows the shutter and raises the ISO at dusk, so the sky still shows', () => {
     const p = plan({ minutes: 965 })
@@ -105,6 +119,20 @@ describe('what the sun is behind', () => {
     // Exposed for less light than in the open, and for more than in shade
     const light = (mapShade: OutdoorPlan['mapShade']) => naturalNow(buildRecipe('rembrandt'), plan({ minutes: 720, shade: 'auto', mapShade })).outdoors!.ambient.sun
     expect(light(WALL)).toBe(0)
+  })
+})
+
+describe('a board under trees', () => {
+  const s = { ...buildRecipe('rembrandt'), where: 'outdoor' as const, lights: [], panels: [] }
+  /** December noon, with the sun on one side of the face and this much of it coming through. */
+  const under = (sun: number) => outdoorLight(plan({ minutes: 720, shade: 'auto', mapShade: sun < 1 ? { by: 'tree', sun, sky: 0.6 + 0.4 * sun } : OPEN }), s.camera).ambient
+  it.each(['round-white', 'round-silver', 'flag'])('%s still works, and does less the thicker they are', (kind) => {
+    const b = standNew(panelAround(kind, 60, 0.8, 1.35), s, under(1), [])
+    const most = (sun: number) => Math.max(...changes({ ...s, panels: [b] }, under(sun), []).get(b.id)!.map((c) => (b.surface === 'black' ? -c.stops : c.stops)))
+    const [open, bare, leaves] = [1, 0.45, 0.03].map(most)
+    expect(open).toBeGreaterThan(bare)
+    expect(bare).toBeGreaterThan(leaves + 0.3)
+    expect(leaves).toBeGreaterThan(0.1)
   })
 })
 

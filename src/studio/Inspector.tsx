@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { SKIN } from '../render/assemble.ts'
+import { type Job, type Part, PARTS, VISIBLE, jobsFor, mainChange, placeFor } from '../engine/boards.ts'
 import { type Modifier, GELS, MODIFIERS, allLights, flashDuration, lightSpec, modifierFor } from '../engine/gear.ts'
 import { headPoint, metered, powerFor } from '../engine/meter.ts'
 import { GROUNDS } from '../engine/outdoors.ts'
-import { apertureFor, formatAperture, formatPower } from '../engine/photometry.ts'
-import { type LightItem, type PanelItem, type SetScene, type Subject, bouncePose } from '../engine/scene.ts'
-import { DEG, add, scale, sub, wrap180, yawOf } from '../engine/vec.ts'
+import { apertureFor, formatAperture, formatPower, formatStops } from '../engine/photometry.ts'
+import { type LightItem, type PanelItem, type SetScene, type Subject, isUp, standsAlone } from '../engine/scene.ts'
+import { DEG, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
-import { overUnder, seconds } from '../ui/format.ts'
+import { formatChange, overUnder, seconds } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
-import { tagColor, useNow } from './reading.ts'
+import { tagColor, useChanges, useNow } from './reading.ts'
 
 const byGroup = <T,>(list: T[], key: (t: T) => string) => {
   const m = new Map<string, T[]>()
@@ -148,34 +149,93 @@ function LightPanel({ l }: { l: LightItem }) {
   )
 }
 
+const WHERE: Record<Part, string> = { shadow: 'on the shadow side', lit: 'on the lit side', face: 'on the face', chin: 'under the chin', clothes: 'on the clothes', backdrop: 'on the backdrop' }
+const DARKEN: Record<Exclude<Job, 'fill'>, string> = { backdrop: 'Backdrop', clothes: 'Clothes', shadow: 'Shadow side', face: 'Face' }
+
 function PanelPanel({ p }: { p: PanelItem }) {
   const { scene, reading, emitters, outdoors } = useNow()
+  const does = useChanges().get(p.id)
   const { edit, duplicate, removeSelected } = useApp()
-  const set = (q: Partial<PanelItem>, key?: string) => edit((s) => ({ ...s, panels: s.panels.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }), key && `${key}:${p.id}`)
+  const [stuck, setStuck] = useState<Job | null>(null)
+  const set = (q: Partial<PanelItem>, key?: string) => {
+    setStuck(null)
+    edit((s) => ({ ...s, panels: s.panels.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }), key && `${key}:${p.id}`)
+  }
+  const black = p.surface === 'black'
+  const follows = p.aim === 'light' && !black
+  const ambient = outdoors?.ambient ?? null
+  const move = (job: Job) => {
+    const to = placeFor(job, p, scene, ambient, emitters)
+    if (to) set({ x: to.x, z: to.z, height: to.height, yaw: to.yaw, pitch: to.pitch, aim: to.aim, on: true })
+    else setStuck(job)
+  }
+  const up = isUp(p)
+  const most = mainChange(p, does)
   const lux = reading.panels.find((x) => x.id === p.id)?.lux ?? 0
-  const from = reading.key?.id === 'sun' && outdoors
-    ? add([p.x, p.height, p.z], scale(outdoors.sunDir, 1000))
-    : emitters.find((e) => e.id === reading.key?.id)?.pos
-  const c = scene.camera
-  const under = lux > 0 && reading.key ? Math.log2(reading.key.lux / lux) : null
+  const under = reading.key ? Math.log2(lux / reading.key.lux) : 0
   return (
     <>
-      <header className="insp-head"><i className={`swatch ${p.surface}`} /><h3>{p.name}</h3></header>
-      {p.surface !== 'black' && (
-        <div className="verdict">
-          <p>{lux > 0.01 ? <><strong>{formatAperture(metered(lux, c))}</strong> of bounce at the face{under !== null && `, ${under.toFixed(1)} stops under the key`}</> : 'No light is bouncing to the face from here.'}</p>
-          {from && <button type="button" className="btn small" onClick={() => set(bouncePose([p.x, p.height, p.z], from, headPoint(scene.subject)))}>Aim the bounce</button>}
+      <header className="insp-head">
+        <i className={`swatch ${p.surface}`} /><h3>{p.name}</h3>
+        <Toggle label={up ? 'On' : 'Off'} on={up} onChange={(on) => set({ on })} title="Turn it off and on to compare" />
+      </header>
+      <div className="verdict">
+        <p>{!up ? 'It is off the set. Turn it on to compare.' : most ? <><strong>{formatChange(most.stops)}</strong> {WHERE[most.part]}</> : does && 'It changes nothing you could see from here.'}</p>
+        {!black && <button type="button" className="btn small" onClick={() => move('fill')} title="Finds a place out of the picture where it opens the shadows">Best spot</button>}
+      </div>
+      {black && (
+        <div className="field">
+          <span className="label">Move it to darken</span>
+          <div className="jobs">
+            {jobsFor(scene, ambient).map((job) => <button key={job} type="button" className="btn small" onClick={() => move(job)}>{DARKEN[job as Exclude<Job, 'fill'>]}</button>)}
+          </div>
         </div>
       )}
-      {p.surface === 'black' && <p className="hint">Soaks up bounce and blocks light. Put it between a light and whatever should stay dark.</p>}
+      {stuck && (
+        <p className="hint warn" role="status">
+          {stuck === 'fill' ? (reading.main ? 'There is no clear space for it out of the picture.' : 'There is no light on the set for it to catch.')
+            : stuck !== 'shadow' ? `Nowhere out of the picture keeps light off the ${stuck}.`
+            : `Nowhere out of the picture makes the shadow side darker.${scene.where === 'studio' ? ' A black board helps most in a small, pale room, where light comes back off the walls.' : ''}`}
+        </p>
+      )}
+      {up && does && (
+        <div className="field">
+          <span className="label">What it changes, in stops</span>
+          <dl className="does">
+            {does.map(({ part, stops }) => (
+              <div key={part} className={Math.abs(stops) < VISIBLE ? 'same' : undefined}><dt>{PARTS[part]}</dt><dd>{Math.abs(stops) < 0.05 ? '0' : formatStops(stops)}</dd></div>
+            ))}
+          </dl>
+        </div>
+      )}
       <Position item={p} scene={scene} onChange={set} />
+      {!black && (
+        // A fixed aim starts from wherever it points now
+        <Segmented
+          label="Aim" value={follows ? 'light' : 'free'} options={[{ id: 'light', name: 'Follow the light', title: 'Keeps it turned so that the main light glances on to the face' }, { id: 'free', name: 'Fixed aim' }]}
+          onChange={(aim) => set(aim === 'free' ? { aim, yaw: p.yaw, pitch: p.pitch } : { aim })}
+        />
+      )}
       <div className="fields two">
-        <Angle label="Turn" value={p.yaw} min={-180} max={180} onChange={(yaw) => set({ yaw }, 'yaw')} />
-        <Angle label="Tilt" value={p.pitch} min={-90} max={90} onChange={(pitch) => set({ pitch }, 'pitch')} />
+        {!follows && <Angle label="Turn" hint="0 faces the camera; positive turns to camera right" value={p.yaw} min={-180} max={180} onChange={(yaw) => set({ yaw }, 'yaw')} />}
+        {!follows && (!standsAlone(p) || p.pitch !== 0) && <Angle label="Tilt" hint="Above or below level" value={p.pitch} min={-90} max={90} onChange={(pitch) => set({ pitch }, 'pitch')} />}
         <Length label="Width" value={p.w} min={0.1} max={6} onChange={(w) => set(p.round ? { w, h: w } : { w }, 'w')} />
         {!p.round && <Length label="Tall" value={p.h} min={0.1} max={4} onChange={(h) => set({ h }, 'h')} />}
       </div>
-      <Segmented label="Surface" value={p.surface} options={[{ id: 'white', name: 'White' }, { id: 'silver', name: 'Silver' }, { id: 'gold', name: 'Gold' }, { id: 'black', name: 'Black' }]} onChange={(surface) => set({ surface, name: p.name.replace(/white|silver|gold|black/i, surface) })} />
+      <Segmented
+        label="Surface" value={p.surface} options={[{ id: 'white', name: 'White' }, { id: 'silver', name: 'Silver' }, { id: 'gold', name: 'Gold' }, { id: 'black', name: 'Black' }]}
+        onChange={(surface) => set({
+          surface, name: p.name.replace(/white|silver|gold|black/i, surface),
+          // Black has nothing to throw, so it stays as it stands. Turned back to a reflecting side, it looks for the light.
+          ...(surface === 'black' ? { aim: 'free', yaw: p.yaw, pitch: p.pitch } : black ? { aim: 'light' } : {}),
+        })}
+      />
+      {up && !black && lux > 0.01 && (
+        <dl className="facts">
+          <dt>Its bounce alone, metered at the face</dt>
+          <dd>{formatAperture(metered(lux, scene.camera))}{reading.key && (Math.abs(under) < 0.15 ? ', level with the main light' : `, ${overUnder(under)} the main light`)}</dd>
+        </dl>
+      )}
       <footer className="insp-foot">
         <button type="button" className="btn small" onClick={duplicate}>Mirror a copy</button>
         <button type="button" className="btn small" onClick={removeSelected}>Remove</button>

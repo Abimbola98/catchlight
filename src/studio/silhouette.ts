@@ -2,6 +2,7 @@
 
 import type { Emitter } from '../engine/emitter.ts'
 import { type Modifier, lightSpec, modifierFor } from '../engine/gear.ts'
+import type { Card } from '../engine/meter.ts'
 import { type SetScene, lightDirection } from '../engine/scene.ts'
 import { type Vec3, add, clamp, scale } from '../engine/vec.ts'
 import { outline } from '../render/gearMesh.ts'
@@ -54,6 +55,42 @@ export function hull(points: P2[]): P2[] {
     return h
   }
   return [...half(p), ...half(p.reverse())]
+}
+
+/** A board's outline on the page. `flat` drops one of its three directions. */
+export function boardOutline(c: Card, flat: (p: Vec3) => P2): P2[] {
+  const n = c.round ? 24 : 4
+  return hull(Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * 2 * Math.PI
+    const [u, t] = c.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
+    return flat(add(add(c.pos, scale(c.right, u * c.hw)), scale(c.up, t * c.hh)))
+  }))
+}
+
+/** Something drawn that a label should keep clear of: its middle, and half its width and height. */
+export type Box = [x: number, y: number, w: number, h: number]
+
+/**
+ * Where to put a label beside a shape: just outside it, in the first direction that is clear. `way` is the one to
+ * try first, in radians round from down the page.
+ */
+export function beside(shape: P2[], way: number, w: number, h: number, busy: Box[], page: P2): P2 {
+  const mid: P2 = [0, 1].map((i) => (Math.min(...shape.map((p) => p[i])) + Math.max(...shape.map((p) => p[i]))) / 2) as P2
+  let best: P2 = mid
+  let least = Infinity
+  for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, Math.PI]) {
+    const [ux, uy] = [Math.sin(way + turn), Math.cos(way + turn)]
+    const out = Math.max(...shape.map((p) => (p[0] - mid[0]) * ux + (p[1] - mid[1]) * uy)) + 5 + Math.abs(ux) * w + Math.abs(uy) * h
+    const want: P2 = [mid[0] + ux * out, mid[1] + uy * out]
+    const at: P2 = [clamp(want[0], w + 4, page[0] - w - 4), clamp(want[1], h + 4, page[1] - h - 4)]
+    let clash = Math.hypot(at[0] - want[0], at[1] - want[1]) + Math.abs(turn)
+    for (const [x, y, bw, bh] of busy) clash += Math.max(0, Math.min(w + bw - Math.abs(at[0] - x), h + bh - Math.abs(at[1] - y)))
+    if (clash < least) {
+      least = clash
+      best = at
+    }
+  }
+  return best
 }
 
 const ball = (c: Vec3, r: number): Vec3[] =>

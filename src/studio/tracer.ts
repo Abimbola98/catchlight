@@ -71,7 +71,10 @@ export function useTracer(canvas: RefObject<HTMLCanvasElement | null>, now: Now,
     }
     tracer.current = pt
     let first = true
-    pt.onError = (message) => setState({ phase: 'failed', message })
+    pt.onError = (message) => {
+      first = true
+      setState({ phase: 'failed', message })
+    }
     pt.onProgress = (n, of) => {
       if (first) {
         first = false

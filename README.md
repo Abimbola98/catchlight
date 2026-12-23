@@ -29,6 +29,8 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - The curved lines on the plan join places that meter the same.
 - The photo shows what the camera would record. Click it for a spot reading. **Stops** colours every part by its exposure.
 - **Set to f/…** changes a light's power until it meters at your aperture.
+- **Add reflector or flag** stands it where it works, just out of the picture: a reflector where it opens the shadows, a flag where it keeps your light off the backdrop. The list says how many stops each one changes, or that it changes nothing. Its switch takes it off the set, so you can compare.
+- A reflector keeps turning to catch your main light when you move things. **Fixed aim** holds it still, and **Best spot** finds it a new place. A flag has **Move it to darken**, for the backdrop, the clothes or the shadow side.
 - The set-up menu holds ten starting points and your own saved sets.
 
 ## Location
@@ -36,7 +38,7 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - Search for a place or click the map to put your subject there. Drag the camera round them, and drag the time strip or press play.
 - **Sun on this spot** counts nearby buildings, the trees and woods on OpenStreetMap, and hills up to 57 km away. **Sun through trees** gives the times when it only comes through bare branches or the edge of a wood. **What the shade counts**, at the end of the panel, lists what it found, what it estimated and what it could not know.
 - **3D** shows the place from above or through your lens, with its trees, its woods and the lie of the land. The trees inside a wood are made up to fill it.
-- **Add my lights** takes that daylight to the set. It puts daylight one stop under your flashes, with the two together on exposure.
+- The photo here shows daylight alone. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
 
 **Shot card**, at the top right, makes one picture with the photo, the plan and every setting.
 
@@ -55,8 +57,9 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 
 - The AD200 figures come from Godox's guide numbers and one published meter test of the original AD200. Lights without a published figure are estimated and can be half a stop out or more. Every light says where its figure comes from under **Match my meter, and flash facts**.
 - Meter a light once, type the f-number into **Match my meter**, and the app corrects that light.
+- What a reflector or flag changes is the light on each part, as a meter held there would read it. A rim light also shines off the skin, so the edge of the face can change less in the photo than the figure says.
 - Passing your sync speed is assumed to cost 1.5 stops. Change it under **Camera**, **My camera body**.
-- Daylight is a model of a clear, hazy or overcast sky, so take a meter reading before you shoot.
+- Daylight is a model of a clear, hazy or overcast sky, with the light that comes back up off the ground you choose. Take a meter reading before you shoot.
 - Hills come from land surveys. Viganella, an Italian village, is known for losing the sun behind its mountain [from 11 November to 2 February](https://en.wikipedia.org/wiki/Viganella), and the app makes it 9 November to 2 February. Under a steep slope a few steps can change the time by many minutes, so put the pin exactly where they will stand.
 - Few trees have a height on the map. The rest are taken to be 10 m tall, the average of the 199,058 trees in [Paris's own survey](https://opendata.paris.fr/explore/assets/les-arbres/). A wood is taken to be 15 m tall, which is a plain estimate.
 - A tree in leaf hides the sun almost completely. A bare one takes about a stop off it, going by [measurements under street trees in Gothenburg](https://doi.org/10.1007/s00704-013-1000-3). The dates between which trees are bare are averages for the latitude, so a mild or a cold year moves them.
