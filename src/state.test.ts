@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { CITIES, isScene, reopen } from './state.ts'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { CITIES, isScene, reopen, useApp } from './state.ts'
 import { buildRecipe, personBeside } from './engine/presets.ts'
 import { withSecond, without } from './engine/scene.ts'
 import { localDate } from './engine/sun.ts'
@@ -50,5 +50,40 @@ describe('opening a kept set', () => {
     expect(back.lights).toEqual(old.lights)
     expect(back.camera.x).toBeCloseTo(old.camera.x, 6)
     expect(back.camera.z).toBeCloseTo(old.camera.z, 6)
+  })
+})
+
+describe('adding and removing a person', () => {
+  const app = () => useApp.getState()
+  // Nothing to write to here
+  beforeAll(() => { vi.stubGlobal('window', { setTimeout: () => 0 }) })
+  afterAll(() => { vi.unstubAllGlobals() })
+  it('adds one more at most, and takes it back in one step', () => {
+    app().load(buildRecipe('rembrandt'))
+    const before = app().scene
+    app().addPerson()
+    const two = app().scene
+    expect(two.second).toBeDefined()
+    expect(app().selected).toEqual({ kind: 'second' })
+    app().addPerson()
+    expect(app().scene).toBe(two)
+    app().undo()
+    expect(app().scene).toBe(before)
+    expect(app().selected).toBeNull()
+  })
+  it('makes whoever stays the subject, and keeps the lights on them', () => {
+    app().load(buildRecipe('rembrandt'))
+    app().addPerson()
+    app().edit((s) => ({ ...s, lights: s.lights.map((l, i) => ({ ...l, aim: i ? 'second' : 'both' })) }))
+    const stays = app().scene.second
+    app().removePerson('subject')
+    expect(app().scene.subject).toEqual(stays)
+    expect('second' in app().scene).toBe(false)
+    expect(app().scene.lights.map((l) => l.aim)).toEqual(['subject', 'subject'])
+    // The last one cannot be taken off
+    app().removePerson('subject')
+    app().select({ kind: 'subject' })
+    app().removeSelected()
+    expect(app().scene.subject).toEqual(stays)
   })
 })

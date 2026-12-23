@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { buildEmitter } from '../engine/emitter.ts'
+import { readSet } from '../engine/meter.ts'
+import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
+import { buildRecipe, lightAround } from '../engine/presets.ts'
+import { type SetScene, headPoint } from '../engine/scene.ts'
+import { type Now, evenness, inTheWay, readLight } from './reading.ts'
+import { labelSpot } from './silhouette.ts'
+
+const one = buildRecipe('hard')
+const bare = (angle: number) => lightAround('ad200proii', 'fresnel', angle, 2, 1.65, { tag: 'A' })
+const pair = (x: number, z: number, angle: number): SetScene => ({ ...one, lights: [bare(angle)], second: { ...one.subject, x, z } })
+const nowOf = (scene: SetScene, plan?: OutdoorPlan): Now => {
+  const outdoors = plan ? outdoorLight(plan, scene.camera) : null
+  const emitters = scene.lights.map((l) => buildEmitter(l, scene, scene.camera))
+  return { scene, emitters, outdoors, reading: readSet(scene, outdoors?.ambient ?? null, emitters) }
+}
+
+describe('what the app says about two people', () => {
+  it('names who stands in whose light', () => {
+    expect(inTheWay(nowOf(pair(-0.6, 0, -90))).map((w) => w.words)).toEqual(['Person 2 blocks light A from Person 1.'])
+    expect(inTheWay(nowOf(pair(0.6, 0, -90))).map((w) => w.words)).toEqual(['Person 1 blocks light A from Person 2.'])
+    expect(inTheWay(nowOf(pair(0.8, 0, 0)))).toEqual([])
+    expect(inTheWay(nowOf({ ...one, lights: [bare(-90)] }))).toEqual([])
+  })
+  it('names who stands in the sun of the other', () => {
+    // The sun low on camera left, along the line of the two faces
+    const plan: OutdoorPlan = { name: 'Here', lat: 51.5072, lon: -0.0765, zone: 'Europe/London', date: '2026-12-22', minutes: 895, heading: 310, sky: 'clear', ground: 'paving', shade: 'open', mapShade: null }
+    const { sunDir } = outdoorLight(plan, one.camera)
+    const scene: SetScene = { ...one, where: 'outdoor', lights: [], second: { ...one.subject, x: sunDir[0] * 0.6, z: sunDir[2] * 0.6 + 0.08 } }
+    expect(inTheWay(nowOf(scene, plan)).map((w) => w.words)).toEqual(['Person 2 hides the sun from Person 1.'])
+  })
+  it('says how even the two faces are', () => {
+    expect(evenness(nowOf(pair(-0.6, 0, -90)).reading)).toBe('No light on Person 1')
+    const [subject, second] = [-0.4, 0.4].map((x) => ({ ...one.subject, x }))
+    const from = (angle: number) => evenness(nowOf({ ...one, subject, second, lights: [{ ...bare(angle), aim: 'both' }] }).reading)
+    expect(from(0)).toBe('Even light on both faces')
+    expect(from(40)).toMatch(/^Person 2 is \d\.\d stops brighter$/)
+  })
+  it('measures a light from what it points at', () => {
+    const scene = pair(0.8, 0, 30)
+    const to = (aim: SetScene['lights'][0]['aim']) => readLight(nowOf({ ...scene, lights: [{ ...scene.lights[0], aim }] }), 0).from
+    expect(to('subject')).toEqual(headPoint(scene.subject))
+    expect(to('second')).toEqual(headPoint(scene.second!))
+    expect(to('both')[0]).toBeCloseTo(0.4, 9)
+  })
+})
+
+describe('labels on the plan', () => {
+  it('stand on the far side of the other person', () => expect(labelSpot([100, 100], [160, 100], [], 60, 30)).toEqual([40, 100]))
+  it('move when a light is there', () => {
+    const [x, y] = labelSpot([100, 100], [160, 100], [[45, 105]], 60, 30)
+    expect(Math.hypot(x - 45, y - 105)).toBeGreaterThan(25)
+    expect(Math.hypot(x - 160, y - 100)).toBeGreaterThan(40)
+  })
+})

@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { metered, readSet } from '../engine/meter.ts'
+import { brighter, metered, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
-import { buildRecipe } from '../engine/presets.ts'
+import { buildRecipe, personBeside } from '../engine/presets.ts'
 import { formatShutter } from '../engine/photometry.ts'
-import { outdoorsWith } from './spot.ts'
+import { withSecond } from '../engine/scene.ts'
+import { naturalNow, outdoorsWith } from './spot.ts'
 
 const plan = (over: Partial<OutdoorPlan> = {}): OutdoorPlan => ({ name: 'Here', lat: 51.5072, lon: -0.0765, zone: 'Europe/London', date: '2026-12-22', minutes: 895, heading: 300, sky: 'clear', ground: 'paving', shade: 'open', mapShade: null, ...over })
 /** Stops over or under the camera setting. */
@@ -34,6 +35,18 @@ describe('taking the lights outdoors', () => {
     const p = plan({ minutes: 985 })
     const s = outdoorsWith(buildRecipe(id), p)
     expect(Math.abs(over(readSet(s, outdoorLight(p, s.camera).ambient).total, s))).toBeLessThan(0.2)
+  })
+  it('exposes for the brighter of two faces, whichever that is', () => {
+    const two = withSecond(studio, personBeside(studio))
+    const p = plan({ heading: 330 })
+    for (const pair of [two, { ...two, subject: two.second!, second: two.subject }]) {
+      const s = outdoorsWith(pair, p)
+      const r = readSet(s, outdoorLight(p, s.camera).ambient)
+      expect(r.gap).not.toBeCloseTo(0, 1)
+      expect(Math.abs(over(brighter(r).total, s))).toBeLessThan(0.12)
+      const day = naturalNow(pair, p)
+      expect(Math.abs(over(brighter(day.reading).total, day.scene))).toBeLessThan(0.2)
+    }
   })
   it('leaves the settings alone at midnight', () => {
     const s = outdoorsWith(studio, plan({ minutes: 0 }))

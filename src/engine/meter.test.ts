@@ -125,6 +125,23 @@ describe('two people', () => {
     expect(r.gap).toBeLessThan(-0.5)
     expect(readSet({ ...pair(60), subject: right, second: left }).gap).toBeCloseTo(-r.gap!, 9)
   })
+  it('sets the power of a light for the face it points at, or the brighter of the two', () => {
+    const [left, right] = [-0.4, 0.4].map((x) => ({ ...one.subject, x }))
+    const at = (aim: LightItem['aim']) => {
+      const l = lightAround('ad200proii', 'octa-85', 60, 1.8, 2, { aim })
+      const s: SetScene = { ...one, subject: left, second: right, lights: [l] }
+      const { power } = powerFor(s, l.id, 5.6)!
+      const r = readSet({ ...s, lights: [{ ...l, power }] })
+      return [r, r.second!].map((f) => 2 * Math.log2(metered(f.lights[0].lux, s.camera) / 5.6))
+    }
+    // The one on the far side of the light first, so the second is the brighter
+    const [first, second, both] = [at('subject'), at('second'), at('both')]
+    expect(Math.abs(first[0])).toBeLessThan(0.06)
+    expect(first[1]).toBeGreaterThan(0.5)
+    expect(Math.abs(second[1])).toBeLessThan(0.06)
+    expect(Math.abs(both[1])).toBeLessThan(0.06)
+    expect(both[0]).toBeLessThan(-0.5)
+  })
   it('leaves a face in the shadow of the other the sky and what comes off the ground', () => {
     const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 9 }
     const outside = { ...beside(-0.32, 0.4), where: 'outdoor' as const, lights: [], panels: [] }
