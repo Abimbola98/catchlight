@@ -2,7 +2,7 @@
 
 import { type Emitter, faceWeight, samplePoint, spreadAt } from './emitter.ts'
 import { lightSpec, modifierFor } from './gear.ts'
-import { type Ambient, type Card, type MainLight, type Standing, bounceAt, cardOf, crosses, facePatch, halfFace, headPoint, lightOn, mainLight, outlook, panelCard, standing, throughBody } from './meter.ts'
+import { type Ambient, type Card, type MainLight, type Standing, bounceAt, cardOf, crosses, facePatch, halfFace, headPoint, lightOn, mainLight, outlook, panelCard, paper, standing, throughBody } from './meter.ts'
 import { luxSecondsFor } from './photometry.ts'
 import { type PanelItem, type SetScene, bouncePose, cameraFrame, frameTangents, isUp, standsAlone } from './scene.ts'
 import { type Vec3, add, basis, direction, dot, len, norm, pitchOf, scale, sub, wrap180, yawOf } from './vec.ts'
@@ -26,20 +26,6 @@ const fromNose = (s: SetScene, main: MainLight | null) =>
 function litSide(s: SetScene, main: MainLight | null): number {
   const a = fromNose(s, main) ?? 0
   return Math.abs(a) > 14 && Math.abs(a) <= 100 ? Math.sign(a) : 0
-}
-
-/** Where each line of sight from the lens meets the paper, leaving out what the person hides. */
-function paper(s: SetScene): Vec3[] {
-  if (s.where !== 'studio' || !s.backdrop.on) return []
-  const { pos, fwd, right, up } = cameraFrame(s.camera, s.subject)
-  const [tx, ty] = frameTangents(s.camera)
-  return [0.75, 0.15, -0.45].flatMap((y) => [-0.85, -0.45, 0.45, 0.85].flatMap((x): Vec3[] => {
-    const d = add(add(fwd, scale(right, x * tx)), scale(up, y * ty))
-    const t = (-s.backdrop.distance - pos[2]) / d[2]
-    const p = add(pos, scale(d, t))
-    const seen = t > 0 && Math.abs(p[0]) < s.backdrop.width / 2 && p[1] > 0.1 && p[1] < 2.7 && !throughBody(s.subject, pos, p)
-    return seen ? [[p[0], p[1], p[2] + 0.02]] : []
-  }))
 }
 
 /** The front of the clothes, as high up as the picture needs. Empty when they are out of it. */

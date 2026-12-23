@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Ambient, crosses, headPoint, metered, powerFor, readSet, throughBody } from './meter.ts'
+import { type Ambient, crosses, headPoint, metered, paper, powerFor, readSet, throughBody } from './meter.ts'
 import { RECIPES, buildRecipe, lightAround, panelAround } from './presets.ts'
 import type { LightItem, PanelItem, SetScene } from './scene.ts'
 import { direction } from './vec.ts'
@@ -37,6 +37,11 @@ describe('meter', () => {
     const central = lit([0, -2])
     expect(central.ratio).toBeLessThan(0.5)
     expect(central.pattern?.detail).not.toMatch(/filled/)
+  })
+  it('still meters the backdrop when a wide lens leaves the paper as a strip in the middle', () => {
+    const wide = { ...s, camera: { ...s.camera, focal: 16, portrait: false } }
+    expect(paper(wide)).toEqual([])
+    expect(readSet(wide).background! / readSet(s).background!).toBeGreaterThan(0.7)
   })
   it('halving the power takes one stop off', () => {
     const at = (power: number) => readSet({ ...s, lights: [{ ...s.lights[0], power }] }).lights[0].lux

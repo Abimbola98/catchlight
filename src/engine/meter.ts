@@ -4,7 +4,7 @@ import { type RGB, hexToLinear, luminance } from './color.ts'
 import { type Emitter, buildEmitter, domeResponse, faceWeight, lightAt, samplePoint, spreadAt } from './emitter.ts'
 import { lightSpec, modifierFor } from './gear.ts'
 import { apertureFor, luxSecondsFor } from './photometry.ts'
-import { type CameraRig, EYE, type LightItem, type PanelItem, type SetScene, type Subject, bouncePose, cameraPos, isUp, standsAlone } from './scene.ts'
+import { type CameraRig, EYE, type LightItem, type PanelItem, type SetScene, type Subject, bouncePose, cameraFrame, cameraPos, frameTangents, isUp, standsAlone } from './scene.ts'
 import { DEG, type Vec3, add, basis, clamp, direction, dot, len, norm, scale, sub, wrap180, yawOf } from './vec.ts'
 
 /** Sun and sky, as light recorded in one exposure. */
@@ -49,7 +49,7 @@ export interface SetReading {
   /** stops between the lit side and the shadow side of the face */
   ratio: number | null
   pattern: { name: string; detail: string } | null
-  /** light on the backdrop straight behind the head */
+  /** light on the backdrop, over the parts of it that the picture shows */
   background: number | null
   /** every board, with those that follow the light turned to it */
   boards: PanelItem[]
@@ -394,6 +394,20 @@ function patternFor(key: Reading, ratio: number | null, s: Subject, c: CameraRig
   return { name, detail }
 }
 
+/** Points on the backdrop that the picture shows: where lines of sight from the lens meet the paper, past the person. */
+export function paper(s: SetScene): Vec3[] {
+  if (s.where !== 'studio' || !s.backdrop.on) return []
+  const { pos, fwd, right, up } = cameraFrame(s.camera, s.subject)
+  const [tx, ty] = frameTangents(s.camera)
+  return [0.75, 0.15, -0.45].flatMap((y) => [-0.85, -0.45, 0.45, 0.85].flatMap((x): Vec3[] => {
+    const d = add(add(fwd, scale(right, x * tx)), scale(up, y * ty))
+    const t = (-s.backdrop.distance - pos[2]) / d[2]
+    const p = add(pos, scale(d, t))
+    const seen = t > 0 && Math.abs(p[0]) < s.backdrop.width / 2 && p[1] > 0.1 && p[1] < 2.7 && !throughBody(s.subject, pos, p)
+    return seen ? [[p[0], p[1], p[2] + 0.02]] : []
+  }))
+}
+
 /** Everything that could stand between somebody and the sun: boards, and softboxes with their depth. */
 function shadesOf(s: SetScene, emitters: Emitter[], boards: PanelItem[]): Card[] {
   const blocks = boards.map(panelCard)
@@ -480,8 +494,11 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
     ratio = dark > 0 ? Math.min(8, Math.log2(halfFace(set, on) / dark)) : 8
   }
 
+  // Flags are placed by the backdrop in the picture, so it is metered there. If none of it shows, behind their head will do
   let background: number | null = null
-  if (s.where === 'studio' && s.backdrop.on) {
+  const shown = paper(s)
+  if (shown.length) background = shown.reduce((t, p) => t + lightOn(set, p, [0, 0, 1], true), 0) / shown.length
+  else if (s.where === 'studio' && s.backdrop.on) {
     const cam = cameraPos(s.camera)
     const d = sub(head, cam)
     const t = d[2] < -1e-3 ? (-s.backdrop.distance - cam[2]) / d[2] : 0

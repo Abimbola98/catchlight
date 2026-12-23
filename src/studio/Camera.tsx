@@ -60,7 +60,7 @@ export function Exposure() {
           <dd>{ratio === null || reading.ratio === null ? '–' : <>{reading.ratio < 0.15 ? 'even' : reading.ratio > 6 ? 'over 64:1' : `${ratio.toFixed(ratio < 3 ? 1 : 0)}:1`}<small>{reading.ratio.toFixed(1)} stops</small></>}</dd>
         </div>
         <div>
-          <dt title="Light falling on the backdrop behind the head, against the camera setting">Backdrop</dt>
+          <dt title="Light falling on the backdrop in the picture, against the camera setting">Backdrop</dt>
           <dd>{bg === null ? '–' : <>{bg >= 0 ? '+' : '−'}{Math.abs(bg).toFixed(1)}<small>stops</small></>}</dd>
         </div>
       </dl>

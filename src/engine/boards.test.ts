@@ -40,6 +40,17 @@ describe('adding a reflector or flag', () => {
       expect(mainChange(p, list)?.part, id).toBe('shadow')
     }
   })
+  it.each(FLAGS)('%s moves the backdrop reading by about what its label says', (kind) => {
+    for (const id of ['loop', 'both-heads', 'window']) {
+      const s = buildRecipe(id)
+      const p = placeFor('backdrop', panelAround(kind, 70, 1), s, null, lit(s))!
+      const says = by(does(s, p), 'backdrop')
+      expect(says, id).toBeLessThan(-1)
+      // The label claims a little less near black, where a change hardly shows
+      const moved = Math.log2(readSet({ ...s, panels: [...s.panels, p] }).background! / readSet(s).background!)
+      expect(Math.abs(moved - says), id).toBeLessThan(0.5)
+    }
+  })
   it.each(FLAGS)('%s darkens something in every set with one main light, and leaves the lit side alone', (kind) => {
     for (const id of ['rembrandt', 'loop', 'split', 'short', 'window', 'both-heads', 'hard']) {
       const s = buildRecipe(id)
