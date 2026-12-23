@@ -7,8 +7,10 @@ import { formatPower } from '../engine/photometry.ts'
 import { type CameraRig, cameraFrame, frameTangents } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
-import { type Building, PAPER, type Shape, metreAt, paintPlan, toMercator, traceShadows } from '../location/buildings.ts'
+import { PAPER, type Shape, metreAt, paintPlan, toMercator } from '../location/buildings.ts'
+import { type Throwers, paintShade, paintTrees } from '../location/shade.ts'
 import { clock } from '../location/spot.ts'
+import { isBare } from '../location/trees.ts'
 import type { Units } from '../state.ts'
 import { type Now, tagColor } from '../studio/reading.ts'
 import { NOSE, type P2, SHOULDERS, around, gearPoints, hull } from '../studio/silhouette.ts'
@@ -32,7 +34,11 @@ const figures = (px: number, weight = 600) => `${weight} ${px}px "Barlow Semi Co
 type G = CanvasRenderingContext2D
 interface Box { x: number; y: number; w: number; h: number }
 /** The neighbourhood, for the site plan. */
-export interface Site { buildings: Building[]; shapes: Shape[] }
+export interface Site extends Throwers {
+  shapes: Shape[]
+  /** a sentence on what the shade was worked out from */
+  counts: string
+}
 
 /** Writes one line, cut short with … when it does not fit. */
 function say(g: G, words: string, x: number, y: number, font: string, fill = INK, room = Infinity, align: CanvasTextAlign = 'left') {
@@ -265,12 +271,13 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
     paintPlan(g, site.shapes, view, per)
     g.fillStyle = '#ffffff73'
     g.fillRect(0, 0, b.w, b.h)
-    if (sun.altitude > 0 && plan.sky !== 'overcast') {
-      const shade = new Path2D()
-      traceShadows(shade, site.buildings, sun, plan.lat, view)
-      g.fillStyle = plan.sky === 'hazy' ? '#26304a4d' : '#26304a80'
-      g.fill(shade)
+    const look = { view, w: b.w, h: b.h }
+    if (plan.sky !== 'overcast') {
+      const shade = Object.assign(document.createElement('canvas'), { width: Math.ceil(b.w), height: Math.ceil(b.h) })
+      paintShade(shade.getContext('2d')!, site, sun, plan.lat, look, isBare(plan.lat, plan.date), plan.sky === 'hazy' ? 0.3 : 0.5)
+      g.drawImage(shade, 0, 0)
     }
+    paintTrees(g, site.trees, plan.lat, look, '#7c8f6199')
     g.fillStyle = '#f7f6f2'
     g.strokeStyle = '#8d8a83'
     g.lineWidth = 1.5
@@ -315,7 +322,7 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
   g.fillRect(b.x, base - 24, b.w, 60)
   line(g, [b.x + 18, base - 6], [b.x + 18 + 50 * per, base - 6], INK, 4)
   say(g, '50 m', b.x + 30 + 50 * per, base + 2, text(20, 500))
-  say(g, site ? '© OpenStreetMap contributors' : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
+  say(g, site ? `© OpenStreetMap contributors${site.land ? ', Mapterhorn' : ''}` : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
 }
 
 /** Small labels with large figures under them, spread evenly. */
@@ -403,7 +410,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   rule(g, y)
   y += 14
   const shaded = t.place && site && plan.sky !== 'overcast' && sunPosition(planMoment(plan), plan).altitude > 0
-  y = wrap(g, `${gear ? 'Angles are seen from the camera. ' : ''}The picture and readings are calculated, so take a meter reading before you shoot.${shaded ? ' Dark ground on the map is in shade at that time, worked out from building heights. Trees and hills are not in it.' : ''}`, M, y, 21, IN - 190)
+  y = wrap(g, `${gear ? 'Angles are seen from the camera. ' : ''}The picture and readings are calculated, so take a meter reading before you shoot.${shaded ? ` Dark ground on the map is in shade at that time. ${site.counts}` : ''}`, M, y, 21, IN - 190)
   say(g, 'Catchlight', W - M, y - 7, text(23, 600), SOFT, Infinity, 'right')
   y += 40
 

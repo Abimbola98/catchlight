@@ -19,7 +19,7 @@ export const OPEN: Shade = { by: null, sun: 1, sky: 1 }
 export const WALL: Shade = { by: 'building', sun: 0, sky: 0.6 }
 
 /** How sunlight reads once part of it is lost: as sun until it is three quarters of a stop down, as shade from three stops. */
-export const sunKind = (share: number) => (share >= 0.6 ? 'sun' : share >= 0.12 ? 'thin' : 'none')
+export const sunKind = (share: number) => (share >= 0.6 ? 'full' : share >= 0.12 ? 'thin' : 'none')
 
 export interface OutdoorPlan extends Place {
   name: string
@@ -71,7 +71,7 @@ export function outdoorLight(p: OutdoorPlan, c: CameraRig) {
     sky: skyModel(sun.altitude, p.sky, light, c.wb),
     ground: (GROUNDS.find((g) => g.id === p.ground) ?? GROUNDS[0]).hex,
     ambient,
-    words: kind === 'sun' || sun.altitude <= 0 || p.sky === 'overcast'
+    words: kind === 'full' || sun.altitude <= 0 || p.sky === 'overcast'
       ? describeLight(sun.altitude, p.sky, light)
       : kind === 'none'
         ? { name: 'Open shade', detail: `Soft, cool skylight with the sun behind ${BEHIND[shade.by ?? 'building']}.` }

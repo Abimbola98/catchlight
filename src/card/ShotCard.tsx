@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { buildingsIn, metreAt, shapesIn, toMercator } from '../location/buildings.ts'
+import { buildingsIn, metreAt, shapesIn, toMercator, woodsIn } from '../location/buildings.ts'
+import { counted } from '../location/counted.ts'
 import { dayLine, survey, useSpot } from '../location/spot.ts'
 import { useApp } from '../state.ts'
 import { photo } from '../studio/PhotoView.tsx'
@@ -7,19 +8,22 @@ import type { Now } from '../studio/reading.ts'
 import { FACES, type Site, drawCard } from './draw.ts'
 import { cardText } from './facts.ts'
 
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
 async function neighbourhood(lat: number, lon: number): Promise<Site | null> {
   const [x, y] = toMercator(lon, lat)
   const m = metreAt(lat)
   const within = (r: number): [number, number, number, number] => [x - r * m, y - r * m, x + r * m, y + r * m]
   try {
-    const [buildings, shapes] = await Promise.all([buildingsIn(within(600)), shapesIn(within(260))])
-    return { buildings, shapes }
+    const [buildings, woods, shapes] = await Promise.all([buildingsIn(within(600)), woodsIn(within(600)), shapesIn(within(260)), Promise.race([survey({ lat, lon }), wait(8000)])])
+    const spot = useSpot.getState()
+    // The card does not wait for ever: whatever is still on its way is not in it
+    const now = (p: typeof spot.hills) => (p === 'loading' ? 'failed' : p)
+    return { buildings, woods, shapes, trees: spot.singles, land: spot.land, pin: [x, y], counts: counted({ ...spot, state: now(spot.state), hills: now(spot.hills), trees: now(spot.trees) }, lat).line }
   } catch {
     return null
   }
 }
-
-const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /** One picture with everything on it, to keep on the phone or print for the shoot. */
 export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
@@ -36,7 +40,7 @@ export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
     let url = ''
     const make = async () => {
       const outside = now.scene.where === 'outdoor'
-      const [site] = await Promise.all([outside ? neighbourhood(plan.lat, plan.lon) : null, outside && survey(plan), ...FACES.map((f) => document.fonts.load(f))])
+      const [site] = await Promise.all([outside ? neighbourhood(plan.lat, plan.lon) : null, ...FACES.map((f) => document.fonts.load(f))])
       const spot = useSpot.getState()
       const facts = cardText(now, plan, dayLine(plan, spot), !!spot.line, units)
       const draw = async () => {

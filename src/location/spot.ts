@@ -156,18 +156,18 @@ export function dayLine(p: { lat: number; lon: number; date: string; zone: strin
   const end = zonedTime(p.date, 1440, p.zone)
   const bare = isBare(p.lat, p.date)
   const steps: DayLine['steps'] = []
-  const spans: Record<DayLine['steps'][0]['light'], Span[]> = { sun: [], thin: [], none: [] }
+  const spans: Record<DayLine['steps'][0]['light'], Span[]> = { full: [], thin: [], none: [] }
   for (let minutes = 0; minutes <= 1440; minutes += 5) {
     const s = sunPosition(zonedTime(p.date, minutes, p.zone), p)
     const glade = r?.stand && s.altitude > -2 ? along(r.stand, s.azimuth) : null
-    const light = s.altitude <= 0 ? 'none' : r ? sunKind(between(r, s, bare, glade)[1]) : 'sun'
+    const light = s.altitude <= 0 ? 'none' : r ? sunKind(between(r, s, bare, glade)[1]) : 'full'
     steps.push({ minutes, altitude: s.altitude, azimuth: s.azimuth, roof: r?.line ? skylineAt(r.line, s.azimuth) : 0, land: r?.ridge ? skylineAt(r.ridge, s.azimuth) : 0, glade, light })
     const last = spans[light].at(-1)
     if (last && minutes - last[1] <= 5) last[1] = minutes
     else spans[light].push([minutes, minutes])
   }
   const real = (list: Span[]) => list.filter(([a, b]) => b > a)
-  return { sun: sunDay(p, start, end), bare, steps, lit: real(spans.sun), thin: real(spans.thin) }
+  return { sun: sunDay(p, start, end), bare, steps, lit: real(spans.full), thin: real(spans.thin) }
 }
 
 /** A sensible portrait exposure for this much light on the face, in whole clicks. */

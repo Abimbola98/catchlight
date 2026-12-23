@@ -2,7 +2,7 @@
 
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { headPoint, metered } from '../engine/meter.ts'
-import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
+import { type OutdoorPlan, planMoment, sunKind } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
@@ -47,7 +47,7 @@ function summary({ scene, reading }: Now): string {
   return parts.join(' ')
 }
 
-/** `mapped` says whether the buildings round the spot are known, so that times in the sun can be given. */
+/** `mapped` says whether what stands round the spot is known, so that times in the sun can be given. */
 export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: boolean, units: Units): CardText {
   const { scene, reading, outdoors } = now
   const { camera: c, subject } = scene
@@ -111,9 +111,11 @@ function place({ outdoors }: Now, plan: OutdoorPlan, day: DayLine, mapped: boole
   const at = (ms: number) => formatClock(ms, plan.zone)
   const span = ([a, b]: [number, number]) => `${at(a)}–${at(b)}`
   const facts: Cell[] = [['Sun', sun.altitude > -0.27 ? `${Math.round(sun.altitude)}° up in the ${compass(sun.azimuth)}` : 'below the horizon'], ['Sky', SKY_NAMES[plan.sky]]]
-  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunSide(sun.azimuth, plan.heading)}`])
+  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunKind(outdoors.shade.sun) === 'thin' ? 'through trees, ' : ''}${sunSide(sun.azimuth, plan.heading)}`])
   facts.push(['Camera looks', `${compass(plan.heading)}, ${Math.round(plan.heading)}°`])
-  if (mapped) facts.push(['Sun on the spot', day.lit.length ? day.lit.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ') : 'not that day'])
+  const times = (list: DayLine['lit']) => list.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ')
+  if (mapped) facts.push(['Sun on the spot', times(day.lit) || 'not that day'])
+  if (mapped && day.thin.length) facts.push(['Through trees', times(day.thin)])
   if (day.sun.golden.length) facts.push(['Golden hour', day.sun.golden.map(span).join(', ')])
   if (day.sun.sunset !== null) facts.push(['Sunset', at(day.sun.sunset)])
   facts.push(['Position', `${plan.lat.toFixed(5)}, ${plan.lon.toFixed(5)}`])

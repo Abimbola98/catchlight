@@ -71,7 +71,7 @@ export function readTree([lon, lat, t]: Row): Tree {
 
 const SERVER = 'https://postpass.geofabrik.de/api/interpreter'
 /** Trees farther off than this, in metres, only matter in the last minutes of the day. */
-const REACH = 350
+export const NEAR = 350
 /** The box asked for is snapped to a grid of 2¹⁷ round the world, so that nearby pins share one answer. */
 const GRID = 2 ** 17
 
@@ -82,7 +82,7 @@ const cache = new Map<string, Promise<Tree[]>>()
 /** Every single tree on OpenStreetMap round a spot, and trees set along each mapped row. */
 export function treesRound(place: { lat: number; lon: number }): Promise<Tree[]> {
   const [x, y] = toMercator(place.lon, place.lat)
-  const r = REACH * metreAt(place.lat)
+  const r = NEAR * metreAt(place.lat)
   const [x0, y0, x1, y1] = [Math.floor((x - r) * GRID), Math.floor((y - r) * GRID), Math.ceil((x + r) * GRID), Math.ceil((y + r) * GRID)]
   const id = `${x0},${y0},${x1},${y1}`
   const known = cache.get(id)
@@ -164,7 +164,7 @@ const FAR = 600
 export function standRound([x, y]: Spot, lat: number, trees: Tree[], woods: Building[], rise: Land['rise'] = () => 0, eye = 1.6): Stand {
   const m = metreAt(lat)
   return {
-    drops: lat >= 35,
+    drops: sheds({}, lat),
     crowns: trees.map((t) => {
       const e = (t.x - x) / m
       const n = (y - t.y) / m

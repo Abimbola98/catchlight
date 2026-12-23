@@ -3,13 +3,14 @@ import { type CanvasSource, type LngLatLike, Map as MapLibre, Marker, Navigation
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { planMoment } from '../engine/outdoors.ts'
+import { planMoment, sunKind } from '../engine/outdoors.ts'
 import { frameTangents } from '../engine/scene.ts'
 import { RISE, compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, clamp } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
-import { type Building, buildingsIn, fromMercator, metreAt, toMercator, traceShadows } from './buildings.ts'
-import { type DayLine, clockMinutes, standAt } from './spot.ts'
+import { type Building, buildingsIn, fromMercator, metreAt, toMercator, woodsIn } from './buildings.ts'
+import { paintShade, paintTrees } from './shade.ts'
+import { type DayLine, clockMinutes, keyOf, standAt, useSpot } from './spot.ts'
 
 setWorkerUrl(workerUrl)
 
@@ -25,7 +26,7 @@ async function loadStyle(shadows: HTMLCanvasElement): Promise<StyleSpecification
   const at = plain.findIndex((l) => l.type === 'symbol')
   plain.splice(
     at, 0,
-    { id: 'shadows', type: 'raster', source: 'shadows', paint: { 'raster-opacity': 0.5, 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
+    { id: 'shadows', type: 'raster', source: 'shadows', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } },
     { id: 'houses', type: 'fill', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13, paint: { 'fill-color': '#dedcd8', 'fill-outline-color': '#b9b6b0' } },
   )
   return {
@@ -54,7 +55,8 @@ export default function MapView({ day }: { day: DayLine }) {
   const [failed, setFailed] = useState(false)
   const [turn, setTurn] = useState(0)
   const [seen, setSeen] = useState(0)
-  const [houses, setHouses] = useState<{ list: Building[]; key: string } | null>(null)
+  const [houses, setHouses] = useState<{ buildings: Building[]; woods: Building[] } | null>(null)
+  const spot = useSpot()
   // Only place and time move the sun: turning the camera must not repaint every shadow
   const sun = useMemo(() => sunPosition(planMoment(plan), plan), [plan.lat, plan.lon, plan.date, plan.minutes, plan.zone]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -64,7 +66,7 @@ export default function MapView({ day }: { day: DayLine }) {
     loadStyle(shadows).then((style) => {
       if (gone) return
       const { lat, lon } = useApp.getState().plan
-      m = new MapLibre({ container: box.current!, style, center: [lon, lat], zoom: 16.3, maxPitch: 0, attributionControl: { compact: false } })
+      m = new MapLibre({ container: box.current!, style, center: [lon, lat], zoom: 16.3, maxPitch: 0, attributionControl: { compact: false, customAttribution: '<a href="https://mapterhorn.com/attribution">Hills © Mapterhorn</a>' } })
       m.addControl(new NavigationControl(), 'top-right')
       m.addControl(new ScaleControl({ maxWidth: 110 }), 'bottom-left')
       marker.current = new Marker({ element: pin, pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat([lon, lat]).addTo(m)
@@ -110,10 +112,8 @@ export default function MapView({ day }: { day: DayLine }) {
     // Shadows can come from buildings well off screen
     const r = 500 * metreAt(patch.lat)
     let gone = false
-    buildingsIn([patch.x - r, patch.y - r, patch.x + patch.size + r, patch.y + patch.size + r]).then(
-      (list) => !gone && setHouses({ list, key: `${patch.x},${patch.y}` }),
-      () => {},
-    )
+    const box: [number, number, number, number] = [patch.x - r, patch.y - r, patch.x + patch.size + r, patch.y + patch.size + r]
+    Promise.all([buildingsIn(box), woodsIn(box)]).then(([buildings, woods]) => !gone && setHouses({ buildings, woods }), () => {})
     return () => { gone = true }
   }, [patch])
 
@@ -124,12 +124,12 @@ export default function MapView({ day }: { day: DayLine }) {
     const id = requestAnimationFrame(() => {
       const g = shadows.getContext('2d')!
       g.clearRect(0, 0, PIXELS, PIXELS)
-      if (sun.altitude > 0 && plan.sky !== 'overcast') {
-        const path = new Path2D()
-        traceShadows(path, houses.list, sun, patch.lat, { x: patch.x, y: patch.y, scale: PIXELS / patch.size })
-        g.fillStyle = '#26304a'
-        g.fill(path)
-      }
+      const look = { view: { x: patch.x, y: patch.y, scale: PIXELS / patch.size }, w: PIXELS, h: PIXELS }
+      // What is known about trees and hills belongs to the pin
+      const here = spot.at === keyOf(plan)
+      const [trees, land] = here ? [spot.singles, spot.land] : [[], null]
+      if (plan.sky !== 'overcast') paintShade(g, { ...houses, trees, land, pin: toMercator(plan.lon, plan.lat) }, sun, patch.lat, look, day.bare, plan.sky === 'hazy' ? 0.26 : 0.5)
+      paintTrees(g, trees, patch.lat, look)
       const src = m.getSource('shadows') as CanvasSource | undefined
       if (!src) return
       const at = (x: number, y: number) => fromMercator([patch.x + x * patch.size, patch.y + y * patch.size])
@@ -139,13 +139,12 @@ export default function MapView({ day }: { day: DayLine }) {
       m.triggerRepaint()
     })
     return () => cancelAnimationFrame(id)
-  }, [sun, plan.sky, patch, houses, ready, shadows])
+  }, [sun, plan.sky, patch, houses, ready, shadows, spot.at, spot.singles, spot.land, day.bare]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Let the map warm and darken with the evening
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
-    m.setPaintProperty('shadows', 'raster-opacity', plan.sky === 'hazy' ? 0.26 : 0.5)
     const lit = clamp((sun.altitude + 9) / 15, 0, 1)
     const warm = clamp(1 - Math.abs(sun.altitude - 2) / 7, 0, 1) * (plan.sky === 'overcast' ? 0.2 : 1)
     m.getCanvas().style.filter = `brightness(${(0.42 + 0.52 * lit).toFixed(2)}) sepia(${(warm * 0.42).toFixed(2)}) saturate(${(1 + warm * 0.5).toFixed(2)})`
@@ -167,13 +166,12 @@ export default function MapView({ day }: { day: DayLine }) {
   const stop = { onMouseDown: (e: { stopPropagation(): void }) => e.stopPropagation(), onTouchStart: (e: { stopPropagation(): void }) => e.stopPropagation(), onClick: (e: { stopPropagation(): void }) => e.stopPropagation() }
 
   const arc = day.steps.filter((s) => s.altitude > RISE)
-  const runs: { lit: boolean; points: string[] }[] = []
+  const runs: { light: string; points: string[] }[] = []
   for (const s of arc) {
-    const lit = s.altitude > s.roof
     const at = place(s.azimuth, s.altitude).map((v) => v.toFixed(1)).join(' ')
     const last = runs[runs.length - 1]
-    if (last?.lit === lit) last.points.push(at)
-    else runs.push({ lit, points: [...(last ? [last.points[last.points.length - 1]] : []), at] })
+    if (last?.light === s.light) last.points.push(at)
+    else runs.push({ light: s.light, points: [...(last ? [last.points[last.points.length - 1]] : []), at] })
   }
   const up = sun.altitude > RISE
   const [sx, sy] = place(sun.azimuth, sun.altitude)
@@ -215,10 +213,10 @@ export default function MapView({ day }: { day: DayLine }) {
               </g>
             )
           })}
-          {runs.map((r, i) => <path key={i} d={`M${r.points.join('L')}`} className={r.lit ? 'arc' : 'arc hidden'} />)}
+          {runs.map((r, i) => <path key={i} d={`M${r.points.join('L')}`} className={`arc ${r.light}`} />)}
           {up && <line x1={0} y1={0} x2={hx} y2={hy} className="thrown" />}
           {up && <line x1={0} y1={0} x2={ex} y2={ey} className="ray" />}
-          {up && <circle cx={sx} cy={sy} r={10} className={`sun${plan.mapShade ? ' hidden' : ''}`}><title>{`Sun ${Math.round(sun.altitude)}° up, ${compass(sun.azimuth)}`}</title></circle>}
+          {up && <circle cx={sx} cy={sy} r={10} className={`sun ${sunKind(plan.mapShade?.sun ?? 1)}`}><title>{`Sun ${Math.round(sun.altitude)}° up, ${compass(sun.azimuth)}`}</title></circle>}
           <circle r={6.5} className="stand" />
           <g
             className="shooter" transform={`translate(${cx.toFixed(1)} ${cy.toFixed(1)}) rotate(${plan.heading})`} {...stop}

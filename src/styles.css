@@ -239,11 +239,13 @@ summary:hover { color: var(--text); }
 .event.sunrise { stroke: #d9822b; }
 .event.sunset { stroke: #c2410c; }
 .arc { fill: none; stroke: #f2a900; stroke-width: 4; stroke-linecap: round; }
-.arc.hidden { stroke: #6a6a6a; stroke-width: 2.5; stroke-dasharray: 1 6; }
+.arc.thin { stroke: #8a9a4a; stroke-width: 3.4; stroke-dasharray: 7 6; }
+.arc.none { stroke: #6a6a6a; stroke-width: 2.5; stroke-dasharray: 1 6; }
 .thrown { stroke: #16203a; stroke-width: 6; stroke-linecap: round; stroke-opacity: .75; }
 .ray { stroke: #f2a900; stroke-width: 2.4; }
 .sun { fill: #ffd23f; stroke: #7a4d00; stroke-width: 1.5; }
-.sun.hidden { fill: #9a9a9a; stroke: #3a3a3a; }
+.sun.thin { fill: #c9cf7a; }
+.sun.none { fill: #9a9a9a; stroke: #3a3a3a; }
 .stand { fill: #fff; stroke: #111; stroke-width: 3; }
 .view-cone { fill: #fff; fill-opacity: .3; stroke: #111; stroke-opacity: .4; stroke-dasharray: 4 4; }
 .shooter { pointer-events: all; cursor: grab; }
@@ -258,7 +260,8 @@ summary:hover { color: var(--text); }
 .day-band { position: relative; height: 74px; border-radius: 6px; overflow: hidden; cursor: ew-resize; touch-action: pan-y; }
 .day-band canvas, .day-band svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .track { fill: none; stroke: #ffd23f; stroke-width: 2; }
-.track.hidden { stroke: #fff; stroke-opacity: .5; stroke-width: 1.4; stroke-dasharray: 2 4; }
+.track.thin { stroke: #c9dc6a; stroke-dasharray: 5 3; }
+.track.none { stroke: #fff; stroke-opacity: .5; stroke-width: 1.4; stroke-dasharray: 2 4; }
 .day-index { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--index); }
 .day-hours { position: relative; height: 17px; font: 500 12.5px/18px var(--narrow); color: var(--text-3); }
 .day-hours > * { position: absolute; transform: translateX(-50%); font-weight: 500; }
@@ -266,6 +269,8 @@ summary:hover { color: var(--text); }
 .day-sun { font-size: 13px; color: var(--text-2); }
 .day-sun strong { display: block; font: 600 15px/1.35 var(--narrow); color: var(--text); font-variant-numeric: tabular-nums; }
 .day-sun span { white-space: nowrap; }
+.day-sun .thin { color: #c9dc6a; }
+.day-counts { margin-top: 4px; font-size: 12.5px; color: var(--text-3); }
 @media (max-width: 900px) { .exposure.day { grid-template-columns: 1fr 1fr; } .day-track { grid-column: 1 / -1; grid-row: 2; } }
 
 .place-panel { padding: 12px; display: grid; gap: 14px; align-content: start; }
@@ -284,6 +289,10 @@ summary:hover { color: var(--text); }
 .moments b { margin-left: auto; font: 500 15px var(--narrow); font-variant-numeric: tabular-nums; }
 .inline { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .place-panel .field { gap: 6px; }
+.counted { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; color: var(--text-3); }
+.counted h3 { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.counted ul { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+.counted .btn { margin-top: 8px; }
 .place-panel .field .seg { align-self: flex-start; }
 
 /* ---- 3D place ---- */
