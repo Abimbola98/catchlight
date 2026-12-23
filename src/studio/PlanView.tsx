@@ -3,7 +3,7 @@ import { mainChange, partName } from '../engine/boards.ts'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { bounces, faces, glance, metered, panelCard, standing } from '../engine/meter.ts'
 import { exposureScale, formatAperture, formatStops, luxSecondsFor } from '../engine/photometry.ts'
-import { NAMES, WHO, aimPoint, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint, withPerson } from '../engine/scene.ts'
+import { NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint, withPerson } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
@@ -170,8 +170,8 @@ export function PlanView() {
         if (sel.kind === 'subject' || sel.kind === 'second') return withPerson(s, sel.kind, { yaw: y })
         if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, aim: 'free', yaw: y } : l)) }
         if (sel.kind === 'panel') {
-          const pitch = scene.panels.find((p) => p.id === sel.id)?.pitch ?? 0
-          return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, aim: 'free', yaw: y, pitch } : p)) }
+          const now = scene.panels.find((p) => p.id === sel.id)
+          return now ? { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, ...asItStands(now), yaw: y } : p)) } : s
         }
         return s
       }, 'turn')

@@ -7,7 +7,7 @@ import { GearList } from './studio/Gear.tsx'
 import { Inspector } from './studio/Inspector.tsx'
 import { PhotoView } from './studio/PhotoView.tsx'
 import { PlanView } from './studio/PlanView.tsx'
-import { useNow } from './studio/reading.ts'
+import { useNow, workOut } from './studio/reading.ts'
 import { SetView } from './studio/SetView.tsx'
 import { SideView } from './studio/SideView.tsx'
 import { Segmented } from './ui/bits.tsx'
@@ -80,7 +80,9 @@ export function App() {
       const sel = a.selected
       if (d && (sel?.kind === 'light' || sel?.kind === 'panel')) {
         e.preventDefault()
-        const go = <T extends { id: string; x: number; z: number }>(o: T): T => (o.id === sel.id ? { ...o, x: o.x + d[0], z: o.z + d[1] } : o)
+        // From where it stands, which for a reflector may not be where it was put
+        const from = (sel.kind === 'light' ? a.scene.lights : workOut(a.scene, a.plan).scene.panels).find((o) => o.id === sel.id)
+        const go = <T extends { id: string }>(o: T): T => (from && o.id === sel.id ? { ...o, x: from.x + d[0], z: from.z + d[1] } : o)
         a.edit((q) => (sel.kind === 'light' ? { ...q, lights: q.lights.map(go) } : { ...q, panels: q.panels.map(go) }), 'nudge')
       }
       // Group letters pick lights, as on a trigger

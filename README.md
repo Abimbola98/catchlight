@@ -30,7 +30,7 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - The photo shows what the camera would record. Click it for a spot reading. **Stops** colours every part by its exposure.
 - **Set to f/…** changes a light's power until it meters at your aperture.
 - **Add reflector or flag** stands it where it works, just out of the picture: a reflector where it opens the shadows, a flag where it keeps your light off the backdrop. The list says how many stops each one changes, or that it changes nothing. Its switch takes it off the set, so you can compare.
-- A reflector keeps turning to catch your main light when you move things. **Fixed aim** holds it still, and **Best spot** finds it a new place. A flag has **Move it to darken**, for the backdrop, the clothes or the shadow side.
+- A reflector keeps turning to catch your main light when you move things, and steps aside when that would bring it into the picture. It goes back to where you put it once there is room. **Fixed aim** holds it still, and **Best spot** finds it a new place. A flag has **Move it to darken**, for the backdrop, the clothes or the shadow side.
 - **Add person**, beside the subject, puts a second person on the set, with their own place, direction, height, skin, hair and top. You then see a reading for each face and the difference in stops, and the app says when one of them stands in the other's light. Location shows both, one either side of the pin.
 - With two people, **Points at** aims a light at one of them, or halfway between the two. **Throws light on** does the same for a reflector. What a reflector or flag changes is listed for each of them.
 - The set-up menu holds ten starting points and your own saved sets.

@@ -2,6 +2,7 @@
 
 import type { Emitter } from '../engine/emitter.ts'
 import type { Modifier } from '../engine/gear.ts'
+import { legs } from '../engine/space.ts'
 import { type Vec3, add, basis, cross, norm, scale, sub } from '../engine/vec.ts'
 import type { Soup } from './bvh.ts'
 import { M } from './shaders.ts'
@@ -88,13 +89,12 @@ function stand(b: MeshBuilder, top: Vec3, towards: Vec3) {
   const x = top[0]
   const z = top[2]
   const h = Math.max(0.12, top[1])
-  const hub = Math.min(0.62, h * 0.55)
+  const { hub, reach } = legs(h)
   b.tube([x, 0.06, z], [x, Math.min(h, 1), z], 0.013, 0.012, M.metal, 8)
   if (h > 1) b.tube([x, 1, z], [x, h, z], 0.0095, 0.0085, M.metal, 8)
   const base = Math.atan2(towards[0], towards[2])
   for (let i = 0; i < 3; i++) {
     const t = base + (i * 2 * Math.PI) / 3
-    const reach = Math.min(0.48, 0.2 + h * 0.25)
     const foot: Vec3 = [x + Math.sin(t) * reach, 0.012, z + Math.cos(t) * reach]
     b.tube([x, hub, z], foot, 0.008, 0.008, M.metal, 6)
     b.tube([x, 0.1, z], [x + Math.sin(t) * reach * 0.52, 0.1 + (hub - 0.1) * 0.46, z + Math.cos(t) * reach * 0.52], 0.005, 0.005, M.metal, 5)
@@ -167,9 +167,8 @@ export function addLight(b: MeshBuilder, e: Emitter, mod: Modifier, kind: 'flash
   } else if (grip[1] > 0.1) stand(b, grip, fwd)
 }
 
-export function addPanelStand(b: MeshBuilder, c: Vec3, n: Vec3, bottom: number) {
-  if (bottom < 0.12) return
-  stand(b, [c[0] - n[0] * 0.03, c[1], c[2] - n[2] * 0.03], n)
+export function addPanelStand(b: MeshBuilder, at: Vec3, faces: Vec3, foot: Vec3) {
+  stand(b, [at[0] - faces[0] * 0.03, at[1], at[2] - faces[2] * 0.03], foot)
 }
 
 export function addCamera(b: MeshBuilder, pos: Vec3, fwd: Vec3, focal: number) {

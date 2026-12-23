@@ -6,6 +6,7 @@ import { type Emitter, buildEmitter, domeResponse, faceWeight, lightAt, samplePo
 import { lightSpec, modifierFor } from './gear.ts'
 import { apertureFor, luxSecondsFor } from './photometry.ts'
 import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, boardAim, bouncePose, cameraFrame, cameraPos, frameTangents, headPoint, isUp, middle, people, standsAlone } from './scene.ts'
+import { stepOut } from './space.ts'
 import { DEG, type Vec3, add, basis, clamp, direction, dot, len, norm, scale, sub, wrap180, yawOf } from './vec.ts'
 
 /** Sun and sky, as light recorded in one exposure. */
@@ -222,14 +223,52 @@ export function glance(p: PanelItem, s: SetScene, all: Face[]): { from: MainLigh
   return from && to && { from, to }
 }
 
-/** Boards that follow the light, turned so that it glances off them on to the face. */
-function turned(s: SetScene, all: Face[]): PanelItem[] {
+/** Turns a board so that the light glances off it that way, from wherever it stands. */
+export const facing = ({ from, to }: { from: MainLight; to: Vec3 }) => (p: PanelItem): PanelItem => {
+  const { yaw, pitch } = bouncePose([p.x, p.height, p.z], from.at, to)
+  return { ...p, yaw, pitch: standsAlone(p) ? 0 : pitch }
+}
+
+/** Eight places round the edge of something flat, each across from the one four further on. */
+export const rim = (c: Card): Vec3[] =>
+  [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]].map(([x, y]) => {
+    const r = c.round && x && y ? Math.SQRT1_2 : 1
+    return add(add(c.pos, scale(c.right, x * r * c.hw)), scale(c.up, y * r * c.hh))
+  })
+
+const ACROSS = [0, 1, 2, 3]
+export const cuts = (edge: Vec3[], c: Card) => ACROSS.some((i) => crosses(c, edge[i], edge[i + 4]))
+
+/** Finds everything that a board would go through: people, lights and their stands, and the camera's. */
+export function bumps(s: SetScene, emitters: Emitter[]): (b: PanelItem) => object[] {
+  const lens = cameraPos(s.camera)
+  const gear = emitters.map((e, i) => {
+    const tail = add(e.pos, scale(e.fwd, -modifierFor(lightSpec(s.lights[i].specId), s.lights[i].modifierId).depth - 0.25))
+    const edge = rim(cardOf({ ...e, hw: Math.max(e.hw, 0.06) * 1.06, hh: Math.max(e.hh, 0.06) * 1.06 }))
+    const lines: [Vec3, Vec3][] = [[add(e.pos, scale(e.fwd, 0.04)), tail], [tail, [tail[0], 0, tail[2]]], ...edge.flatMap((q): [Vec3, Vec3][] => [[e.pos, q], [q, tail]])]
+    return { face: cardOf(e), lines }
+  })
+  return (b) => {
+    const c = panelCard(b)
+    const edge = rim(c)
+    return [
+      ...people(s).filter((q) => ACROSS.some((i) => throughBody(q, edge[i], edge[i + 4]))),
+      ...gear.filter((g) => g.lines.some(([p, q]) => crosses(c, p, q)) || cuts(edge, g.face)),
+      ...(crosses(c, [lens[0], lens[1] + 0.1, lens[2]], [lens[0], 0, lens[2]]) ? [s.camera] : []),
+    ]
+  }
+}
+
+const PLACE = ['x', 'z', 'height', 'yaw', 'pitch'] as const
+
+/** Boards as they stand. Ones that follow the light are turned so that it glances off them on to the face, and step out of the picture if they would be in it. */
+function turned(s: SetScene, all: Face[], emitters: Emitter[]): PanelItem[] {
+  const hits = bumps(s, emitters)
   const boards = s.panels.map((p) => {
+    if (boardAim(p, s) === 'free') return p
     const way = glance(p, s, all)
-    if (!way) return p
-    const to = bouncePose([p.x, p.height, p.z], way.from.at, way.to)
-    const pitch = standsAlone(p) ? 0 : to.pitch
-    return to.yaw === p.yaw && pitch === p.pitch ? p : { ...p, yaw: to.yaw, pitch }
+    const b = stepOut(s, p, way ? facing(way) : (q) => q, hits)
+    return PLACE.every((k) => b[k] === p[k]) ? p : b
   })
   return boards.every((b, i) => b === s.panels[i]) ? s.panels : boards
 }
@@ -257,7 +296,7 @@ export interface Standing {
 }
 
 export function standing(s: SetScene, ambient: Ambient | null, emitters: Emitter[], all = everyone(s, ambient, emitters)): Standing {
-  const boards = turned(s, all).filter(isUp)
+  const boards = turned(s, all, emitters).filter(isUp)
   const walls: Wall[] = boards.map((b) => ({ card: panelCard(b), of: b }))
   for (const e of emitters) if (e.shape !== 'globe') walls.push({ card: cardOf(e), of: e })
   return {
@@ -633,7 +672,7 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
   return {
     ...first, second,
     gap: second && first.total > 0 && second.total > 0 ? Math.log2(first.total / second.total) : null,
-    background: readBackdrop(k), boards: turned(s, all), everyone: all,
+    background: readBackdrop(k), boards: turned(s, all, emitters), everyone: all,
   }
 }
 

@@ -5,7 +5,8 @@ import { type RGB, hexToLinear, xyToRgb } from '../engine/color.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type Shape, lightSpec, modifierFor, solidAngle } from '../engine/gear.ts'
 import { exposureScale } from '../engine/photometry.ts'
-import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people, standsAlone } from '../engine/scene.ts'
+import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people } from '../engine/scene.ts'
+import { onStand, viewOf, wayOut } from '../engine/space.ts'
 import { type Vec3, basis, direction, dot, sub } from '../engine/vec.ts'
 import { MeshBuilder, addCamera, addLight, addPanelStand } from './gearMesh.ts'
 import type { Soup } from './bvh.ts'
@@ -37,8 +38,8 @@ export interface View {
 export interface RenderScene {
   emitters: Emitter[]
   chance: number[]
-  /** `stand` is the way the stand behind it faces, null for a board that stands by itself */
-  panels: { pos: Vec3; right: Vec3; up: Vec3; hw: number; hh: number; mat: number; round: boolean; stand: Vec3 | null }[]
+  /** `stand` is null for a board that needs none. Otherwise it says which way the board faces, and the stand's first foot points. */
+  panels: { pos: Vec3; right: Vec3; up: Vec3; hw: number; hh: number; mat: number; round: boolean; stand: { faces: Vec3; foot: Vec3 } | null }[]
   back: [number, number, number, number]
   backRun: number
   room: [number, number, number, number]
@@ -102,13 +103,14 @@ export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
   const back = s.where === 'studio' && s.backdrop.on
   const room = s.where === 'studio' && s.room.on
   const wallZ = -Math.max(s.room.d * 0.45, back ? s.backdrop.distance + 0.12 : 0)
+  const view = viewOf(s)
   return {
     emitters,
     chance: flux.map((f) => (f > 0 ? 0.15 / emitters.length + 0.85 * (f / total) : 0)).map((v, _, a) => v / (a.reduce((x, y) => x + y, 0) || 1)),
     panels: s.panels.filter(isUp).slice(0, MAX_PANELS).map((p) => {
       const f = direction(p.yaw, p.pitch)
       const b = basis(f)
-      return { pos: [p.x, p.height, p.z], right: b.right, up: b.up, hw: p.w / 2, hh: p.h / 2, mat: BOARD[p.surface], round: p.round, stand: standsAlone(p) ? null : direction(p.yaw) }
+      return { pos: [p.x, p.height, p.z], right: b.right, up: b.up, hw: p.w / 2, hh: p.h / 2, mat: BOARD[p.surface], round: p.round, stand: onStand(p) ? { faces: direction(p.yaw), foot: wayOut(view, p) } : null }
     }),
     back: back ? [0, -s.backdrop.distance, s.backdrop.width / 2, 2.75] : [0, 0, 0, 0],
     backRun: s.backdrop.distance + 1.3,
@@ -158,7 +160,7 @@ export function buildProps(s: SetScene, r: RenderScene, withCamera: boolean): So
     const spec = lightSpec(l.specId)
     addLight(b, r.emitters[i], modifierFor(spec, l.modifierId), spec.kind, spec.power <= 200 && spec.kind === 'flash', boomBase(s, r.emitters[i]))
   })
-  for (const p of r.panels) if (p.stand) addPanelStand(b, p.pos, p.stand, p.pos[1] - p.hh)
+  for (const p of r.panels) if (p.stand) addPanelStand(b, p.pos, p.stand.faces, p.stand.foot)
   if (withCamera) {
     const f = cameraFrame(s.camera, middle(s))
     addCamera(b, f.pos, f.fwd, s.camera.focal)

@@ -2,14 +2,14 @@ import { useDeferredValue, useMemo } from 'react'
 import { type Change, changes } from '../engine/boards.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type FaceReading, type Reading, type SetReading, faceOn, faces, leads, readSet } from '../engine/meter.ts'
-import { type Outdoors, SHADE_AT, outdoorLight } from '../engine/outdoors.ts'
+import { type OutdoorPlan, type Outdoors, SHADE_AT, outdoorLight } from '../engine/outdoors.ts'
 import { NAMES, type PanelItem, type SetScene, aimPoint, cameraPos } from '../engine/scene.ts'
 import { DEG, type Vec3, len, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { stopsOf } from '../ui/format.ts'
 
 export interface Now {
-  /** the set as it stands, with boards that follow the light turned to it */
+  /** the set as it stands, with boards that follow the light turned to it and out of the picture */
   scene: SetScene
   emitters: Emitter[]
   outdoors: Outdoors | null
@@ -32,23 +32,26 @@ let last: { scene: SetScene; plan: unknown; now: Now } | null = null
 const same = (a: PanelItem, b: PanelItem) => a === b || ([...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof PanelItem)[]).every((k) => a[k] === b[k])
 const alike = (a: PanelItem[], b: PanelItem[]) => a.length === b.length && a.every((p, i) => same(p, b[i]))
 
-/** The set with everything worked out. Several panels ask for this, so the last answer is kept. */
+/** A set with everything worked out. Several panels ask for the same one, so the last answer is kept. */
+export function workOut(scene: SetScene, plan: OutdoorPlan): Now {
+  // The plan only matters outdoors
+  const key = scene.where === 'outdoor' ? plan : null
+  if (last && last.scene === scene && last.plan === key) return last.now
+  const outdoors = key ? outdoorLight(plan, scene.camera) : null
+  const emitters = scene.lights.map((l) => buildEmitter(l, scene, scene.camera))
+  const reading = readSet(scene, outdoors?.ambient ?? null, emitters)
+  // Boards that turned to the same place as before are the same boards, so the 3D views need not rebuild them
+  const panels = last && alike(reading.boards, last.now.scene.panels) ? last.now.scene.panels : reading.boards
+  const now = { scene: panels === scene.panels ? scene : { ...scene, panels }, emitters, outdoors, reading }
+  last = { scene, plan: key, now }
+  return now
+}
+
+/** The set being worked on. */
 export function useNow(): Now {
   const scene = useApp((s) => s.scene)
   const plan = useApp((s) => s.plan)
-  // The plan only matters outdoors
-  const key = scene.where === 'outdoor' ? plan : null
-  return useMemo(() => {
-    if (last && last.scene === scene && last.plan === key) return last.now
-    const outdoors = key ? outdoorLight(plan, scene.camera) : null
-    const emitters = scene.lights.map((l) => buildEmitter(l, scene, scene.camera))
-    const reading = readSet(scene, outdoors?.ambient ?? null, emitters)
-    // Boards that turned to the same place as before are the same boards, so the 3D views need not rebuild them
-    const panels = last && alike(reading.boards, last.now.scene.panels) ? last.now.scene.panels : reading.boards
-    const now = { scene: panels === scene.panels ? scene : { ...scene, panels }, emitters, outdoors, reading }
-    last = { scene, plan: key, now }
-    return now
-  }, [scene, key, plan])
+  return useMemo(() => workOut(scene, plan), [scene, plan])
 }
 
 const kept = new WeakMap<Now, Map<string, Change[]>>()

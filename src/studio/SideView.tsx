@@ -2,7 +2,7 @@ import { type PointerEvent as RPointerEvent, useLayoutEffect, useMemo, useRef, u
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { faces, metered, panelCard } from '../engine/meter.ts'
 import { formatAperture } from '../engine/photometry.ts'
-import { NAMES, WHO, aimPoint, cameraFrame, frameTangents, headPoint, isUp, middle, people, standsAlone } from '../engine/scene.ts'
+import { NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standsAlone } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp, direction } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { formatLength } from '../ui/format.ts'
@@ -102,7 +102,7 @@ export function SideView() {
       const pitch = Math.round(clamp(Math.atan2(my - o.height, (mu - s.side * s.away) * d.tilt) * DEG, -89, 89))
       edit((q) => (d.sel.kind === 'light'
         ? { ...q, lights: q.lights.map((l) => (l.id === id ? { ...l, aim: 'free', pitch } : l)) }
-        : { ...q, panels: q.panels.map((p) => (p.id === id ? { ...p, aim: 'free', yaw: o.yaw, pitch } : p)) }), 'tilt')
+        : { ...q, panels: q.panels.map((p) => (p.id === id ? { ...p, ...asItStands(o), pitch } : p)) }), 'tilt')
       return
     }
     const snap = (n: number) => Math.round((e.altKey ? n * 100 : n * 20)) / (e.altKey ? 100 : 20)
