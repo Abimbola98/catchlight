@@ -1,4 +1,4 @@
-import { type FormEvent, useMemo, useState } from 'react'
+import { type FormEvent, type MouseEvent, useMemo, useRef, useState } from 'react'
 import { type LightSpec, allLights, lightSpec, modifierFor } from '../engine/gear.ts'
 import { faces, metered } from '../engine/meter.ts'
 import { formatAperture, formatPower } from '../engine/photometry.ts'
@@ -128,6 +128,13 @@ export function GearList() {
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
   const c = scene.camera
   const two = !!scene.second
+  // "Add person" and the × for Person 1 take each other's place, so the second half of a double tap would undo the first
+  const pressed = useRef(-Infinity)
+  const once = (act: () => void) => (e: MouseEvent) => {
+    if (e.timeStamp - pressed.current < 500) return
+    pressed.current = e.timeStamp
+    act()
+  }
   return (
     <section className="gear" aria-label="On set">
       <div className="gear-add">
@@ -182,8 +189,8 @@ export function GearList() {
                 {two && <span className="gear-read" title="A meter held at this face, with every light on">{total > 0 ? formatAperture(metered(total, c)) : 'no light'}</span>}
               </button>
               {two
-                ? <button type="button" className="icon" aria-label={`Take ${NAMES[who]} off the set`} title={`Take ${NAMES[who]} off the set`} onClick={() => removePerson(who)}>×</button>
-                : <button type="button" className="btn small" title="Put a second person on the set" onClick={addPerson}>Add person</button>}
+                ? <button type="button" className="icon" aria-label={`Take ${NAMES[who]} off the set`} title={`Take ${NAMES[who]} off the set`} onClick={once(() => removePerson(who))}>×</button>
+                : <button type="button" className="btn small" title="Put a second person on the set" onClick={once(addPerson)}>Add person</button>}
             </li>
           )
         })}
