@@ -113,6 +113,8 @@ summary:hover { color: var(--text); }
 .setups li { display: flex; align-items: center; }
 .setup { flex-direction: column; align-items: flex-start; gap: 0; min-width: 0; }
 .setup small { color: var(--text-3); font-size: 12.5px; line-height: 1.35; }
+.sharing { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.sharing .btn { flex: none; }
 .setups .files { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
 
 .studio { min-height: 0; display: grid; gap: 1px; background: #000; }

@@ -8,7 +8,19 @@ https://catchlight-studio.vercel.app
 
 Only you can open it. It asks you to sign in to Vercel once on each device.
 
-Your sets, kit and places are kept in the browser you use, not on the website, so a phone and a computer each have their own. To move a set, use **Save to a file** in the set-up menu, then **Open a file** on the other device.
+Your saved sets, kit, the lights you typed in and your outdoor plan are the same on every device you sign in on. A change shows on the others when you open or come back to the app there. If two devices change the same thing, the later change stays. The set you are working on stays on that device until you save it.
+
+Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. The map, and shade from buildings, need a connection. Safari clears its copy after a week without use, so open the app once before you leave.
+
+They are kept in a private store on your Vercel project, `catchlight-studio-blob`, in London. The free plan allows 2,000 saves a month, and an hour of changing the outdoor plan uses about 60 at most. Going over closes the store for 30 days. The app then carries on with each browser's own copy.
+
+The set-up menu says "Your set-ups are shared with your other devices." If it ever says "in this browser only", the website cannot find the store. On [vercel.com](https://vercel.com), open the `catchlight-studio` project and check these:
+
+1. Under **Storage**, the store is there, and its **Projects** page lists `catchlight-studio` with **Production, Preview**. To make a new store, choose **Create Database**, **Blob**, **Continue**, set **Region** to London, leave **Access** on **Private**, then **Create**.
+2. Under **Environment Variables**, **Enable access to System Environment Variables** is ticked.
+3. Under **Deployments**, open the **⋯** menu of the newest one marked **Production** and choose **Redeploy**, so the website picks up the change.
+
+Until then, **Save to a file** and **Open a file** move sets between devices.
 
 ## Set
 
@@ -52,10 +64,11 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 
 ## What goes over the internet
 
-The Set side works offline. These are contacted only when you use them:
+Your own store is contacted when you open the app, come back to it or change something. The others are contacted only when you use them:
 
 | Service | When | What it gets |
 | --- | --- | --- |
+| Your private store on Vercel | the app is open | your saved sets, kit, the lights you typed in and your outdoor plan, never your Google key |
 | OpenFreeMap | Location is open, or the set is outdoors | the map area you look at |
 | Mapterhorn | the same, for the hills | which squares of the map the pin is in, about 3 km across at the smallest |
 | Geofabrik's Postpass | the same, for single trees | a box of about 1 km round the pin |
@@ -72,7 +85,7 @@ Vercel's free plan is for [personal, non-commercial use](https://vercel.com/docs
 One improvement per chat works best. Open this folder in Claude Code, start a new chat and say what you want.
 
 1. The chat works on its own branch and opens a pull request.
-2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. Test links ask for the same sign-in.
+2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. Test links ask for the same sign-in and keep their own sets, so nothing you try there touches your real ones.
 3. Merge the pull request and the website updates by itself. If a check fails, the website stays as it was.
 
 ## Run it on this computer
@@ -87,6 +100,6 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5178. It keeps its own sets, separate from the website's. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
+Then open http://localhost:5178. It keeps its own sets, separate from the website's, and never reaches your store. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
 
 `npm test` runs the checks. `npm run build` makes a finished copy in `dist`, and `npm run preview` opens that copy with the website's own security rules. `npm run figure` rebuilds the person.
