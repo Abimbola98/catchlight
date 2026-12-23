@@ -10,7 +10,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - A new worktree needs `npm ci` first.
 - Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
 - Look at the result in a browser, on both Set and Location, and at phone width (390 px).
-- The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks.
+- The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks. That sign-in is also all that guards their saved sets, at `/api/sync`.
 - Write for a photographer in plain words. The subject is "they".
 
 ## Where things are
@@ -20,6 +20,8 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
 - `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
+- `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory.
+- `src/offline/sw.js`: keeps a finished build in the browser so it opens with no signal.
 
 Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
 
@@ -29,6 +31,8 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
 - Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
 - Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
+- Everything that syncs carries the date it last changed, and the later change wins. A deletion is a dated change to nothing. Something merely missing is never a deletion. Change `saved`, `kit`, `custom` and `plan` through the store's own actions, which date them. What arrives goes through `receive`, which checks it with `isScene` and `reopen`.
+- Test links share one file in the store, apart from the live one. Never let them reach the live one.
 - The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
 - Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
 
@@ -38,10 +42,15 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
 - The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
+- Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
+- After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
+- The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
+- The live site and every test link share one store and its 2,000 free writes a month. Going over closes it for 30 days. Keep the pauses in `src/sync/client.ts`, and never save to a test link in a loop.
 
 ## Known limits
 
 - One standing adult subject, with a turnable head.
 - Shade ignores trees, hills and awnings.
 - Google's city has only been tested against a stand-in server, never with a real key.
-- Sets do not sync between devices.
+- The set being worked on and the units stay on each device. The outdoor plan syncs as one thing, so the later change replaces all of it.
+- Opening with no signal has been tried in Chrome and the iPhone simulator, not yet on a real phone.
