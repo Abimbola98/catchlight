@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { changes, standNew } from '../engine/boards.ts'
+import { buildEmitter } from '../engine/emitter.ts'
 import { metered, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
-import { buildRecipe } from '../engine/presets.ts'
+import { PANEL_KINDS, buildRecipe, panelAround } from '../engine/presets.ts'
 import { formatShutter } from '../engine/photometry.ts'
 import { outdoorsWith } from './spot.ts'
 
@@ -20,6 +22,18 @@ describe('taking the lights outdoors', () => {
     expect(s.lights[1].power - s.lights[0].power).toBeCloseTo(studio.lights[1].power - studio.lights[0].power, 1)
     expect(s.camera.shutter).toBe(studio.camera.sync)
     expect(s.where).toBe('outdoor')
+  })
+  it.each(PANEL_KINDS.map((k) => k.kind))('%s still shows beside the lights, though daylight fills the shadows already', (kind) => {
+    for (const p of [plan({ minutes: 720, sky: 'overcast' }), plan({ minutes: 720, shade: 'shade' }), plan({ heading: 228 }), plan({ heading: 228, ground: 'grass' })]) {
+      const s = { ...outdoorsWith(studio, p), panels: [] }
+      const { ambient } = outdoorLight(p, s.camera)
+      const lamps = s.lights.map((l) => buildEmitter(l, s.subject, s.camera))
+      const b = standNew(panelAround(kind, 70, 1), s, ambient, lamps)
+      const does = changes({ ...s, panels: [b] }, ambient, lamps).get(b.id)!
+      const shadow = does.find((c) => c.part === 'shadow')!.stops
+      if (b.surface !== 'black') expect(shadow, `${p.sky} ${p.shade}`).toBeGreaterThan(0.3)
+      else expect(Math.min(...does.map((c) => c.stops)), `${p.sky} ${p.shade}`).toBeLessThan(-0.35)
+    }
   })
   it('slows the shutter and raises the ISO at dusk, so the sky still shows', () => {
     const p = plan({ minutes: 965 })

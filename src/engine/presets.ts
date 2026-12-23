@@ -1,7 +1,7 @@
 /** Starting set-ups. Positions and ratios are given; power settings are worked out by the meter. */
 
 import { powerFor } from './meter.ts'
-import { type CameraRig, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, bouncePose, frameSubject } from './scene.ts'
+import { type CameraRig, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, frameSubject } from './scene.ts'
 import { DEG, wrap180 } from './vec.ts'
 
 let n = 0
@@ -85,7 +85,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: 'loop', name: 'Loop and white fill', heads: 1, note: 'One octa, one V-flat to open the shadows.',
-    build: () => ({ lights: [[lightAround(A, 'octa-95', -32, 1.3, 2.1), 0]], panels: [panelAround('vflat-white', 62, 0.95)], backdrop: { color: '#b9b6ae' } }),
+    build: () => ({ lights: [[lightAround(A, 'octa-95', -32, 1.3, 2.1), 0]], panels: [panelAround('vflat-white', 62, 0.95, undefined, { aim: 'light' })], backdrop: { color: '#b9b6ae' } }),
   },
   {
     id: 'clamshell', name: 'Clamshell beauty', heads: 2, note: 'Beauty dish above the lens, soft box below at a stop and a half under.',
@@ -98,7 +98,7 @@ export const RECIPES: Recipe[] = [
     id: 'butterfly', name: 'Butterfly and silver', heads: 1, note: 'Dish straight above the lens with a silver reflector under the chin.',
     build: () => ({
       lights: [[lightAround(A, 'dish-55', 0, 1, 2.35), 0]],
-      panels: [panelAround('round-silver', 0, 0.62, 0.98, bouncePose([0, 0.98, 0.62], [0, 2.35, 1], [0, 1.58, 0.08]))],
+      panels: [panelAround('round-silver', 0, 0.62, 0.98, { aim: 'light' })],
       framing: 'head', backdrop: { color: '#6d6a68' }, camera: { focal: 100 },
     }),
   },
@@ -122,7 +122,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: 'window', name: 'Big window look', heads: 1, note: 'A 150 cm octa close and side on, with a white V-flat opposite.',
-    build: () => ({ lights: [[lightAround(A, 'octa-150', -70, 1.25, 1.85), 0.5]], panels: [panelAround('vflat-white', 80, 1.1)], framing: 'half', backdrop: { color: '#c9c3b8' }, camera: { aperture: 4 } }),
+    build: () => ({ lights: [[lightAround(A, 'octa-150', -70, 1.25, 1.85), 0.5]], panels: [panelAround('vflat-white', 80, 1.1, undefined, { aim: 'light' })], framing: 'half', backdrop: { color: '#c9c3b8' }, camera: { aperture: 4 } }),
   },
   {
     id: 'both-heads', name: 'Both heads, one box', heads: 2, note: 'Two AD200s on an AD-B2 bracket in one 120 cm octa: 400 Ws from one soft source.',

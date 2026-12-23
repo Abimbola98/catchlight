@@ -172,11 +172,13 @@ summary:hover { color: var(--text); }
 .item .glow { fill: currentColor; stroke: currentColor; stroke-width: 3; stroke-linejoin: round; }
 .item.dark .glow { fill: #555; stroke: #555; }
 .item.light.on .shell, .item.panel.on .board { stroke: #fff; stroke-width: 1.5; }
-.item .aim { stroke: currentColor; stroke-dasharray: 2 4; stroke-opacity: .9; }
+.item .aim { fill: none; stroke: currentColor; stroke-dasharray: 2 4; stroke-opacity: .9; }
 .item .mast { stroke: #6b6b6b; stroke-width: 2; fill: none; }
 .tag rect { fill: #141414e6; stroke: #fff2; }
 .tag circle { fill: currentColor; }
-.item.on .tag rect { stroke: currentColor; }
+.item.on .tag rect, .item.on.tag rect { stroke: currentColor; }
+.plan .tag.quiet text { fill: #a8a8a8; font-weight: 500; }
+.item.away .board { fill-opacity: .12; stroke-opacity: .5; stroke-dasharray: 3 3; }
 .plan .tag text { font-weight: 600; font-size: 12.5px; }
 .plan .tag .letter { fill: #111; font-size: 11px; }
 .note text { paint-order: stroke; stroke: #000c; stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
@@ -217,6 +219,7 @@ summary:hover { color: var(--text); }
 .pin b { color: #111; border-radius: 50%; width: 16px; height: 16px; display: grid; place-items: center; font-size: 11px; }
 .pin.on { border-color: #fff; }
 .pin.plain { padding: 1px 9px; color: var(--text-2); font-weight: 500; }
+.pin.plain strong { color: var(--text); font-weight: 600; }
 
 /* ---- Location ---- */
 .mapbox { position: absolute; inset: 0; }
@@ -411,6 +414,14 @@ li:hover > .count, .count:focus-within { opacity: 1; }
 .verdict { display: flex; align-items: center; gap: 10px; }
 .verdict p { flex: 1; font-size: 13.5px; color: var(--text-2); }
 .verdict strong { font: 600 17px var(--narrow); color: var(--text); }
+.jobs { display: flex; flex-wrap: wrap; gap: 6px; }
+.does { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 18px; font-size: 13px; }
+.does div { display: flex; justify-content: space-between; gap: 8px; }
+.does dt::first-letter { text-transform: uppercase; }
+.does dt { color: var(--text-2); }
+.does dd { font: 600 13.5px var(--narrow); font-variant-numeric: tabular-nums; }
+.does .same dt, .does .same dd { color: var(--text-3); font-weight: 400; }
+.inspector > .seg { justify-self: start; }
 .aim { display: grid; gap: 10px; justify-items: start; }
 .aim .fields { width: 100%; }
 .facts { display: grid; gap: 2px; font-size: 13px; }

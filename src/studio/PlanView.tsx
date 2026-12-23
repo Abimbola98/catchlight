@@ -1,14 +1,15 @@
 import { type PointerEvent as RPointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { PARTS, mainChange } from '../engine/boards.ts'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
-import { type Card, metered, panelCard } from '../engine/meter.ts'
-import { exposureScale, formatAperture, luxSecondsFor } from '../engine/photometry.ts'
-import { EYE, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { bounces, metered, panelCard, standing } from '../engine/meter.ts'
+import { exposureScale, formatAperture, formatStops, luxSecondsFor } from '../engine/photometry.ts'
+import { EYE, cameraFrame, frameTangents, isUp } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
 import { type Line, contour, lightField } from './field.ts'
-import { tagColor, useNow } from './reading.ts'
-import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, path } from './silhouette.ts'
+import { tagColor, useChanges, useNow } from './reading.ts'
+import { type Box, NOSE, type P2, type PlanFrame, SHOULDERS, around, beside, boardOutline, gearPoints, hull, path } from './silhouette.ts'
 
 const tone = (v: number) => {
   const x = 0.2 * (v / 0.18) ** 1.18
@@ -18,6 +19,7 @@ const tone = (v: number) => {
 
 export function PlanView() {
   const { scene, emitters, reading, outdoors } = useNow()
+  const does = useChanges()
   const selected = useApp((s) => s.selected)
   const select = useApp((s) => s.select)
   const edit = useApp((s) => s.edit)
@@ -27,7 +29,7 @@ export function PlanView() {
   const [size, setSize] = useState<P2>([600, 500])
   const [own, setOwn] = useState<PlanFrame | null>(null)
   const [held, setHeld] = useState<PlanFrame | null>(null)
-  const [levels, setLevels] = useState<{ f: number; own: boolean; lines: Line[]; label: P2 | null }[]>([])
+  const [levels, setLevels] = useState<{ f: number; own: boolean; lines: Line[] }[]>([])
 
   useLayoutEffect(() => {
     const el = box.current!
@@ -60,11 +62,8 @@ export function PlanView() {
       const [x0, z0] = world(0, 0)
       const nx = Math.ceil(w / v.k / step) + 2
       const nz = Math.ceil(h / v.k / step) + 2
-      const cards: Card[] = [
-        ...scene.panels.map(panelCard),
-        ...emitters.filter((e) => e.shape !== 'globe').map((e): Card => ({ pos: e.pos, n: e.fwd, right: e.right, up: e.up, hw: e.hw, hh: e.hh, round: e.shape !== 'rect' })),
-      ]
-      const f = lightField(emitters, cards, subject, face, { x0, z0, step, nx, nz }, quick ? 3 : 5)
+      const set = standing(scene, outdoors?.ambient ?? null, emitters, reading.main)
+      const f = lightField(emitters, set.walls.map((x) => x.card), subject, face, { x0, z0, step, nx, nz }, quick ? 3 : 5, bounces(set, quick ? 3 : 4))
       const gain = exposureScale(camera) * 0.18
       const img = new ImageData(nx, nz)
       for (let i = 0; i < nx * nz; i++) {
@@ -83,36 +82,17 @@ export function PlanView() {
       const px = step * v.k * dpr
       g.drawImage(small, -px / 2, -px / 2, nx * px, nz * px)
 
-      const busy: P2[] = [[subject.x, subject.z], [camera.x, camera.z], ...scene.lights.map((l): P2 => [l.x, l.z]), ...scene.panels.map((p): P2 => [p.x, p.z])]
       const out: typeof levels = []
       for (let s = -4; s <= 4; s++) {
         const stop = camera.aperture * 2 ** (s / 2)
         if (stop < 0.95 || stop > 46) continue
         const lines = contour(f, luxSecondsFor(stop, camera.iso) * 2 ** camera.nd)
-        if (!lines.length) continue
-        // Label each line where there is room, close to the subject if possible
-        let best = 0.1
-        let label: P2 | null = null
-        for (const l of lines) {
-          for (let i = 0; i < l.length; i += 3) {
-            const [x, z] = l[i]
-            const sx = X(x), sy = Y(z)
-            if (sx < 34 || sy < 16 || sx > w - 34 || sy > h - 44) continue
-            const clear = Math.min(...busy.map(([bx, bz]) => Math.hypot(bx - x, bz - z)))
-            const score = Math.min(clear, 0.75) - 0.12 * Math.hypot(x - subject.x, z - subject.z)
-            if (score > best) {
-              best = score
-              label = [x, z]
-            }
-          }
-        }
-        if (label) busy.push(label, [label[0] + 0.15, label[1]], [label[0] - 0.15, label[1]])
-        out.push({ f: stop, own: s === 0, lines, label })
+        if (lines.length) out.push({ f: stop, own: s === 0, lines })
       }
       setLevels(out)
     })
     return () => cancelAnimationFrame(id)
-  }, [scene, emitters, v, w, h, quick, world, X, Y, face, subject, camera])
+  }, [scene, emitters, outdoors, reading, v, w, h, quick, world, X, Y, face, subject, camera])
 
   /* ---- Moving things ---- */
   const drag = useRef<{ sel: Selection; dx: number; dz: number; r: number; turn?: boolean; moved: boolean } | { pan: PlanFrame; x: number; y: number; moved: boolean } | null>(null)
@@ -162,7 +142,10 @@ export function PlanView() {
       edit((s) => {
         if (sel.kind === 'subject') return { ...s, subject: { ...s.subject, yaw: y } }
         if (sel.kind === 'light') return { ...s, lights: s.lights.map((l) => (l.id === sel.id ? { ...l, aim: 'free', yaw: y } : l)) }
-        if (sel.kind === 'panel') return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, yaw: y } : p)) }
+        if (sel.kind === 'panel') {
+          const pitch = scene.panels.find((p) => p.id === sel.id)?.pitch ?? 0
+          return { ...s, panels: s.panels.map((p) => (p.id === sel.id ? { ...p, aim: 'free', yaw: y, pitch } : p)) }
+        }
         return s
       }, 'turn')
       return
@@ -250,6 +233,46 @@ export function PlanView() {
     )
   }
 
+  const lightTags = scene.lights.map((l, i): P2 => {
+    const [lx, ly] = P(emitters[i].pos)
+    const away = Math.atan2(l.x - subject.x, l.z - subject.z)
+    const back = (0.3 + modifierFor(lightSpec(l.specId), l.modifierId).depth) * v.k
+    return [clamp(lx + Math.sin(away) * back, 46, w - 46), clamp(ly + Math.cos(away) * back, 16, h - 16)]
+  })
+  // What each board does goes beside it, where it covers nothing
+  const busy: Box[] = [[sx, sy, 0.26 * k, 0.16 * k], [X(camera.x), Y(camera.z), 14, 16], ...lightTags.map(([x, y]): Box => [x, y, 34, 11]), ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16])]
+  const boards = scene.panels.map((p) => {
+    const outline = boardOutline(panelCard(p), P)
+    const on = is('panel', p.id)
+    const list = does.get(p.id)
+    const most = mainChange(p, list)
+    const words = !isUp(p) ? 'off' : most ? `${formatStops(most.stops)}${on ? ` ${PARTS[most.part]}` : ''}` : list ? 'no change' : ''
+    const half = 9 + words.length * 2.9
+    const at = beside(outline, Math.atan2(p.x - subject.x, p.z - subject.z), half, 10, busy, [w, h])
+    if (words) busy.push([...at, half, 10])
+    return { p, outline, on, words, half, at, quiet: !most }
+  })
+  // Each line is labelled where there is room and nothing else is written, close to the subject if possible
+  const taken: P2[] = [subject, camera, ...scene.lights, ...scene.panels].map((o) => [o.x, o.z])
+  const labels = levels.map(({ lines }) => {
+    let best = 0.1
+    let label: P2 | null = null
+    for (const l of lines) {
+      for (let i = 0; i < l.length; i += 3) {
+        const [x, z] = l[i]
+        const [px, py] = [X(x), Y(z)]
+        if (px < 34 || py < 16 || px > w - 34 || py > h - 44 || busy.some(([bx, by, bw, bh]) => Math.abs(px - bx) < bw + 18 && Math.abs(py - by) < bh + 8)) continue
+        const score = Math.min(0.75, ...taken.map(([ox, oz]) => Math.hypot(ox - x, oz - z))) - 0.12 * Math.hypot(x - subject.x, z - subject.z)
+        if (score > best) {
+          best = score
+          label = [x, z]
+        }
+      }
+    }
+    if (label) taken.push(label, [label[0] + 0.15, label[1]], [label[0] - 0.15, label[1]])
+    return label
+  })
+
   return (
     <div ref={box} className="plan" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={() => setOwn(null)}>
       <canvas ref={canvas} style={{ width: w, height: h }} />
@@ -272,19 +295,16 @@ export function PlanView() {
           </g>
         ))}
 
-        {scene.panels.map((p) => {
-          const c = panelCard(p)
-          const pts = (p.round ? 20 : 4)
-          const rim = Array.from({ length: pts }, (_, i): Vec3 => {
-            const a = p.round ? (i / pts) * 2 * Math.PI : 0
-            const [u, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
-            return [c.pos[0] + c.right[0] * u * c.hw + c.up[0] * t * c.hh, 0, c.pos[2] + c.right[2] * u * c.hw + c.up[2] * t * c.hh]
-          })
-          const on = is('panel', p.id)
+        {boards.map(({ p, outline, on }) => {
+          const [bx, by] = P([p.x, 0, p.z])
+          // The way the light goes: from the main light, off the board, to the face
+          const from = on && isUp(p) && p.aim === 'light' && p.surface !== 'black' && reading.main && reading.main.id !== 'sky' ? P(reading.main.at) : null
+          const far = from ? Math.max(1, Math.hypot(from[0] - bx, from[1] - by) / (w + h)) : 1
           return (
-            <g key={p.id} className={`item panel ${p.surface}${on ? ' on' : ''}`} onPointerDown={grab({ kind: 'panel', id: p.id })}>
-              <path d={path(hull(rim.map(P)))} className="hit-line" />
-              <path d={path(hull(rim.map(P)))} className="board" />
+            <g key={p.id} className={`item panel ${p.surface}${on ? ' on' : ''}${isUp(p) ? '' : ' away'}`} onPointerDown={grab({ kind: 'panel', id: p.id })}>
+              {from && <path d={path([[bx + (from[0] - bx) / far, by + (from[1] - by) / far], [bx, by], [sx, sy]], false)} className="aim" />}
+              <path d={path(outline)} className="hit-line" />
+              <path d={path(outline)} className="board" />
               <title>{p.name}</title>
               {on && turnHandle({ kind: 'panel', id: p.id }, p.x, p.z, p.yaw, 42)}
             </g>
@@ -313,10 +333,7 @@ export function PlanView() {
           const r = reading.lights[i]
           const shell = hull([...g.shell, ...g.head].map(P))
           const [lx, ly] = P(e.pos)
-          const away = Math.atan2(l.x - subject.x, l.z - subject.z)
-          const back = 0.3 + mod.depth
-          const tx = clamp(lx + Math.sin(away) * back * v.k, 46, w - 46)
-          const ty = clamp(ly + Math.cos(away) * back * v.k, 16, h - 16)
+          const [tx, ty] = lightTags[i]
           return (
             <g key={l.id} className={`item light${on ? ' on' : ''}${l.on ? '' : ' dark'}`} style={{ color: tagColor(l.tag) }} onPointerDown={grab({ kind: 'light', id: l.id })}>
               {on && l.aim === 'subject' && <line x1={lx} y1={ly} x2={sx} y2={sy} className="aim" />}
@@ -369,9 +386,16 @@ export function PlanView() {
             </g>
           )
         })()}
-        {levels.map((l) => l.label && (
-          <g key={l.f} className={l.own ? 'iso-label own' : 'iso-label'} transform={`translate(${X(l.label[0])} ${Y(l.label[1])})`}>
+        {levels.map((l, i) => labels[i] && (
+          <g key={l.f} className={l.own ? 'iso-label own' : 'iso-label'} transform={`translate(${X(labels[i][0])} ${Y(labels[i][1])})`}>
             <text textAnchor="middle" y={4}>{formatAperture(l.f)}</text>
+          </g>
+        ))}
+        {boards.map(({ p, on, words, half, at, quiet }) => words && (
+          <g key={p.id} className={`item panel tag${on ? ' on' : ''}${quiet ? ' quiet' : ''}`} transform={`translate(${at[0]} ${at[1]})`} onPointerDown={grab({ kind: 'panel', id: p.id })}>
+            <rect x={-half} y={-10} width={half * 2} height={20} rx={10} />
+            <text textAnchor="middle" y={4}>{words}</text>
+            <title>{p.name}</title>
           </g>
         ))}
         <g className="scalebar" transform={`translate(14 ${h - 16})`}>

@@ -4,6 +4,7 @@ import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { headPoint, metered } from '../engine/meter.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
+import { isUp } from '../engine/scene.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { type DayLine, SKY_NAMES, clock, sunSide } from '../location/spot.ts'
@@ -77,7 +78,7 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
       ],
     })
   }
-  for (const p of scene.panels) {
+  for (const p of scene.panels.filter(isUp)) {
     const lux = reading.panels.find((x) => x.id === p.id)?.lux ?? 0
     items.push({
       tag: '', color: BOARDS[p.surface], name: p.name, detail: `Turned ${Math.round(p.yaw)}°, tilted ${Math.round(p.pitch)}°`,

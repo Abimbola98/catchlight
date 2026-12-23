@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { standNew } from '../engine/boards.ts'
 import { buildEmitter, lightAt } from '../engine/emitter.ts'
-import { headPoint, panelCard } from '../engine/meter.ts'
+import { bounceAt, bounces, headPoint, panelCard, standing } from '../engine/meter.ts'
 import { buildRecipe, lightAround, panelAround } from '../engine/presets.ts'
 import { contour, lightField } from './field.ts'
 
@@ -31,6 +32,19 @@ describe('light map', () => {
     expect(at(open, 0, 0.5)).toBeGreaterThan(0)
     const flag = panelCard(panelAround('flag', 0, 1, 1.6))
     expect(at(lightField([e], [flag], base.subject, 1.6, fine), 0, 0.5)).toBe(0)
+  })
+  it.each(['round-white', 'round-silver', 'round-gold', 'vflat-white'])('spreads what a %s throws back as the meter reads it', (kind) => {
+    const lamps = base.lights.map((l) => buildEmitter(l, base.subject, base.camera))
+    const set = standing({ ...base, panels: [standNew(panelAround(kind, 70, 1), base, null, lamps)] }, null, lamps)
+    const y = headPoint(base.subject)[1]
+    const f = lightField([], set.walls.map((w) => w.card), base.subject, y, { x0: -1.5, z0: -1.5, step: 0.05, nx: 61, nz: 61 }, 5, bounces(set))
+    // Round the face and across from the board. Right up against it neither is exact.
+    for (const [x, z] of [[0, 0.1], [0.1, 0.1], [0, 0.3], [-0.4, 0.3], [-1, 0.5]]) {
+      const want = bounceAt(set, set.boards[0], [x, y, z], undefined, true)
+      const got = f.lux[Math.round((z + 1.5) / 0.05) * 61 + Math.round((x + 1.5) / 0.05)]
+      expect(want, `${x}, ${z}`).toBeGreaterThan(1)
+      expect(Math.abs(Math.log2(got / want)), `${x}, ${z}`).toBeLessThan(0.4)
+    }
   })
   it('draws the contour where the level is', () => {
     const l = lightAround('ad200proii', 'bare', 0, 0, 1.6)

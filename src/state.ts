@@ -1,8 +1,10 @@
 /** Everything the app remembers: the set, undo history, saved set-ups, the user's kit and the outdoor plan. */
 
 import { type StateCreator, create } from 'zustand'
+import { standNew } from './engine/boards.ts'
+import { buildEmitter } from './engine/emitter.ts'
 import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
-import { type OutdoorPlan } from './engine/outdoors.ts'
+import { type OutdoorPlan, outdoorLight } from './engine/outdoors.ts'
 import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround } from './engine/presets.ts'
 import { type LightItem, type PanelItem, type SetScene } from './engine/scene.ts'
 import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
@@ -261,13 +263,15 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     set({ selected: { kind: 'light', id: l.id } })
   },
   addPanel: (kind) => {
-    const { scene, edit } = get()
+    const { scene, plan, edit } = get()
     if (scene.panels.length >= 8) return
     const key = scene.lights.find((l) => l.on)
     const side = key ? -Math.sign(key.x - scene.subject.x || -1) : 1
-    const p = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
-    p.x += scene.subject.x
-    p.z += scene.subject.z
+    const beside = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
+    beside.x += scene.subject.x
+    beside.z += scene.subject.z
+    const ambient = scene.where === 'outdoor' ? outdoorLight(plan, scene.camera).ambient : null
+    const p = standNew(beside, scene, ambient, scene.lights.map((l) => buildEmitter(l, scene.subject, scene.camera)))
     edit((s) => ({ ...s, panels: [...s.panels, p] }))
     set({ selected: { kind: 'panel', id: p.id } })
   },
