@@ -56,6 +56,7 @@ button:disabled { cursor: default; opacity: .4; }
 .fields { display: grid; gap: 10px; }
 .fields.two { grid-template-columns: 1fr 1fr; }
 .fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fields .whole { grid-column: 1 / -1; margin-top: -4px; }
 .field { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .field label, .field .label, .range { font-size: 12.5px; color: var(--text-2); }
 .field.num label { cursor: ew-resize; touch-action: none; user-select: none; }
@@ -226,6 +227,7 @@ summary:hover { color: var(--text); }
 .pin { position: absolute; transform: translate(-50%, -100%); display: flex; align-items: center; gap: 5px; background: #141414e6; border: 1px solid #fff3; border-radius: 11px; padding: 1px 9px 1px 3px; font: 600 12.5px var(--narrow); cursor: move; touch-action: none; }
 .pin b { color: #111; border-radius: 50%; width: 16px; height: 16px; display: grid; place-items: center; font-size: 11px; }
 .pin.on { border-color: #fff; }
+.pin.feet { transform: translate(-50%, 6px); }
 .pin.plain { padding: 1px 9px; color: var(--text-2); font-weight: 500; }
 .pin.plain strong { color: var(--text); font-weight: 600; }
 
@@ -366,8 +368,10 @@ canvas:has(+ .photo-wait) { visibility: hidden; }
 .warn, .meter dd small.warn { color: var(--warn); }
 .ring-top small { font-size: 12.5px; order: 1; }
 .ring-top .ring-read { order: 2; }
-@media (max-width: 900px) { .exposure { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .exposure .meter { grid-column: 1 / -1; } }
-@media (max-width: 560px) { .exposure { grid-template-columns: minmax(0, 1fr); } }
+.exposure.pair { grid-template-columns: minmax(390px, 1.6fr) repeat(3, minmax(0, 1fr)); }
+.pair .meter { grid-template-columns: repeat(4, auto); }
+@media (max-width: 900px) { .exposure, .exposure.pair { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; } .exposure .meter { grid-column: 1 / -1; } }
+@media (max-width: 560px) { .exposure, .exposure.pair { grid-template-columns: minmax(0, 1fr); } .pair .meter { grid-template-columns: 1fr 1fr; gap: 10px 14px; } }
 
 .framing { display: flex; gap: 5px; flex-wrap: wrap; }
 
@@ -421,17 +425,23 @@ li:hover > .count, .count:focus-within { opacity: 1; }
 .insp-foot { display: flex; gap: 6px; }
 .verdict { display: flex; align-items: center; gap: 10px; }
 .verdict p { flex: 1; font-size: 13.5px; color: var(--text-2); }
+.verdict .line { display: block; }
 .verdict strong { font: 600 17px var(--narrow); color: var(--text); }
-.jobs { display: flex; flex-wrap: wrap; gap: 6px; }
+.jobs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.jobs + .jobs { margin-top: 3px; }
 .does { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 18px; font-size: 13px; }
 .does div { display: flex; justify-content: space-between; gap: 8px; }
 .does dt::first-letter { text-transform: uppercase; }
 .does dt { color: var(--text-2); }
 .does dd { font: 600 13.5px var(--narrow); font-variant-numeric: tabular-nums; }
 .does .same dt, .does .same dd { color: var(--text-3); font-weight: 400; }
+.does-two { display: grid; gap: 7px; }
+.does-two h4, .jobs h4 { font-size: 13px; font-weight: 600; }
+.jobs h4 { min-width: 54px; }
 .inspector > .seg { justify-self: start; }
 .aim { display: grid; gap: 10px; justify-items: start; }
 .aim .fields { width: 100%; }
+.aim .label { font-size: 12.5px; color: var(--text-2); margin-bottom: -7px; }
 .facts { display: grid; gap: 2px; font-size: 13px; }
 .facts dt { color: var(--text-3); margin-top: 6px; }
 .papers, .tones { display: flex; flex-wrap: wrap; gap: 5px; }

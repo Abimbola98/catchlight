@@ -44,25 +44,34 @@ function hidden(sides: Sides, p: Point, x: number, y: number, z: number): boolea
   return false
 }
 
-/** The person stops light too. Seen from above they are a disc of radius `post` at this height. */
-function behind(s: Subject, post: number, p: Point, x: number, y: number, z: number): boolean {
+/** Someone seen from above at one height: a disc, and how high up they reach. */
+interface Post { x: number; z: number; r: number; top: number }
+
+/** Does anyone stop the light from `p` before it has gone x, y, z further on? */
+function behind(posts: Post[], p: Point, x: number, y: number, z: number): boolean {
   const flat = x * x + z * z
-  const t = flat > 0 ? ((s.x - p.x) * x + (s.z - p.z) * z) / flat : 0
-  if (t <= 0 || t >= 1) return false
-  const ox = p.x + x * t - s.x
-  const oz = p.z + z * t - s.z
-  return ox * ox + oz * oz < post * post && p.y + y * t < 1.78 * (s.tall / 1.75)
+  for (const s of posts) {
+    const t = flat > 0 ? ((s.x - p.x) * x + (s.z - p.z) * z) / flat : 0
+    if (t <= 0 || t >= 1) continue
+    const ox = p.x + x * t - s.x
+    const oz = p.z + z * t - s.z
+    if (ox * ox + oz * oz < s.r * s.r && p.y + y * t < s.top) return true
+  }
+  return false
 }
 
 const apart = (a: Card, x: number, y: number, z: number) => Math.hypot(a.pos[0] - x, a.pos[1] - y, a.pos[2] - z) > 0.02
 
 /** `boards` adds what reflectors throw back. */
-export function lightField(emitters: Emitter[], cards: Card[], s: Subject, height: number, g: Grid, samples = 4, boards: Bounce[] = []): Field {
+export function lightField(emitters: Emitter[], cards: Card[], who: Subject[], height: number, g: Grid, samples = 4, boards: Bounce[] = []): Field {
   const { x0, z0, step, nx, nz } = g
   const rgb = new Float32Array(nx * nz * 3)
   const lux = new Float32Array(nx * nz)
-  const k = s.tall / 1.75
-  const post = height < 1.46 * k ? 0.19 * k : height < 1.78 * k ? 0.095 * k : 0
+  // Everyone who reaches this height: a post for the body, a ball for the head
+  const posts = who.map((s): Post => {
+    const k = s.tall / 1.75
+    return { x: s.x, z: s.z, r: height < 1.46 * k ? 0.19 * k : height < 1.78 * k ? 0.095 * k : 0, top: 1.78 * k }
+  }).filter((s) => s.r > 0)
 
   for (const e of emitters) {
     if (e.i0 <= 0) continue
@@ -112,7 +121,7 @@ export function lightField(emitters: Emitter[], cards: Card[], s: Subject, heigh
               f *= e.gridRound ? Math.max(0, 1 - Math.hypot(tx, ty)) ** 1.4 : Math.max(0, 1 - tx) * Math.max(0, 1 - ty)
             }
           }
-          if (f <= 1e-5 || (post && behind(s, post, p, x, y, z)) || hidden(sides, p, x, y, z)) continue
+          if (f <= 1e-5 || behind(posts, p, x, y, z) || hidden(sides, p, x, y, z)) continue
           const v = (gain * f) / d2
           const o = j * nx + i
           lux[o] += v
@@ -123,12 +132,12 @@ export function lightField(emitters: Emitter[], cards: Card[], s: Subject, heigh
       }
     }
   }
-  if (boards.length) addBounce({ ...g, rgb, lux }, cards, s, height, post, boards)
+  if (boards.length) addBounce({ ...g, rgb, lux }, cards, posts, height, boards)
   return { ...g, rgb, lux }
 }
 
 /** What boards throw back, with the same sums as the meter's. It changes slowly, so it is worked out at every other point. */
-function addBounce({ x0, z0, step, nx, nz, rgb, lux }: Field, cards: Card[], s: Subject, height: number, post: number, boards: Bounce[]) {
+function addBounce({ x0, z0, step, nx, nz, rgb, lux }: Field, cards: Card[], posts: Post[], height: number, boards: Bounce[]) {
   const mx = (nx >> 1) + 2
   const mz = (nz >> 1) + 2
   const sum = new Float32Array(mx * mz * 4)
@@ -147,7 +156,7 @@ function addBounce({ x0, z0, step, nx, nz, rgb, lux }: Field, cards: Card[], s: 
           const x = x0 + 2 * i * step - p.x
           const d2 = x * x + y * y + z * z
           const out = x * n0 + y * n1 + z * n2
-          if (out <= 0 || (post && behind(s, post, p, x, y, z)) || hidden(sides, p, x, y, z)) continue
+          if (out <= 0 || behind(posts, p, x, y, z) || hidden(sides, p, x, y, z)) continue
           const d = Math.sqrt(d2)
           const nv = out / d
           let v = matt

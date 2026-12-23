@@ -2,6 +2,7 @@
 
 export const MAX_LIGHTS = 10
 export const MAX_PANELS = 8
+export const MAX_PEOPLE = 2
 
 /** Material numbers shared with the mesh builders. */
 export const M = {
@@ -10,6 +11,10 @@ export const M = {
   floor: 20, backdrop: 21, wall: 22, ground: 23, white: 24, silverBoard: 25, goldBoard: 26, black: 27,
   emit: 30,
 } as const
+
+/** The second person's own materials, skin to brow, come after everything else. */
+export const SECOND = 32
+export const COLORS = SECOND + M.brow + 1
 
 export const VERT = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p*2.-1., 0., 1.); }`
@@ -32,14 +37,15 @@ uniform vec3 uCamPos, uCamR, uCamU, uCamF;
 uniform vec2 uCamTan;
 uniform float uLens, uFocus;
 
-uniform int uFigRoot, uPropRoot;
-uniform vec3 uFigPos, uFigLo, uFigHi;
-uniform vec2 uFigRot;
-uniform float uFigScale;
-uniform vec4 uEye[2];
-uniform vec3 uGaze;
-uniform vec3 uHead[4];       // origin, sitter's left, up, forward
-uniform int uHair;           // 0 none, 1 short, 2 long
+#define MAXF ${MAX_PEOPLE}
+uniform int uFigs, uPropRoot;
+uniform int uFigRoot[MAXF], uHair[MAXF]; // hair: 0 none, 1 short, 2 long
+uniform vec3 uFigPos[MAXF], uFigLo[MAXF], uFigHi[MAXF];
+uniform vec2 uFigRot[MAXF];
+uniform float uFigScale[MAXF];
+uniform vec4 uEye[2*MAXF];
+uniform vec3 uGaze[MAXF];
+uniform vec3 uHead[4*MAXF];  // origin, sitter's left, up, forward
 
 #define MAXL ${MAX_LIGHTS}
 uniform int uLights;
@@ -61,7 +67,7 @@ uniform float uPRound[MAXP];
 uniform vec4 uBack;         // centre x, wall z, half width, height (0 = none)
 uniform float uBackRun;
 uniform vec4 uRoom;         // half width, z of back wall, z of front wall, height (0 = none)
-uniform vec4 uCol[32];      // colour and roughness by material
+uniform vec4 uCol[${COLORS}];      // colour and roughness by material
 
 uniform float uOutdoor;
 uniform vec4 uSun;          // direction, blur radius
@@ -149,10 +155,10 @@ vec3 unpackN(float f){
   return normalize(n);
 }
 
-struct Hit { float t; vec3 n; vec3 g; int mat; float tint; vec3 q; int id; };
+struct Hit { float t; vec3 n; vec3 g; int mat; float tint; vec3 q; int id; int who; };
 
-vec3 toFig(vec3 v){ return vec3(uFigRot.x*v.x - uFigRot.y*v.z, v.y, uFigRot.y*v.x + uFigRot.x*v.z); }
-vec3 fromFig(vec3 v){ return vec3(uFigRot.x*v.x + uFigRot.y*v.z, v.y, -uFigRot.y*v.x + uFigRot.x*v.z); }
+vec3 toFig(vec3 v, int w){ vec2 r = uFigRot[w]; return vec3(r.x*v.x - r.y*v.z, v.y, r.y*v.x + r.x*v.z); }
+vec3 fromFig(vec3 v, int w){ vec2 r = uFigRot[w]; return vec3(r.x*v.x + r.y*v.z, v.y, -r.y*v.x + r.x*v.z); }
 
 bool boxHit(vec3 o, vec3 inv, vec3 lo, vec3 hi, float t){
   vec3 a = (lo - o)*inv, b = (hi - o)*inv, mn = min(a, b), mx = max(a, b);
@@ -247,7 +253,7 @@ float ball(vec3 o, vec3 d, vec4 s){
 
 Hit trace(vec3 o, vec3 d, bool camera){
   Hit h;
-  h.t = 1e6; h.mat = -1; h.tint = 0.; h.id = -1; h.n = h.g = vec3(0., 1., 0.); h.q = vec3(0.);
+  h.t = 1e6; h.mat = -1; h.tint = 0.; h.id = -1; h.who = 0; h.n = h.g = vec3(0., 1., 0.); h.q = vec3(0.);
   float t; vec3 n;
 
   if (d.y < -1e-6) {
@@ -272,25 +278,26 @@ Hit trace(vec3 o, vec3 d, bool camera){
   for (int i = 0; i < uLights; i++) if (lightFace(i, o, d, h.t, t)) { h.t = t; h.mat = ${M.emit}; h.id = i; h.n = h.g = -d; }
 
   vec2 uv;
-  if (uFigRoot >= 0) {
-    vec3 lo = toFig(o - uFigPos)/uFigScale, ld = toFig(d)/uFigScale;
-    if (boxHit(lo, 1./(ld + 1e-9), uFigLo, uFigHi, h.t)) {
+  for (int w = 0; w < uFigs; w++) {
+    vec3 lo = toFig(o - uFigPos[w], w)/uFigScale[w], ld = toFig(d, w)/uFigScale[w];
+    if (boxHit(lo, 1./(ld + 1e-9), uFigLo[w], uFigHi[w], h.t)) {
       t = h.t;
-      int f = bvh(lo, ld, uFigRoot, false, t, uv);
+      int f = bvh(lo, ld, uFigRoot[w], false, t, uv);
       if (f >= 0) {
-        h.t = t; triInfo(f, uv, h);
+        h.t = t; h.who = w; triInfo(f, uv, h);
         h.q = lo + ld*t;
-        h.n = fromFig(h.n); h.g = fromFig(h.g);
+        h.n = fromFig(h.n, w); h.g = fromFig(h.g, w);
       }
       if (camera) for (int e = 0; e < 2; e++) {
         // eyeball, then the bulge of the cornea in front of it
         for (int c = 0; c < 2; c++) {
-          vec4 s = c == 0 ? uEye[e] : vec4(uEye[e].xyz + uGaze*.0047, .0079);
+          vec4 s = uEye[2*w + e];
+          if (c == 1) s = vec4(s.xyz + uGaze[w]*.0047, .0079);
           float k = ball(lo, ld, s);
           if (k > 1e-4 && k < h.t) {
             vec3 q = lo + ld*k;
-            h.t = k; h.mat = ${M.eye}; h.id = e; h.q = q;
-            h.n = h.g = fromFig(normalize(q - s.xyz));
+            h.t = k; h.mat = ${M.eye}; h.id = 2*w + e; h.who = w; h.q = q;
+            h.n = h.g = fromFig(normalize(q - s.xyz), w);
             h.tint = float(c);
           }
         }
@@ -300,16 +307,16 @@ Hit trace(vec3 o, vec3 d, bool camera){
   if (uPropRoot >= 0) {
     t = h.t;
     int f = bvh(o, d, uPropRoot, false, t, uv);
-    if (f >= 0) { h.t = t; triInfo(f, uv, h); h.q = o + d*t; if (dot(h.n, d) > 0.) h.n = -h.n; if (dot(h.g, d) > 0.) h.g = -h.g; }
+    if (f >= 0) { h.t = t; h.who = 0; triInfo(f, uv, h); h.q = o + d*t; if (dot(h.n, d) > 0.) h.n = -h.n; if (dot(h.g, d) > 0.) h.g = -h.g; }
   }
   return h;
 }
 
 bool blocked(vec3 o, vec3 d, float tMax, int skip){
   float t = tMax; vec2 uv; vec3 n;
-  if (uFigRoot >= 0) {
-    vec3 lo = toFig(o - uFigPos)/uFigScale, ld = toFig(d)/uFigScale;
-    if (boxHit(lo, 1./(ld + 1e-9), uFigLo, uFigHi, t) && bvh(lo, ld, uFigRoot, true, t, uv) >= 0) return true;
+  for (int w = 0; w < uFigs; w++) {
+    vec3 lo = toFig(o - uFigPos[w], w)/uFigScale[w], ld = toFig(d, w)/uFigScale[w];
+    if (boxHit(lo, 1./(ld + 1e-9), uFigLo[w], uFigHi[w], t) && bvh(lo, ld, uFigRoot[w], true, t, uv) >= 0) return true;
   }
   if (uPropRoot >= 0 && bvh(o, d, uPropRoot, true, t, uv) >= 0) return true;
   for (int i = 0; i < uPanels; i++) if (panelHit(i, o, d, tMax, t)) return true;
@@ -371,7 +378,7 @@ vec3 glow(int i, vec3 p, vec3 v){
 }
 
 /* ---- surfaces ---- */
-struct Surf { vec3 alb; float rough; float spec; vec3 wrap; float eps; int kind; float jit; };
+struct Surf { vec3 alb; float rough; float spec; vec3 wrap; float eps; int kind; float jit; vec3 flow; };
 
 float hash1(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7)))*43758.5453); }
 float vnoise(vec3 p){
@@ -387,8 +394,9 @@ float fifth(float x){ float q = x*x; return q*q*x; }
 
 Surf surface(Hit h, vec3 p, vec3 d){
   Surf s;
-  vec4 c = uCol[h.mat];
-  s.alb = c.rgb; s.rough = c.w; s.spec = .04; s.wrap = vec3(0.); s.eps = 4e-4; s.kind = 0; s.jit = 0.;
+  int w = h.who, own = ${SECOND}*w; // whose face this is, and where their colours start
+  vec4 c = uCol[own + h.mat];
+  s.alb = c.rgb; s.rough = c.w; s.spec = .04; s.wrap = vec3(0.); s.eps = 4e-4; s.kind = 0; s.jit = 0.; s.flow = vec3(0.);
   if (h.mat == ${M.skin}) {
     float lip = max(0., h.tint - .5)*2., flush = h.tint < .5 ? h.tint*2. : 0.;
     float mottle = vnoise(h.q*190.)*.6 + vnoise(h.q*620.)*.4;
@@ -396,10 +404,11 @@ Surf surface(Hit h, vec3 p, vec3 d){
     s.alb *= mix(vec3(1.), vec3(1.05, .84, .82), flush);
     s.alb = mix(s.alb, pow(c.rgb, vec3(1.05))*vec3(.92, .52, .56), lip*.85);
     s.rough = mix(.47, .33, lip); s.spec = .028;
-    vec3 r = h.q - uHead[0], f = vec3(dot(r, uHead[1]), dot(r, uHead[2]), dot(r, uHead[3]))*100.; // centimetres on the face
+    int k = 4*w;
+    vec3 r = h.q - uHead[k], f = vec3(dot(r, uHead[k+1]), dot(r, uHead[k+2]), dot(r, uHead[k+3]))*100.; // centimetres on the face
     if (f.y > -9. && f.z > -3.) {
       float ax = abs(f.x), side = sign(f.x);
-      vec3 hair = uCol[${M.brow}].rgb;
+      vec3 hair = uCol[own + ${M.brow}].rgb;
       // Eyebrows, hair by hair: upright by the nose, sweeping flat towards the temple
       float t = clamp((ax - 1.2)/3.9, 0., 1.), mid = 2.1 + .6*sin(t*2.35) - .5*t*t, wide = mix(.42, .13, pow(t, 1.3));
       float lean = mix(1.25, .12, smoothstep(0., .45, t));
@@ -408,7 +417,7 @@ Surf surface(Hit h, vec3 p, vec3 d){
       float brow = fade(wide*.25, wide*1.45, abs(f.y - mid))*smoothstep(.95, 1.75, ax)*fade(4.3, 5.35, ax)*step(4., f.z);
       s.alb = mix(s.alb, hair, clamp(brow*(.62 + strand*.95) - .06, 0., .95));
       // The hairline thins out over the skin
-      if (uHair == 1) {
+      if (uHair[w] == 1) {
         float temple = max(0., ax - 3.), above = f.y - (7.4 + .93*(f.z - 7.4) - .05*temple*temple*smoothstep(0., 6., f.z));
         float root = vnoise(vec3(f.x*9., f.y*3. - f.z*3., 2.))*.6 + vnoise(vec3(f.x*21., f.y*6. - f.z*6., 5.))*.4;
         s.alb = mix(s.alb, hair, smoothstep(-.85, .35, above + (root - .5)*.9)*.9*fade(6.7, 7.2, ax));
@@ -419,28 +428,30 @@ Surf surface(Hit h, vec3 p, vec3 d){
     }
     s.wrap = vec3(.2, .07, .035); s.eps = 1.3e-3;
   } else if (h.mat == ${M.eye}) {
-    vec3 e = uEye[h.id].xyz, q = h.q;
+    vec3 e = uEye[h.id].xyz, q = h.q, gaze = uGaze[w];
     if (h.tint > .5) { // look through the cornea to the iris behind it
-      vec3 ld = normalize(toFig(d));
-      ld = normalize(mix(ld, -uGaze, .28));
-      q += ld*((dot(e + uGaze*.0104 - q, uGaze))/min(-.2, dot(ld, uGaze)));
+      vec3 ld = normalize(toFig(d, w));
+      ld = normalize(mix(ld, -gaze, .28));
+      q += ld*((dot(e + gaze*.0104 - q, gaze))/min(-.2, dot(ld, gaze)));
     }
-    vec3 r = q - e; float along = dot(r, uGaze); vec3 side = r - uGaze*along;
+    vec3 r = q - e; float along = dot(r, gaze); vec3 side = r - gaze*along;
     float rad = length(side)*1000.;
     vec3 white = vec3(.62, .57, .54);
     white = mix(white, vec3(.55, .36, .32), smoothstep(8., 12.5, rad)*.5);
-    float ang = atan(side.y, dot(side, normalize(cross(uGaze, vec3(0., 1., 0.)))));
+    float ang = atan(side.y, dot(side, normalize(cross(gaze, vec3(0., 1., 0.)))));
     float fib = .75 + .5*vnoise(vec3(ang*9., rad*.5, float(h.id)));
-    vec3 iris = uCol[${M.eye}].rgb*fib*mix(1.35, .55, smoothstep(3., 5.7, rad));
+    vec3 iris = c.rgb*fib*mix(1.35, .55, smoothstep(3., 5.7, rad));
     iris = mix(vec3(.004), iris, smoothstep(1.75, 2.1, rad));
     s.alb = along > 0. ? mix(iris, white, smoothstep(5.5, 6.2, rad)) : white;
     s.rough = .5; s.spec = 0.; s.kind = 1; s.eps = 1.5e-3;
   } else if (h.mat == ${M.hair} || h.mat == ${M.brow}) {
     s.kind = h.mat == ${M.hair} ? 2 : 0; s.spec = .03; s.eps = 1.2e-3;
-    vec3 flow = uHair == 2 ? vec3(0., -1., 0.) : normalize(vec3(.35, -.35, -1.));
+    vec3 flow = uHair[w] == 2 ? vec3(0., -1., 0.) : vec3(.35, -.35, -1.);
+    s.flow = fromFig(flow, w);
+    flow = normalize(flow);
     vec3 a1 = normalize(cross(flow, vec3(.2, .9, .3))), a2 = cross(flow, a1);
-    vec3 c = vec3(dot(h.q, a1)*1100., dot(h.q, a2)*1100., dot(h.q, flow)*26.);
-    float strand = vnoise(c)*.6 + vnoise(c*vec3(2.3, 2.3, 1.4) + 5.)*.4;
+    vec3 at = vec3(dot(h.q, a1)*1100., dot(h.q, a2)*1100., dot(h.q, flow)*26.);
+    float strand = vnoise(at)*.6 + vnoise(at*vec3(2.3, 2.3, 1.4) + 5.)*.4;
     s.alb *= .62 + .76*strand;
     s.jit = (strand - .5)*.42;
   } else if (h.mat == ${M.silver} || h.mat == ${M.silverBoard} || h.mat == ${M.goldBoard}) {
@@ -463,8 +474,7 @@ vec3 shade(Surf s, vec3 n, vec3 v, vec3 l){
   vec3 c = max(vec3(0.), (vec3(nl) + s.wrap)/(1. + s.wrap)), out_ = vec3(0.);
   if (s.kind != 3) out_ = s.alb*c/PI;
   if (s.kind == 2) {
-    vec3 flow = uHair == 2 ? vec3(0., -1., 0.) : fromFig(vec3(.35, -.35, -1.));
-    vec3 tg = normalize(flow - n*dot(flow, n) + 1e-4), hv = normalize(l + v);
+    vec3 tg = normalize(s.flow - n*dot(s.flow, n) + 1e-4), hv = normalize(l + v);
     float a = dot(tg, hv - n*(.12 + s.jit)), b = dot(tg, hv + n*(.1 - s.jit)), vis = smoothstep(-.15, .35, nl);
     return s.alb*max(0., nl*.7 + .3*vis)/PI*.6 + vis*(vec3(.022)*pow(max(0., 1. - a*a), 60.) + (s.alb + .01)*.3*pow(max(0., 1. - b*b), 14.));
   }

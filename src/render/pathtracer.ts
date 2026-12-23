@@ -4,9 +4,9 @@
  * sharpens on its own once they stop.
  */
 
-import { MAX_LIGHTS, MAX_PANELS, DISPLAY, FILTER, TRACE, VERT } from './shaders.ts'
+import { MAX_LIGHTS, MAX_PANELS, MAX_PEOPLE, DISPLAY, FILTER, TRACE, VERT } from './shaders.ts'
 import { type RenderScene, SHAPE_ID, type View } from './assemble.ts'
-import { type Soup, TEX_WIDTH, buildBvh, packForGpu } from './bvh.ts'
+import { type Soup, TEX_WIDTH, buildBvh, packForGpu, rowsNeeded } from './bvh.ts'
 import type { PosedFigure } from './figure.ts'
 
 export type Look = 'photo' | 'stops' | 'mono'
@@ -39,6 +39,14 @@ const STOPPED = 'The browser stopped drawing it. If it does not come back by its
 const SETTLE_MS = 180
 const STEPS = [1, 0.8, 0.64, 0.5, 0.4, 0.32, 0.25]
 
+/** Someone in the textures: their first row in each, and the top of their tree. */
+interface Placed {
+  figure: PosedFigure
+  node: number
+  tri: number
+  root: number
+}
+
 /** Work handed to the graphics card. */
 interface Slice {
   by: PathTracer
@@ -69,9 +77,11 @@ export class PathTracer {
   private nodeTex: WebGLTexture | null = null
   private triTex: WebGLTexture | null = null
   private cap = { nodes: 0, tris: 0 }
-  private fig = { nodes: 0, tris: 0, root: -1 }
+  /** rows taken up by people; the gear comes after them */
+  private used = { nodes: 0, tris: 0 }
+  private placed: Placed[] = []
   private propRoot = -1
-  private figure: PosedFigure | null = null
+  private figures: PosedFigure[] = []
   private props: Soup | null = null
   private scene: RenderScene | null = null
   private view: View | null = null
@@ -209,10 +219,10 @@ export class PathTracer {
     this.changedAt = performance.now()
   }
 
-  setFigure(f: PosedFigure | null) {
-    if (f === this.figure) return
-    this.figure = f
-    this.fig.root = -1
+  /** Everyone in the picture, in the order of `RenderScene.people`. */
+  setFigures(list: PosedFigure[]) {
+    if (list.length === this.figures.length && list.every((f, i) => f === this.figures[i])) return
+    this.figures = list.slice(0, MAX_PEOPLE)
     this.upload()
     this.change()
   }
@@ -268,14 +278,26 @@ export class PathTracer {
   private upload() {
     const gl = this.gl
     if (gl.isContextLost()) return
-    const f = this.figure
-    if (f) {
-      const p = packForGpu(f.soup, f.bvh, 0, 0)
-      this.reserve(p.nodeRows + 6, p.triRows + 30)
-      this.write(this.nodeTex!, 0, p.nodeRows, p.nodes)
-      this.write(this.triTex!, 0, p.triRows, p.tris)
-      this.fig = { nodes: p.nodeRows, tris: p.triRows, root: p.root }
-    } else this.fig = { nodes: 0, tris: 0, root: -1 }
+    let nodes = 0
+    let tris = 0
+    const rows = this.figures.map((figure) => {
+      const at = { figure, node: nodes, tri: tris }
+      const { nodeRows, triRows } = rowsNeeded(figure.soup, figure.bvh)
+      nodes += nodeRows
+      tris += triRows
+      return at
+    })
+    if (rows.length) this.reserve(nodes + 6, tris + 30)
+    this.placed = rows.map((r, i): Placed => {
+      // When one of two turns their head, the other is still there from last time
+      const last = this.placed[i]
+      if (last && last.figure === r.figure && last.node === r.node && last.tri === r.tri) return last
+      const p = packForGpu(r.figure.soup, r.figure.bvh, r.node, r.tri)
+      this.write(this.nodeTex!, r.node, p.nodeRows, p.nodes)
+      this.write(this.triTex!, r.tri, p.triRows, p.tris)
+      return { ...r, root: p.root }
+    })
+    this.used = { nodes, tris }
     this.uploadProps()
   }
 
@@ -288,16 +310,16 @@ export class PathTracer {
       this.uniformsStale = true
       return
     }
-    const p = packForGpu(s, buildBvh(s.pos, s.idx), this.fig.nodes, this.fig.tris)
-    const nodes = this.fig.nodes + p.nodeRows
-    const tris = this.fig.tris + p.triRows
+    const p = packForGpu(s, buildBvh(s.pos, s.idx), this.used.nodes, this.used.tris)
+    const nodes = this.used.nodes + p.nodeRows
+    const tris = this.used.tris + p.triRows
     if (nodes > this.cap.nodes || tris > this.cap.tris) {
-      // Growing throws the old contents away, so put the figure back as well
+      // Growing throws the old contents away, so put the people back as well
       this.reserve(nodes + 6, tris + 30)
-      if (this.figure) return this.upload()
+      if (this.figures.length) return this.upload()
     }
-    this.write(this.nodeTex!, this.fig.nodes, p.nodeRows, p.nodes)
-    this.write(this.triTex!, this.fig.tris, p.triRows, p.tris)
+    this.write(this.nodeTex!, this.used.nodes, p.nodeRows, p.nodes)
+    this.write(this.triTex!, this.used.tris, p.triRows, p.tris)
     this.propRoot = p.root
     this.uniformsStale = true
   }
@@ -308,11 +330,13 @@ export class PathTracer {
       gl.deleteTexture(this.nodeTex)
       this.nodeTex = this.texture(TEX_WIDTH, nodes)
       this.cap.nodes = nodes
+      this.placed = []
     }
     if (tris > this.cap.tris) {
       gl.deleteTexture(this.triTex)
       this.triTex = this.texture(TEX_WIDTH, tris)
       this.cap.tris = tris
+      this.placed = []
     }
   }
 
@@ -381,19 +405,21 @@ export class PathTracer {
     gl.uniform1f(p.at('uClamp'), this.scale)
     gl.uniform1f(p.at('uWork'), this.work / this.scale)
 
-    const f = this.figure
-    gl.uniform1i(p.at('uFigRoot'), f ? this.fig.root : -1)
     gl.uniform1i(p.at('uPropRoot'), this.propRoot)
-    if (f) {
-      gl.uniform3fv(p.at('uFigPos'), r.figPos)
-      gl.uniform3fv(p.at('uFigLo'), f.lo)
-      gl.uniform3fv(p.at('uFigHi'), f.hi)
-      gl.uniform2f(p.at('uFigRot'), Math.cos((r.figYaw * Math.PI) / 180), Math.sin((r.figYaw * Math.PI) / 180))
-      gl.uniform1f(p.at('uFigScale'), r.figScale)
-      gl.uniform4fv(p.at('uEye'), [...f.eyes[0], f.eyeR, ...f.eyes[1], f.eyeR])
-      gl.uniform3fv(p.at('uGaze'), f.gaze)
-      gl.uniform3fv(p.at('uHead'), [...f.head.o, ...f.head.r, ...f.head.u, ...f.head.f])
-      gl.uniform1i(p.at('uHair'), r.hair)
+    // Someone just added is on set a moment before their figure is ready
+    const cast = this.placed.slice(0, r.people.length).map(({ figure, root }, i) => ({ f: figure, root, ...r.people[i] }))
+    gl.uniform1i(p.at('uFigs'), cast.length)
+    if (cast.length) {
+      gl.uniform1iv(p.at('uFigRoot'), cast.map((c) => c.root))
+      gl.uniform3fv(p.at('uFigPos'), cast.flatMap((c) => c.pos))
+      gl.uniform3fv(p.at('uFigLo'), cast.flatMap((c) => c.f.lo))
+      gl.uniform3fv(p.at('uFigHi'), cast.flatMap((c) => c.f.hi))
+      gl.uniform2fv(p.at('uFigRot'), cast.flatMap((c) => [Math.cos((c.yaw * Math.PI) / 180), Math.sin((c.yaw * Math.PI) / 180)]))
+      gl.uniform1fv(p.at('uFigScale'), cast.map((c) => c.scale))
+      gl.uniform4fv(p.at('uEye'), cast.flatMap(({ f }) => [...f.eyes[0], f.eyeR, ...f.eyes[1], f.eyeR]))
+      gl.uniform3fv(p.at('uGaze'), cast.flatMap((c) => c.f.gaze))
+      gl.uniform3fv(p.at('uHead'), cast.flatMap(({ f }) => [...f.head.o, ...f.head.r, ...f.head.u, ...f.head.f]))
+      gl.uniform1iv(p.at('uHair'), cast.map((c) => c.hair))
     }
 
     const L = MAX_LIGHTS * 4

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { type Ambient, crosses, headPoint, metered, paper, powerFor, readSet, throughBody } from './meter.ts'
+import { type Ambient, crosses, metered, paper, powerFor, readSet, throughBody } from './meter.ts'
 import { RECIPES, buildRecipe, lightAround, panelAround } from './presets.ts'
-import type { LightItem, PanelItem, SetScene } from './scene.ts'
+import { type LightItem, type PanelItem, type SetScene, headPoint } from './scene.ts'
 import { direction } from './vec.ts'
 
 describe('starting set-ups', () => {
@@ -124,5 +124,71 @@ describe('sun and gear together', () => {
   })
   it('leaves the pattern alone when the sun is behind them', () => {
     expect(readSet(outside([]), sun(170, 20)).key).toBeNull()
+  })
+})
+
+describe('two people', () => {
+  const one = buildRecipe('rembrandt')
+  const beside = (x: number, z = 0): SetScene => ({ ...one, second: { ...one.subject, x, z } })
+  it('leaves the first reading alone when the second is out of the way', () => {
+    const { second, gap, background, everyone: _, ...first } = readSet(beside(30))
+    const { second: none, gap: noGap, background: __, everyone: ___, ...alone } = readSet(one)
+    expect(first).toEqual(alone)
+    expect([none, noGap]).toEqual([null, null])
+    expect(second!.total).toBeLessThan(first.total)
+    expect(gap).toBeGreaterThan(2)
+    expect(background).not.toBeUndefined()
+  })
+  it('lets one stand in the light of the other', () => {
+    const side = [lightAround('ad200proii', 'fresnel', -90, 2, 1.6)]
+    const shut = readSet({ ...beside(-0.6), lights: side })
+    expect(shut.lights[0].clear).toBeLessThan(0.05)
+    expect(shut.second!.lights[0].clear).toBe(1)
+    const open = readSet({ ...beside(0, -0.7), lights: side })
+    expect([open.lights[0].clear, open.second!.lights[0].clear]).toEqual([1, 1])
+  })
+  it('gives the difference between the two faces in stops', () => {
+    const [left, right] = [-0.4, 0.4].map((x) => ({ ...one.subject, x }))
+    const pair = (angle: number): SetScene => ({ ...one, subject: left, second: right, lights: [lightAround('ad200proii', 'octa-85', angle, 1.8, 2, { aim: 'both' })] })
+    expect(readSet(pair(0)).gap).toBeCloseTo(0, 2)
+    // Nearer the second person
+    const r = readSet(pair(60))
+    expect(r.gap).toBeCloseTo(Math.log2(r.total / r.second!.total), 9)
+    expect(r.gap).toBeLessThan(-0.5)
+    expect(readSet({ ...pair(60), subject: right, second: left }).gap).toBeCloseTo(-r.gap!, 9)
+  })
+  it('sets the power of a light for the face it points at, or the brighter of the two', () => {
+    const [left, right] = [-0.4, 0.4].map((x) => ({ ...one.subject, x }))
+    const at = (aim: LightItem['aim']) => {
+      const l = lightAround('ad200proii', 'octa-85', 60, 1.8, 2, { aim })
+      const s: SetScene = { ...one, subject: left, second: right, lights: [l] }
+      const { power } = powerFor(s, l.id, 5.6)!
+      const r = readSet({ ...s, lights: [{ ...l, power }] })
+      return [r, r.second!].map((f) => 2 * Math.log2(metered(f.lights[0].lux, s.camera) / 5.6))
+    }
+    // The one on the far side of the light first, so the second is the brighter
+    const [first, second, both] = [at('subject'), at('second'), at('both')]
+    expect(Math.abs(first[0])).toBeLessThan(0.06)
+    expect(first[1]).toBeGreaterThan(0.5)
+    expect(Math.abs(second[1])).toBeLessThan(0.06)
+    expect(Math.abs(both[1])).toBeLessThan(0.06)
+    expect(both[0]).toBeLessThan(-0.5)
+  })
+  it('leaves a face in the shadow of the other the sky and what comes off the ground', () => {
+    const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 0.2 }
+    const outside = { ...beside(-0.32, 0.4), where: 'outdoor' as const, lights: [], panels: [] }
+    const shut = readSet(outside, low)
+    expect(shut.sunClear).toBeLessThan(0.01)
+    // The sun is off the face, but still on the ground in front of them
+    const dull = readSet(outside, { ...low, sun: 0 })
+    expect(shut.total).toBeGreaterThan(dull.total + 4)
+    expect(shut.total).toBeLessThan(dull.total + 400 * 0.2 * direction(-45, 10)[1])
+    // The one in front also hides a little of the sky
+    const alone = readSet({ ...outside, second: undefined }, { ...low, sun: 0 })
+    expect(dull.total / alone.total).toBeGreaterThan(0.8)
+    expect(dull.total / alone.total).toBeLessThan(0.97)
+    // Their own face reads as if they were by themselves
+    expect(shut.second!.sunClear).toBe(1)
+    expect(shut.second!.total / readSet({ ...outside, subject: outside.second!, second: undefined }, low).total).toBeCloseTo(1, 2)
   })
 })

@@ -22,14 +22,14 @@ const ZONES: [name: string, color: string][] = [
 ]
 
 export function PhotoView({ now }: { now: Now }) {
-  const { camera, subject } = now.scene
+  const { camera, subject, second } = now.scene
   const canvas = useRef<HTMLCanvasElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLElement>(null)
   const [look, setLook] = useState<Look>('photo')
   const [spot, setSpot] = useState<{ u: number; v: number } | null>(null)
   const [read, setRead] = useState<number | null>(null)
-  const view = useMemo(() => photoView(now.scene), [camera, subject]) // eslint-disable-line react-hooks/exhaustive-deps
+  const view = useMemo(() => photoView(now.scene), [camera, subject, second]) // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(0)
   const spotNow = useRef(spot)
   spotNow.current = spot

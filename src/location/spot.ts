@@ -4,7 +4,7 @@ import tzLookup from '@photostructure/tz-lookup'
 import { create } from 'zustand'
 import type { SkyKind } from '../engine/atmosphere.ts'
 import { lightSpec } from '../engine/gear.ts'
-import { readSet } from '../engine/meter.ts'
+import { brighter, faces, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, bearingToYaw, outdoorLight, planMoment } from '../engine/outdoors.ts'
 import { APERTURES, ISOS, SHUTTERS, apertureFor, flashShutterFactor, luxSecondsFor, nearestMark } from '../engine/photometry.ts'
 import type { CameraRig, SetScene } from '../engine/scene.ts'
@@ -124,10 +124,10 @@ export function expose(lux: number): Pick<CameraRig, 'aperture' | 'shutter' | 'i
   }
 }
 
-/** The same person and framing, lit by daylight alone and exposed for the face. */
+/** The same people and framing, lit by daylight alone and exposed for the face, or the brighter of two. */
 export function naturalNow(scene: SetScene, plan: OutdoorPlan): Now {
   const bare: SetScene = { ...scene, where: 'outdoor', lights: [], panels: [], camera: { ...scene.camera, nd: 0, wb: 5600, shutter: 1, iso: 100 } }
-  const perSecond = readSet(bare, outdoorLight(plan, bare.camera).ambient, []).total
+  const perSecond = brighter(readSet(bare, outdoorLight(plan, bare.camera).ambient, [])).total
   // White balance as people set it: shade and cloud presets, and daylight otherwise so that a low sun stays warm
   const first = outdoorLight(plan, bare.camera)
   const wb = first.shaded || first.altitude < -0.27 ? 7500 : plan.sky === 'overcast' ? 6500 : 5600
@@ -173,12 +173,13 @@ const tenths = (v: number) => Math.round(v * 10) / 10
 /**
  * The set moved outdoors, its lights balanced as they were. If any of them light the face, daylight
  * goes a stop under them and the two together meter at the aperture. Otherwise daylight does the face.
+ * With two people, that is the brighter face.
  */
 export function outdoorsWith(scene: SetScene, plan: OutdoorPlan): SetScene {
   const { camera: c } = scene
-  const lead = readSet(scene).lights.some((l) => l.role === 'key' || l.role === 'fill')
+  const lead = faces(readSet(scene)).some((f) => f.lights.some((l) => l.role === 'key' || l.role === 'fill'))
   // Softboxes and boards hide some of the sky, so they are there when the daylight is metered
-  const perSecond = readSet({ ...scene, where: 'outdoor' }, outdoorLight(plan, { ...c, shutter: 1 }).ambient).ambient
+  const perSecond = Math.max(...faces(readSet({ ...scene, where: 'outdoor' }, outdoorLight(plan, { ...c, shutter: 1 }).ambient)).map((f) => f.ambient))
   const need = (k: CameraRig) => 2 * Math.log2(k.aperture) + k.nd - Math.log2(k.iso)
   const at = (camera: CameraRig, shift: number, tidy = (v: number) => v): SetScene => ({
     ...scene, where: 'outdoor', camera,
@@ -201,12 +202,12 @@ export function outdoorsWith(scene: SetScene, plan: OutdoorPlan): SetScene {
     let shift = 0
     // A few rounds, because reflectors return some sun as well as some flash
     for (let i = 0; i < 4; i++) {
-      const r = readSet(at(k, shift), ambient)
+      const r = brighter(readSet(at(k, shift), ambient))
       if (r.total <= r.ambient || whole <= r.ambient) break
       shift = clamp(shift + Math.log2((whole - r.ambient) / (r.total - r.ambient)), -12, 12)
     }
     const out = at(k, shift, tenths)
-    return [out, Math.log2(readSet(out, ambient).total / whole)]
+    return [out, Math.log2(brighter(readSet(out, ambient)).total / whole)]
   }
   const [out, over] = balance(camera)
   if (over < 0.15) return out

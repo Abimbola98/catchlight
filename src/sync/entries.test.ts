@@ -109,6 +109,27 @@ describe('two devices', () => {
     expect(phone.names()).toEqual(['Window light'])
   })
 
+  it('share a set with two people, and see when one of them has left', async () => {
+    const [desk, phone, store] = [await device(), await device(), storeroom()]
+    desk.now().addPerson()
+    desk.now().save('The couple')
+    store.visit(desk)
+    store.visit(phone)
+    const [couple] = phone.now().saved
+    expect(plain(couple.scene.second)).toEqual(plain(desk.now().scene.second))
+    await phone.reopen()
+    expect(phone.now().saved[0].scene.second).toEqual(couple.scene.second)
+    later()
+    phone.now().load(couple.scene)
+    phone.now().removePerson('subject')
+    phone.now().save('The couple')
+    store.visit(phone)
+    store.visit(desk)
+    expect(desk.names()).toEqual(['The couple'])
+    expect('second' in desk.now().saved[0].scene).toBe(false)
+    expect(desk.now().saved[0].scene.subject).toEqual(couple.scene.second)
+  })
+
   it('keep each other’s sets when both were changed apart', async () => {
     const [desk, phone, store] = [await device(), await device(), storeroom()]
     desk.now().save('Desk')
@@ -296,6 +317,7 @@ describe('what comes back from the store', () => {
       'set/3': { at, value: { scene } },
       'set/4': { at, value: 7 },
       'set/5': { at, value: { name: 'Fine', scene } },
+      'set/6': { at, value: { name: 'Broken', scene: { ...scene, second: { ...scene.subject, x: null } } } },
       'kit/x': { at, value: -1 },
       'kit/y': { at, value: 'two' },
       'light/z': { at, value: { id: 'z', name: 'Z', kind: 'torch', power: 1 } },
