@@ -5,7 +5,7 @@ import { Boundary } from '../ui/Boundary.tsx'
 import { Segmented } from '../ui/bits.tsx'
 import { DayStrip } from './DayStrip.tsx'
 import { PlacePanel } from './PlacePanel.tsx'
-import { bringLights, dayLine, naturalNow, sunSide, survey, useSpot } from './spot.ts'
+import { type DayLine, bringLights, dayLine, naturalNow, sunSide, survey, useSpot } from './spot.ts'
 
 /** Knows what hides the sun from the pin for as long as daylight is in use. */
 export function useSurvey(on: boolean) {
@@ -13,10 +13,14 @@ export function useSurvey(on: boolean) {
   useEffect(() => { if (on) void survey({ lat, lon }) }, [on, lat, lon])
 }
 
-function useDay() {
+/** The panel, the strip and the map show the same day, so it is worked out once for all three. */
+let latest: { of: unknown[]; day: DayLine } | null = null
+function useDay(): DayLine {
   const { lat, lon, date, zone } = useApp((s) => s.plan)
   const { line, ridge, stand } = useSpot()
-  return useMemo(() => dayLine({ lat, lon, date, zone }, { line, ridge, stand }), [lat, lon, date, zone, line, ridge, stand])
+  const of = [lat, lon, date, zone, line, ridge, stand]
+  if (!latest || of.some((v, i) => v !== latest!.of[i])) latest = { of, day: dayLine({ lat, lon, date, zone }, { line, ridge, stand }) }
+  return latest.day
 }
 
 export function useNatural(on: boolean): Now | null {
