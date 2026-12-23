@@ -45,6 +45,10 @@ export interface CityShot {
   mode: CityMode
   /** stand on the top surface at the pin, or on the ground next to it */
   onTop: boolean
+  /** trees that drop their leaves stand bare */
+  bare: boolean
+  /** the sun is behind a hill, too far off for a shadow to be drawn */
+  hill: boolean
 }
 
 const START: CityState = { phase: 'loading', progress: 0, credits: '', trouble: null, gap: 0 }
@@ -174,15 +178,22 @@ export class City {
     ground.changed = () => {
       this.stale = this.looking = true
       this.renderer.shadowMap.needsUpdate = true
+      this.clearAir(ground)
     }
     ground.failed = (trouble) => this.tell({ phase: 'refused', trouble })
     ground.watch(this.plumb, 256, 256)
     this.watchEye()
     this.scene.add(ground.group)
-    ;[(this.scene.fog as Fog).near, (this.scene.fog as Fog).far] = ground.haze
+    this.clearAir(ground)
     this.pin = ''
     this.state = START
     if (this.shot) this.show(this.shot)
+  }
+
+  /** Sets how far you can see. */
+  private clearAir({ haze }: Ground) {
+    ;[(this.scene.fog as Fog).near, (this.scene.fog as Fog).far] = haze
+    this.eye.far = Math.max(20000, haze[1] * 1.3)
   }
 
   private watchEye() {
@@ -212,6 +223,7 @@ export class City {
     }
     if (old && old.onTop !== s.onTop) this.looking = true
     this.set.rotation.y = Math.PI - s.heading * RAD
+    this.ground?.season?.(s.bare)
     this.dress(s)
     this.daylight(s)
     if (!old) this.home(s)
@@ -323,7 +335,7 @@ export class City {
     // Fades with the evening the way the map does, not all the way to black
     const day = clamp((altitude + 9) / 15, 0.07, 1)
     const tint = peak(xyToRgb(light.sunXy, 5600))
-    const strength = up ? (s.sky === 'hazy' ? 0.42 : 0.74) * clamp((altitude + 0.8) / 5, 0.12, 1) : 0
+    const strength = up && !s.hill ? (s.sky === 'hazy' ? 0.42 : 0.74) * clamp((altitude + 0.8) / 5, 0.12, 1) : 0
     this.sun.color.setRGB(...soften(tint, 0.12))
     this.sun.intensity = Math.PI * strength
     this.sun.castShadow = strength > 0
@@ -492,7 +504,7 @@ export class City {
     this.stale = false
     const lens = s.mode === 'lens'
     // From behind the camera the path belongs in the sky; from outside it is a dome round the pin
-    this.compass.scale.setScalar(lens ? 9000 : away * 0.42)
+    this.compass.scale.setScalar(lens ? this.eye.far * 0.45 : away * 0.42)
     this.compass.position.copy(lens ? this.eye.position : new Vector3(0, 0.05, 0))
     this.compass.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.eye)

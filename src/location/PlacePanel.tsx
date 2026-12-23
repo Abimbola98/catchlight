@@ -1,13 +1,14 @@
 import { type FormEvent, useState } from 'react'
 import { type SkyKind, daylight } from '../engine/atmosphere.ts'
-import { planMoment } from '../engine/outdoors.ts'
+import { type OutdoorPlan, planMoment, sunKind } from '../engine/outdoors.ts'
 import { people } from '../engine/scene.ts'
 import { compass, formatClock, localDate, sunPosition } from '../engine/sun.ts'
 import { RAD } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { Angle, Segmented, Select } from '../ui/bits.tsx'
 import { formatLength } from '../ui/format.ts'
-import { type DayLine, SKY_NAMES, clockMinutes, sunSide, useSpot, standAt } from './spot.ts'
+import { counted } from './counted.ts'
+import { type DayLine, SKY_NAMES, clockMinutes, landHides, sunSide, survey, useSpot, standAt } from './spot.ts'
 import { GROUNDS } from '../engine/outdoors.ts'
 
 interface Found { place_id: number; display_name: string; name: string; lat: string; lon: string }
@@ -76,6 +77,16 @@ async function cloudAt(lat: number, lon: number, date: string, minutes: number):
   return j.hourly?.cloud_cover?.[Math.min(23, Math.round(minutes / 60))] ?? null
 }
 
+/** What the sun is doing at the pin right now. `hill` is what to call the land when it hides the sun, too. */
+function sunHere({ by, sun }: NonNullable<OutdoorPlan['mapShade']>, hill: string): string {
+  const kind = sunKind(sun)
+  if (!by || kind === 'full') return 'The sun reaches this spot right now.'
+  if (by === 'hill') return `${hill.replace('a', 'A')} hides the sun here right now.`
+  if (kind === 'none') return `${by === 'building' ? 'A building hides' : 'Trees hide'} the sun here right now${hill && `, and so does ${hill} behind`}.`
+  const down = Math.round(-2 * Math.log2(sun)) / 2
+  return `The sun comes through trees here right now, about ${down} stop${down === 1 ? '' : 's'} down.`
+}
+
 export function PlacePanel({ day }: { day: DayLine }) {
   const { plan, setPlan, units } = useApp()
   const tall = useApp((s) => Math.max(...people(s.scene).map((p) => p.tall)))
@@ -112,7 +123,7 @@ export function PlacePanel({ day }: { day: DayLine }) {
   const shade = sun.altitude > 0 && plan.sky !== 'overcast'
   const here = !shade ? null : plan.mapShade === null
     ? (spot.state === 'failed' ? 'The building data could not load, so choose sun or shade yourself.' : 'Checking the buildings…')
-    : plan.mapShade ? 'A building hides the sun here right now.' : 'The sun reaches this spot right now.'
+    : sunHere(plan.mapShade, !landHides(spot, sun) ? '' : spot.land?.bare ? 'a hill' : 'a hill or something tall far off')
   const turnTo = (offset: number) => setPlan({ heading: Math.round((sun.azimuth + offset + 720) % 360) })
   const light = daylight(sun.altitude, plan.sky)
   return (
@@ -165,7 +176,13 @@ export function PlacePanel({ day }: { day: DayLine }) {
         {sun.altitude > 1 && plan.sky !== 'overcast' && <><dt>Their shadow on the ground</dt><dd>{formatLength(Math.min(99, tall / Math.tan(sun.altitude * RAD)), units)}</dd></>}
         {sun.altitude > 0 && plan.sky !== 'overcast' && <><dt>Colour of the sunlight</dt><dd>{Math.round(light.sunCct / 50) * 50} K</dd></>}
       </dl>
-      <p className="hint">Shade comes from building heights in OpenStreetMap. Trees, hills and awnings are not in it, so check on site.</p>
+      {spot.state !== 'loading' && (
+        <div className="counted">
+          <h3>What the shade counts</h3>
+          <ul>{counted(spot, plan.lat).notes.map((n) => <li key={n}>{n}</li>)}</ul>
+          {[spot.state, spot.hills, spot.trees].includes('failed') && <button type="button" className="btn small" onClick={() => void survey(plan)}>Try again</button>}
+        </div>
+      )}
     </section>
   )
 }

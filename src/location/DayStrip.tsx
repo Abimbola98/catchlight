@@ -2,12 +2,17 @@ import { Fragment, type KeyboardEvent, type PointerEvent, useEffect, useLayoutEf
 import { daylight, skyModel } from '../engine/atmosphere.ts'
 import { rgbToCss } from '../engine/color.ts'
 import { compass, sunPosition } from '../engine/sun.ts'
-import { planMoment } from '../engine/outdoors.ts'
+import { planMoment, sunKind } from '../engine/outdoors.ts'
 import { clamp } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
-import { type DayLine, clock, clockMinutes, useSpot } from './spot.ts'
+import { counted } from './counted.ts'
+import { type DayLine, clock, clockMinutes, spells, useSpot } from './spot.ts'
+import { through } from './trees.ts'
 
 const TALL = 74
+
+/** Times that only break between one spell and the next. */
+const Times = ({ list }: { list: DayLine['lit'] }) => spells(list).split(', ').map((t, i) => <Fragment key={t}>{i > 0 && ', '}<span>{t}</span></Fragment>)
 
 /** Sky from top to bottom of the strip at one moment, as it feels rather than as a meter reads it. */
 function skyAt(altitude: number, sky: 'clear' | 'hazy' | 'overcast'): [string, string] {
@@ -20,7 +25,7 @@ function skyAt(altitude: number, sky: 'clear' | 'hazy' | 'overcast'): [string, s
 export function DayStrip({ day }: { day: DayLine }) {
   const plan = useApp((s) => s.plan)
   const setPlan = useApp((s) => s.setPlan)
-  const spot = useSpot((s) => s.state)
+  const spot = useSpot()
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [w, setW] = useState(800)
@@ -68,29 +73,47 @@ export function DayStrip({ day }: { day: DayLine }) {
     l.fillStyle = fade
     l.fillRect(0, 0, w, TALL)
     g.drawImage(layer, 0, 0, w, TALL)
-    // Rooftops as the sun passes behind them
-    g.beginPath()
-    g.moveTo(0, TALL)
-    for (const s of day.steps) {
-      // Only while the sun is about; at night the rooftops say nothing
-      const roof = s.altitude > -2 ? Math.min(s.roof, top * 1.3) : 0
-      g.lineTo((s.minutes / 1440) * w, TALL - 14 - (roof / top) * (TALL - 22))
+    // Hills, trees and rooftops as the sun passes behind them. Only while it is about: at night they say nothing
+    const outline = (of: 'land' | 'roof', ink: string) => {
+      g.beginPath()
+      g.moveTo(0, TALL)
+      for (const s of day.steps) g.lineTo((s.minutes / 1440) * w, TALL - 14 - ((s.altitude > -2 ? Math.min(s[of], top * 1.3) : 0) / top) * (TALL - 22))
+      g.lineTo(w, TALL)
+      g.fillStyle = ink
+      g.fill()
     }
-    g.lineTo(w, TALL)
-    g.fillStyle = '#121212'
-    g.fill()
+    outline('land', '#2c3138')
+    if (day.steps.some((s) => s.glade?.crowns.length || s.glade?.woods.length)) {
+      // How much of the sun is lost at every height, a dot for each step and each pixel and a half
+      const rows = 40
+      const lost = day.steps.map(({ glade }) => Array.from({ length: rows }, (_, j) => (glade ? 1 - through(glade, ((1 - (j + 0.5) / rows) * (TALL - 14) * top) / (TALL - 22), day.bare) : 0)))
+      const dots = new ImageData(lost.length, rows)
+      // A dot is in a crown or out of it, so each is blended with its neighbours. Without that, round crowns have steps
+      const near = [[-1, 1], [0, 2], [1, 1]]
+      lost.forEach((_, i) => {
+        for (let j = 0; j < rows; j++) {
+          let sum = 0
+          for (const [di, a] of near) for (const [dj, b] of near) sum += a * b * (lost[i + di]?.[clamp(j + dj, 0, rows - 1)] ?? 0)
+          dots.data.set([14, 19, 9, (sum / 16) * 225], (j * dots.width + i) * 4)
+        }
+      })
+      const small = Object.assign(document.createElement('canvas'), { width: dots.width, height: rows })
+      small.getContext('2d')!.putImageData(dots, 0, 0)
+      const wide = w / (day.steps.length - 1)
+      g.drawImage(small, -wide / 2, 0, w + wide, TALL - 14)
+    }
+    outline('roof', '#121212')
   }, [day, w, plan.sky, top])
 
   const curve = useMemo(() => {
-    const parts: { lit: boolean; d: string }[] = []
-    let last: { lit: boolean; d: string } | null = null
+    const parts: { light: string; d: string }[] = []
+    let last: { light: string; d: string } | null = null
     let prev = ''
     for (const s of day.steps) {
       if (s.altitude < -1) { last = null; continue }
-      const lit = s.altitude > s.roof && s.altitude > -0.27
       const at = `${((s.minutes / 1440) * w).toFixed(1)} ${(TALL - 14 - (s.altitude / top) * (TALL - 22)).toFixed(1)}`
-      if (!last || last.lit !== lit) {
-        last = { lit, d: `M${last ? `${prev}L` : ''}${at}` }
+      if (!last || last.light !== s.light) {
+        last = { light: s.light, d: `M${last ? `${prev}L` : ''}${at}` }
         parts.push(last)
       } else last.d += `L${at}`
       prev = at
@@ -143,8 +166,8 @@ export function DayStrip({ day }: { day: DayLine }) {
         >
           <canvas ref={canvas} aria-hidden="true" />
           <svg width={w} height={TALL} aria-hidden="true">
-            {curve.map((c, i) => <path key={i} d={c.d} className={c.lit ? 'track' : 'track hidden'} />)}
-            {sun.altitude > -1 && <circle cx={x} cy={Y(sun.altitude)} r={5.5} className={`sun${plan.mapShade ? ' hidden' : ''}`} />}
+            {curve.map((c, i) => <path key={i} d={c.d} className={`track ${c.light}`} />)}
+            {sun.altitude > -1 && <circle cx={x} cy={Y(sun.altitude)} r={5.5} className={`sun ${sunKind(plan.mapShade?.sun ?? 1)}`} />}
           </svg>
           <i className="day-index" style={{ left: x }} />
         </div>
@@ -153,12 +176,16 @@ export function DayStrip({ day }: { day: DayLine }) {
           {rise !== null && <b style={{ left: `${(rise / 1440) * 100}%` }}>{clock(rise)}</b>}
           {set !== null && <b style={{ left: `${(set / 1440) * 100}%` }}>{clock(set)}</b>}
         </div>
+        {plan.sky !== 'overcast' && spot.state !== 'loading' && <p className="day-counts">{counted(spot, plan.lat).line}</p>}
       </div>
-      <p className="day-sun">
-        {plan.sky === 'overcast' ? 'Overcast: no direct sun.' : spot === 'loading' ? 'Checking the buildings…' : !day.lit.length ? 'No direct sun on this spot that day.' : (
-          <>{spot === 'failed' ? 'Sun, buildings not counted' : 'Sun on this spot'}<strong>{day.lit.slice(0, 3).map(([a, b], i) => <Fragment key={a}>{i > 0 && ', '}<span>{clock(a)}–{clock(b)}</span></Fragment>)}{day.lit.length > 3 && ' and later'}</strong></>
+      <div className="day-sun">
+        {plan.sky === 'overcast' ? 'Overcast: no direct sun.' : spot.state === 'loading' ? 'Checking the buildings…' : (
+          <>
+            {day.lit.length > 0 ? <p>Sun on this spot<strong><Times list={day.lit} /></strong></p> : <p>{day.thin.length ? 'No clear sun on this spot that day.' : 'No direct sun on this spot that day.'}</p>}
+            {day.thin.length > 0 && <p>Sun through trees<strong className="thin"><Times list={day.thin} /></strong></p>}
+          </>
         )}
-      </p>
+      </div>
     </section>
   )
 }

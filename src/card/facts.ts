@@ -3,13 +3,13 @@
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { type FaceReading, faces, leads, metered } from '../engine/meter.ts'
 import { NAMES, WHO, aimPoint, boardAim, isUp, middle, people, standpoint } from '../engine/scene.ts'
-import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
+import { type OutdoorPlan, type Outdoors, planMoment, sunKind } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
-import { type DayLine, SKY_NAMES, clock, sunSide } from '../location/spot.ts'
+import { type DayLine, SKY_NAMES, spells, sunSide } from '../location/spot.ts'
 import type { Units } from '../state.ts'
-import { type Now, evenness, readLight, tagColor } from '../studio/reading.ts'
+import { type Now, evenness, patternOf, readLight, tagColor } from '../studio/reading.ts'
 import { aside, formatLength, overUnder } from '../ui/format.ts'
 
 export type Cell = [label: string, value: string]
@@ -36,17 +36,19 @@ const BOARDS = { white: '#f4f4f0', silver: '#b3b8bd', gold: '#cfa049', black: '#
 
 const signed = (stops: number) => (Math.abs(stops) < 0.15 ? 'level with the exposure' : `${Math.abs(stops).toFixed(1)} stops ${stops > 0 ? 'over' : 'under'}`)
 
-function pattern({ pattern, key, ratio }: FaceReading): string {
-  if (!pattern) return ''
-  const from = key?.id === 'sun' ? ', from the sun' : ''
-  const across = ratio === null ? '' : ratio < 0.15 ? ', even across the face' : `, ${ratio.toFixed(1)} stops across the face`
-  return `${pattern.name}${from}${across}`
+function pattern(f: FaceReading, outdoors: Outdoors | null): string {
+  const p = patternOf(f, outdoors)
+  if (!p) return ''
+  const from = f.key?.id === 'sun' ? ', from the sun' : ''
+  const across = f.ratio === null ? '' : f.ratio < 0.15 ? ', even across the face' : `, ${f.ratio.toFixed(1)} stops across the face`
+  return `${p.name}${from}${across}`
 }
 
-function summary({ scene, reading }: Now): string {
+function summary({ scene, reading, outdoors }: Now): string {
   const parts: string[] = []
+  const name = pattern(reading, outdoors)
   if (reading.second) parts.push(`${evenness(reading)}.`)
-  else if (reading.pattern) parts.push(`${pattern(reading)}.`)
+  else if (name) parts.push(`${name}.`)
   if (reading.background) {
     const off = 2 * Math.log2(metered(reading.background, scene.camera) / scene.camera.aperture)
     parts.push(`Backdrop ${signed(off)}.`)
@@ -54,7 +56,7 @@ function summary({ scene, reading }: Now): string {
   return parts.join(' ')
 }
 
-/** `mapped` says whether the buildings round the spot are known, so that times in the sun can be given. */
+/** `mapped` says whether what stands round the spot is known, so that times in the sun can be given. */
 export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: boolean, units: Units): CardText {
   const { scene, reading, outdoors } = now
   const { camera: c, second } = scene
@@ -112,7 +114,7 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
     const other = cast[1 - i]
     return {
       tag: `${i + 1}`, color: '#dcdcd7', name: NAMES[WHO[i]],
-      detail: [pattern(f), Math.round(s.yaw) ? `turned ${aside(s.yaw)}` : '', Math.round(s.headYaw) ? `head ${aside(s.headYaw)}` : ''].filter(Boolean).join(', '),
+      detail: [pattern(f, outdoors), Math.round(s.yaw) ? `turned ${aside(s.yaw)}` : '', Math.round(s.headYaw) ? `head ${aside(s.headYaw)}` : ''].filter(Boolean).join(', '),
       // In the same columns as the lights
       cells: [
         ['Face meters', f.total > 0 ? formatAperture(metered(f.total, c)) : 'no light'], [`Against ${formatAperture(c.aperture)}`, f.total > 0 ? overUnder(2 * Math.log2(metered(f.total, c) / c.aperture)).replace(/ stops?/, '') : ''], ['', ''],
@@ -138,9 +140,10 @@ function place({ outdoors }: Now, plan: OutdoorPlan, day: DayLine, mapped: boole
   const at = (ms: number) => formatClock(ms, plan.zone)
   const span = ([a, b]: [number, number]) => `${at(a)}–${at(b)}`
   const facts: Cell[] = [['Sun', sun.altitude > -0.27 ? `${Math.round(sun.altitude)}° up in the ${compass(sun.azimuth)}` : 'below the horizon'], ['Sky', SKY_NAMES[plan.sky]]]
-  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunSide(sun.azimuth, plan.heading)}`])
+  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunKind(outdoors.shade.sun) === 'thin' ? 'through trees, ' : ''}${sunSide(sun.azimuth, plan.heading)}`])
   facts.push(['Camera looks', `${compass(plan.heading)}, ${Math.round(plan.heading)}°`])
-  if (mapped) facts.push(['Sun on the spot', day.lit.length ? day.lit.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ') : 'not that day'])
+  if (mapped) facts.push(['Sun on the spot', spells(day.lit) || 'not that day'])
+  if (mapped && day.thin.length) facts.push(['Through trees', spells(day.thin)])
   if (day.sun.golden.length) facts.push(['Golden hour', day.sun.golden.map(span).join(', ')])
   if (day.sun.sunset !== null) facts.push(['Sunset', at(day.sun.sunset)])
   facts.push(['Position', `${plan.lat.toFixed(5)}, ${plan.lon.toFixed(5)}`])

@@ -29,6 +29,10 @@ describe('what the app says about two people', () => {
     const { sunDir } = outdoorLight(plan, one.camera)
     const scene: SetScene = { ...one, where: 'outdoor', lights: [], second: { ...one.subject, x: sunDir[0] * 0.6, z: sunDir[2] * 0.6 + 0.08 } }
     expect(inTheWay(nowOf(scene, plan)).map((w) => w.words)).toEqual(['Person 2 hides the sun from Person 1.'])
+    const under = (sun: number) => inTheWay(nowOf(scene, { ...plan, shade: 'auto', mapShade: { by: 'tree', sun, sky: 0.6 + 0.4 * sun } })).map((w) => w.words)
+    expect(under(0.45)).toEqual(['Person 2 hides the sun from Person 1.'])
+    // Leaves have taken it from both already
+    expect(under(0.03)).toEqual([])
   })
   it('says how even the two faces are', () => {
     expect(evenness(nowOf(pair(-0.6, 0, -90)).reading)).toBe('No light on Person 1')

@@ -1,7 +1,7 @@
 import { useDeferredValue, useMemo } from 'react'
 import { type Change, changes } from '../engine/boards.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
-import { type Reading, type SetReading, faceOn, faces, leads, readSet } from '../engine/meter.ts'
+import { type FaceReading, type Reading, type SetReading, faceOn, faces, leads, readSet } from '../engine/meter.ts'
 import { type Outdoors, outdoorLight } from '../engine/outdoors.ts'
 import { NAMES, type PanelItem, type SetScene, aimPoint, cameraPos } from '../engine/scene.ts'
 import { DEG, type Vec3, len, sub, wrap180, yawOf } from '../engine/vec.ts'
@@ -15,6 +15,9 @@ export interface Now {
   outdoors: Outdoors | null
   reading: SetReading
 }
+
+/** The pattern the main light makes on a face. Under leaves so little of the sun comes through that it makes none. */
+export const patternOf = (f: FaceReading, outdoors: Outdoors | null) => (f.key?.id === 'sun' && outdoors?.shaded ? null : f.pattern)
 
 let last: { scene: SetScene; plan: unknown; now: Now } | null = null
 
@@ -85,7 +88,7 @@ export function inTheWay({ scene, reading, outdoors }: Pick<Now, 'scene' | 'read
       const { tag } = scene.lights[k]
       return [{ id: l.id, words: l.clear < 0.03 ? `${other} blocks light ${tag} from ${them}.` : `${other} is in the way of light ${tag}, so ${them} gets ${stopsOf(-Math.log2(l.clear))} less of it.` }]
     })
-    if (outdoors?.ambient.sun && f.sunClear < 0.87) out.push({ id: 'sun', words: `${other} hides ${f.sunClear < 0.1 ? '' : 'part of '}the sun from ${them}.` })
+    if (outdoors?.ambient.sun && !outdoors.shaded && f.sunClear < 0.87) out.push({ id: 'sun', words: `${other} hides ${f.sunClear < 0.1 ? '' : 'part of '}the sun from ${them}.` })
     return out
   })
 }

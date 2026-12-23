@@ -12,7 +12,7 @@ import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
 import { formatChange, overUnder, seconds, stopsOf } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
-import { inTheWay, tagColor, useChanges, useNow } from './reading.ts'
+import { inTheWay, patternOf, tagColor, useChanges, useNow } from './reading.ts'
 
 const byGroup = <T,>(list: T[], key: (t: T) => string) => {
   const m = new Map<string, T[]>()
@@ -296,11 +296,13 @@ function PanelPanel({ p }: { p: PanelItem }) {
 }
 
 function SubjectPanel({ who, s }: { who: Who; s: Subject }) {
-  const { scene, reading } = useNow()
+  const { scene, reading, outdoors } = useNow()
   const { edit, removePerson } = useApp()
   const c = scene.camera
   const two = !!scene.second
-  const { total, ratio, pattern } = faceOn(reading, who)
+  const face = faceOn(reading, who)
+  const { total, ratio } = face
+  const pattern = patternOf(face, outdoors)
   const set = (p: Partial<Subject>, key?: string) => edit((q) => withPerson(q, who, p), key && `${who}:${key}`)
   return (
     <>

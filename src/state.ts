@@ -4,7 +4,7 @@ import { type StateCreator, create } from 'zustand'
 import { standNew } from './engine/boards.ts'
 import { buildEmitter } from './engine/emitter.ts'
 import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
-import { type OutdoorPlan, outdoorLight } from './engine/outdoors.ts'
+import { type OutdoorPlan, type Shade, outdoorLight } from './engine/outdoors.ts'
 import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround, personBeside } from './engine/presets.ts'
 import { type LightItem, type PanelItem, type SetScene, type Subject, type Who, middle, people, withSecond, without } from './engine/scene.ts'
 import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
@@ -65,13 +65,13 @@ export interface AppState extends Kept {
   setPlan: (p: Partial<OutdoorPlan>) => void
 }
 
-/** Tells whether buildings hide the sun from the pin; the map supplies this once it has the buildings. */
-let findShade: ((p: OutdoorPlan) => boolean | null) | null = null
+/** Tells what hides the sun from the pin; the map supplies this once it has the buildings. */
+let findShade: ((p: OutdoorPlan) => Shade | null) | null = null
 export function setShadeFinder(f: typeof findShade) {
   findShade = f
   const s = useApp.getState()
   const mapShade = f?.(s.plan) ?? null
-  if (mapShade !== s.plan.mapShade) useApp.setState({ plan: { ...s.plan, mapShade } })
+  if (JSON.stringify(mapShade) !== JSON.stringify(s.plan.mapShade)) useApp.setState({ plan: { ...s.plan, mapShade } })
 }
 
 /** A city per time zone, so the map opens somewhere sensible without asking where the user is. */

@@ -18,7 +18,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, the shape of a person that shades the other (`body.ts`), exposure, sun and sky. `boards.ts` finds places for reflectors and flags, and works out what each one changes.
 - `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
-- `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
+- `src/location`: the outdoor side. Map, day strip, 3D place, Google's city. What hides the sun is in `buildings.ts`, `land.ts` and `trees.ts`, put together for the pin in `spot.ts`. `counted.ts` says in words what was counted.
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
 - `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory. `place.ts` tells the live site from a test link and a copy on this computer, for the mark in the top bar.
 - `src/offline/sw.js`: keeps a finished build in the browser so it opens with no signal.
@@ -31,12 +31,15 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Readings are light falling on a surface, as a meter gives it. A rim light's shine on the skin shows in the photo only, so compare the two with the rim light off.
 - `body.ts` is fitted to the person in the photo, and `body.test.ts` holds the two together. Fit it again if `figure.bin` changes.
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
-- Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
+- Shade comes from OpenStreetMap buildings, trees and woods, and from Mapterhorn's land heights. Google's city is only looked at: its terms do not allow working things out from it.
+- Buildings, hills and single trees load and fail one by one, and buildings answer first. A part that did not load is named as missing, never taken for "none here".
+- Anything guessed about trees (height, crown, bare dates, how much sun gets through) names its source beside the number in `trees.ts`, and `counted.ts` calls it an estimate.
 - Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
 - Everything that syncs carries the date it last changed, and the later change wins. A deletion is a dated change to nothing. Something merely missing is never a deletion. Change `saved`, `kit`, `custom` and `plan` through the store's own actions, which date them. What arrives goes through `receive`, which checks it with `isScene` and `reopen`.
 - Test links share one file in the store, apart from the live one. Never let them reach the live one. The mark in the top bar goes by the same word from Vercel that picks the file, so keep the two together. The live site must never have a mark.
 - The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
 - Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
+- Single trees come from Geofabrik's Postpass, which allows light use only and shuts out AI agents that send repeated questions on their own. Ask once for each place, and never in a loop: tests use made-up answers.
 
 ## Traps
 
@@ -57,7 +60,8 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 - One or two standing adults, with heads that turn. They cannot sit, touch or hold anything.
 - The numbers leave out light that one person throws on the other. At the edge of one person's shadow they can be about a stop from the photo.
-- Shade ignores trees, hills and awnings.
+- Shade knows only mapped trees, and most of their heights are estimated. It ignores hedges and awnings.
+- Shadows of buildings and trees on the map are drawn as if the ground were level. The times at the pin do count the slope.
 - Google's city has only been tested against a stand-in server, never with a real key.
 - The set being worked on and the units stay on each device. The outdoor plan syncs as one thing, so the later change replaces all of it.
 - Opening with no signal has been tried in Chrome and the iPhone simulator, not yet on a real phone.

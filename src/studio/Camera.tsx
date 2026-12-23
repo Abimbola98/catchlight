@@ -6,7 +6,7 @@ import { useApp } from '../state.ts'
 import { Length, Num, Segmented, Select } from '../ui/bits.tsx'
 import { overUnder } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
-import { type Now, evenness, gapOf, inTheWay, useNow } from './reading.ts'
+import { type Now, evenness, gapOf, inTheWay, patternOf, useNow } from './reading.ts'
 
 const ticks = (marks: Mark[], label: (m: Mark) => string): Tick[] => marks.map((m, i) => ({ at: i, size: m.full ? 2 : 0, label: m.full ? label(m) : undefined }))
 const F_TICKS = ticks(APERTURES, (m) => m.label)
@@ -15,7 +15,10 @@ const S_TICKS = ticks(ISOS, (m) => m.label)
 
 /** What the light does on each of two faces. */
 function patterns({ scene, reading, outdoors }: Now): string {
-  const [a, b] = faces(reading).map((f) => f.pattern && `${f.pattern.name}${f.key?.id === 'sun' ? ', from the sun' : ''}`)
+  const [a, b] = faces(reading).map((f) => {
+    const p = patternOf(f, outdoors)
+    return p && `${p.name}${f.key?.id === 'sun' ? ', from the sun' : ''}`
+  })
   if (a && a === b) return `${a} on both. ${reading.pattern!.detail}`
   if (a || b) return `${NAMES.subject}: ${a ?? 'no main light'}. ${NAMES.second}: ${b ?? 'no main light'}.`
   return scene.where === 'outdoor' && outdoors ? `${outdoors.words.name}. ${outdoors.words.detail}` : ''
@@ -25,6 +28,7 @@ function patterns({ scene, reading, outdoors }: Now): string {
 export function Caption() {
   const now = useNow()
   const { scene, reading, outdoors } = now
+  const pattern = patternOf(reading, outdoors)
   const edit = useApp((s) => s.edit)
   const c = scene.camera
   const two = reading.second
@@ -34,10 +38,10 @@ export function Caption() {
   const nearest = APERTURES[nearestMark(APERTURES, f)]
   const bySun = reading.key?.id === 'sun'
   const [head, detail] = two ? [evenness(reading), patterns(now)] : [
-    reading.pattern ? `${reading.pattern.name}${bySun ? ', from the sun' : ''}` : scene.where === 'outdoor' ? outdoors?.words.name ?? 'Daylight' : 'No light on the subject',
-    reading.pattern?.detail ?? outdoors?.words.detail,
+    pattern ? `${pattern.name}${bySun ? ', from the sun' : ''}` : scene.where === 'outdoor' ? outdoors?.words.name ?? 'Daylight' : 'No light on the subject',
+    pattern?.detail ?? outdoors?.words.detail,
   ]
-  const gear = (r: FaceReading) => r.sun < r.sunClear * 0.5
+  const gear = (r: FaceReading) => !outdoors?.shaded && r.sun < r.sunClear * 0.5
   return (
     <div className="caption">
       <div>
