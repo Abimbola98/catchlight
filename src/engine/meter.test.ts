@@ -26,6 +26,18 @@ describe('meter', () => {
     expect(named(92, 1.7)).toBe('Split')
     expect(named(150, 1.7)).toBe('Rim light')
   })
+  it('says so when the shadows a pattern is named after are filled', () => {
+    const lit = (...lights: [angle: number, power: number][]) =>
+      readSet({ ...s, panels: [], lights: lights.map(([angle, power]) => ({ ...lightAround('ad200proii', 'octa-85', angle, 1.3, 2.1), power })) })
+    expect(lit([-48, -2]).pattern?.detail).not.toMatch(/filled/)
+    const filled = lit([-48, -2], [48, -2.3])
+    expect(filled.ratio).toBeLessThan(0.5)
+    expect(filled.pattern).toEqual({ name: 'Rembrandt', detail: expect.stringMatching(/triangle .* filled/) })
+    // Both sides always match under a light straight in front, so there it says nothing about the shadows
+    const central = lit([0, -2])
+    expect(central.ratio).toBeLessThan(0.5)
+    expect(central.pattern?.detail).not.toMatch(/filled/)
+  })
   it('halving the power takes one stop off', () => {
     const at = (power: number) => readSet({ ...s, lights: [{ ...s.lights[0], power }] }).lights[0].lux
     expect(at(-3) / at(-2)).toBeCloseTo(0.5, 5)

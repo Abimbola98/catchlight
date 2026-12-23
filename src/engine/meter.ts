@@ -377,14 +377,17 @@ const PATTERNS: [test: (side: number, rise: number) => boolean, name: string, de
   [(a) => a <= 66, 'Wide side light', 'Raise it for a Rembrandt triangle; at this height the shadow runs level across the face.'],
 ]
 
-function patternFor(key: Reading, s: Subject, c: CameraRig) {
+function patternFor(key: Reading, ratio: number | null, s: Subject, c: CameraRig) {
   const side = Math.abs(key.fromNose)
   const hit = PATTERNS.find(([t]) => t(side, key.rise))
   const name = hit?.[1] ?? 'Split'
   let detail = hit?.[2] ?? 'Side on: half the face lit, half in shadow.'
+  if (side <= 14 || side > 110) return { name, detail }
+  // The name is for where the main light stands. A reflector or another light does not change that, but it can hide it
+  if (ratio !== null && ratio < 0.5) return { name, detail: `${detail} The shadows are filled here, so it only just shows.` }
   // Broad or short, once the head is turned away from the lens
   const head = wrap180(s.yaw + s.headYaw - yawOf(sub(cameraPos(c), headPoint(s))))
-  if (Math.abs(head) > 12 && side > 14 && side <= 110) {
+  if (Math.abs(head) > 12) {
     const broad = Math.sign(key.fromNose) !== Math.sign(head)
     detail += broad ? ' Broad lit: the side nearer the lens is the bright one, which widens the face.' : ' Short lit: the side turned from the lens is the bright one, which slims the face.'
   }
@@ -487,7 +490,7 @@ export function readSet(s: SetScene, ambient: Ambient | null = null, emitters = 
       background = lightOn(set, [p[0], clamp(p[1], 0.3, 2.7), p[2] + 0.02], [0, 0, 1], true)
     }
   }
-  return { lights, panels, total, ambient: amb, sun, key, ratio, pattern: key ? patternFor(key, s.subject, s.camera) : null, background, boards: turned(s, main), main }
+  return { lights, panels, total, ambient: amb, sun, key, ratio, pattern: key ? patternFor(key, ratio, s.subject, s.camera) : null, background, boards: turned(s, main), main }
 }
 
 /** A stand-in for the person: a ball for the head, an upright post for the body. */
