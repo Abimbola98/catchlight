@@ -161,6 +161,7 @@ describe('loading what stands round the pin', () => {
     // One kind of server trouble is a page of apology with a cheerful 200
     world(() => page('', 503), () => page('<html>busy</html>'))
     useApp.getState().setPlan({ ...at, zone: 'Europe/London', date: '2026-12-22', minutes: 720 })
+    const { stamps } = useApp.getState()
     await survey(at)
     expect(useSpot.getState()).toMatchObject({ state: 'ready', hills: 'failed', trees: 'failed' })
     expect(useApp.getState().plan.mapShade).toEqual(OPEN)
@@ -171,6 +172,8 @@ describe('loading what stands round the pin', () => {
     expect(asked.some((u) => u.includes('openfreemap'))).toBe(false)
     // 11 m to the south, with the December sun behind it
     expect(useApp.getState().plan.mapShade).toMatchObject({ by: 'tree', sun: 0.45 })
+    // They changed nothing meanwhile, so nothing is dated and nothing goes to their other devices
+    expect(useApp.getState().stamps).toBe(stamps)
   })
   it('does not send the pin itself to the tree server', async () => {
     const asked = world(() => page('', 404), () => page(JSON.stringify({ result: [{ trees: null }] })))

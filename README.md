@@ -10,7 +10,7 @@ Only you can open it. It asks you to sign in to Vercel once on each device.
 
 Your saved sets, kit, the lights you typed in and your outdoor plan are the same on every device you sign in on. A change shows on the others when you open or come back to the app there. If two devices change the same thing, the later change stays. The set you are working on stays on that device until you save it.
 
-Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. The map, and shade from buildings, need a connection. Safari clears its copy after a week without use, so open the app once before you leave.
+Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. The map, and shade from buildings, hills and trees, need a connection. Safari clears its copy after a week without use, so open the app once before you leave.
 
 They are kept in a private store on your Vercel project, `catchlight-studio-blob`, in London. The free plan allows 2,000 saves a month, and an hour of changing the outdoor plan uses about 60 at most. Going over closes the store for 30 days. The app then carries on with each browser's own copy.
 
