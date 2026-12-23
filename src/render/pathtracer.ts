@@ -21,6 +21,20 @@ interface Target {
   tex: WebGLTexture[]
 }
 
+/**
+ * What each pass draws into at once: the light, then which way things face and how far off they are, then their
+ * colours. Chips up to the A10, which older iPads have and Apple's iPhone simulator imitates, only have room for 256
+ * bits a pixel. The last two just steer the smoothing, so there they are kept at half precision. The light never is.
+ */
+const LAYERS = [
+  ['RGBA32F', 'RGBA32F', 'RGBA32F'],
+  ['RGBA32F', 'RGBA16F', 'RGBA16F'],
+] as const
+type Layer = (typeof LAYERS)[number][number]
+
+const CANNOT = 'The graphics chip in this device cannot draw it. The readings and the plan still work.'
+const STOPPED = 'The browser stopped drawing it. If it does not come back by itself, reload the page.'
+
 /** How long after the last change to keep the quick, coarse picture. */
 const SETTLE_MS = 180
 const STEPS = [1, 0.8, 0.64, 0.5, 0.4, 0.32, 0.25]
@@ -64,6 +78,7 @@ export class PathTracer {
   private scale = 1
   private work = 0
   private look: Look = 'photo'
+  private layers: readonly Layer[] = LAYERS[0]
   private ping: Target[] = []
   private blur: Target[] = []
   private cur = 0
@@ -84,6 +99,8 @@ export class PathTracer {
   private credit = 0
   private quality = 1
   private dead = false
+  /** a picture this size has reached the screen with no complaint from the graphics card */
+  private proven = false
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -99,7 +116,9 @@ export class PathTracer {
   private lost = (e: Event) => {
     e.preventDefault()
     this.programs = null
+    this.samples = 0
     this.forget()
+    if (!this.dead) this.onError?.(STOPPED)
   }
 
   private forget() {
@@ -119,7 +138,9 @@ export class PathTracer {
 
   private init() {
     const gl = this.gl
-    if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('This graphics card cannot draw to high-precision images, which the photo preview needs.')
+    const layers = gl.getExtension('EXT_color_buffer_float') && LAYERS.find((l) => this.takes(l))
+    if (!layers) throw new Error(CANNOT)
+    this.layers = layers
     this.parallel = gl.getExtension('KHR_parallel_shader_compile')
     this.vao = gl.createVertexArray()
     const vert = gl.createShader(gl.VERTEX_SHADER)!
@@ -149,7 +170,7 @@ export class PathTracer {
         const log = gl.getShaderInfoLog(p.frag) || gl.getProgramInfoLog(p.prog) || 'no details'
         console.error(`${p.name} shader:\n${log}`)
         this.pending = []
-        this.onError?.('The light renderer could not start on this graphics card.')
+        this.fail()
         return false
       }
       const seen = new Map<string, WebGLUniformLocation | null>()
@@ -164,6 +185,12 @@ export class PathTracer {
     this.pending = []
     this.programs = out
     return true
+  }
+
+  /** Gives up on the picture and says so, as a drawing that is refused only leaves black. */
+  private fail() {
+    this.dead = true
+    this.onError?.(CANNOT)
   }
 
   get ready() {
@@ -227,11 +254,11 @@ export class PathTracer {
     this.change()
   }
 
-  private texture(w: number, h: number) {
+  private texture(w: number, h: number, format: Layer = 'RGBA32F') {
     const gl = this.gl
     const t = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, t)
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w, h)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl[format], w, h)
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) {
       gl.texParameteri(gl.TEXTURE_2D, k, v)
     }
@@ -295,25 +322,42 @@ export class PathTracer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, TEX_WIDTH, rows, gl.RGBA, gl.FLOAT, data)
   }
 
-  private allocate(w: number, h: number) {
-    if (w === this.w && h === this.h) return
+  /** Images to draw into, all in one go. */
+  private images(layers: readonly Layer[], w: number, h: number): Target {
     const gl = this.gl
-    for (const t of [...this.ping, ...this.blur]) {
+    const tex = layers.map((l) => this.texture(w, h, l))
+    const fbo = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    tex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0))
+    gl.drawBuffers(tex.map((_, i) => gl.COLOR_ATTACHMENT0 + i))
+    return { fbo, tex }
+  }
+
+  private discard(...targets: Target[]) {
+    const gl = this.gl
+    for (const t of targets) {
       gl.deleteFramebuffer(t.fbo)
       for (const x of t.tex) gl.deleteTexture(x)
     }
-    const make = (n: number): Target => {
-      const tex = Array.from({ length: n }, () => this.texture(w, h))
-      const fbo = gl.createFramebuffer()!
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
-      tex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0))
-      gl.drawBuffers(tex.map((_, i) => gl.COLOR_ATTACHMENT0 + i))
-      return { fbo, tex }
-    }
-    this.ping = [make(3), make(3)]
-    this.blur = [make(1), make(1)]
+  }
+
+  /** Whether the graphics card will draw into all of these at once, tried on a tiny set. */
+  private takes(layers: readonly Layer[]): boolean {
+    const gl = this.gl
+    const t = this.images(layers, 4, 4)
+    const yes = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+    this.discard(t)
+    return yes
+  }
+
+  private allocate(w: number, h: number) {
+    if (w === this.w && h === this.h) return
+    this.discard(...this.ping, ...this.blur)
+    this.ping = [this.images(this.layers, w, h), this.images(this.layers, w, h)]
+    this.blur = [this.images(['RGBA32F'], w, h), this.images(['RGBA32F'], w, h)]
     this.w = w
     this.h = h
+    this.proven = false
   }
 
   private bind(p: Program, name: string, unit: number, tex: WebGLTexture | null) {
@@ -495,6 +539,8 @@ export class PathTracer {
     gl.viewport(0, 0, this.w, this.h)
     this.bind(p, 'uNodes', 0, this.nodeTex)
     this.bind(p, 'uTris', 1, this.triTex)
+    // Older complaints, such as one about images that went with a lost chip, say nothing about this drawing
+    while (!this.proven && gl.getError() !== gl.NO_ERROR);
 
     let left = this.budget
     let traced = 0
@@ -530,7 +576,11 @@ export class PathTracer {
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     if (sync) PathTracer.waiting.push({ by: this, sync, at: now, pixels: traced })
     gl.flush()
-    if (done) this.onProgress?.(this.samples, this.target)
+    if (done && !this.proven) {
+      if (gl.getError() !== gl.NO_ERROR && !gl.isContextLost()) return this.fail()
+      this.proven = this.shown > 0
+    }
+    if (done && this.shown) this.onProgress?.(this.samples, this.target)
   }
 
   private present() {
@@ -594,8 +644,9 @@ export class PathTracer {
     return !this.stale && this.samples >= Math.min(200, this.target)
   }
 
-  /** The current picture as an image file, in the look on screen or another. */
+  /** The current picture as an image file, in the look on screen or another. Null while there is none. */
   snapshot(look = this.look): Promise<Blob | null> {
+    if (this.dead || !this.samples) return Promise.resolve(null)
     const shown = this.look
     this.look = look
     this.present()
@@ -611,10 +662,7 @@ export class PathTracer {
     this.canvas.removeEventListener('webglcontextlost', this.lost)
     this.canvas.removeEventListener('webglcontextrestored', this.restored)
     const gl = this.gl
-    for (const t of [...this.ping, ...this.blur]) {
-      gl.deleteFramebuffer(t.fbo)
-      for (const x of t.tex) gl.deleteTexture(x)
-    }
+    this.discard(...this.ping, ...this.blur)
     gl.deleteTexture(this.nodeTex)
     gl.deleteTexture(this.triTex)
     if (this.programs) for (const p of Object.values(this.programs)) gl.deleteProgram(p.prog)
