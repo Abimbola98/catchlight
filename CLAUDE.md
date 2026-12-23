@@ -40,6 +40,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 - Shaders have to work in Safari as well as Chrome. Safari painted a black band over the mouth because `pow` was given a negative number. Never swap `smoothstep`'s edges, and square by multiplying. `shaders.test.ts` catches the usual cases.
 - A graphics chip has only so much room per pixel for all the images drawn into at once: 256 bits up to the A10, which means older iPads and Apple's iPhone simulator whichever phone it shows, and 512 from the A11. Past that it refuses the drawing without a word and leaves black. The photo wants 384, so `LAYERS` in `pathtracer.ts` keeps a smaller set that fills the 256 exactly. Look in the simulator before adding an image or a channel.
+- That simulator also cannot compare depths, which real chips can from the A9, so in the 3D place it puts everything near the pin in shade. Judge shade in the Mac's own Safari.
 - `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
 - The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
