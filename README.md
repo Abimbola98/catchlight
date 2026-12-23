@@ -80,7 +80,7 @@ Vercel's free plan is for [personal, non-commercial use](https://vercel.com/docs
 One improvement per chat works best. Open this folder in Claude Code, start a new chat and say what you want.
 
 1. The chat works on its own branch and opens a pull request.
-2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. Test links ask for the same sign-in and keep their own sets, so nothing you try there touches your real ones.
+2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. It asks for the same sign-in, and says **Test link** at the top, which the website never does. Sets you save there show on other test links but not on the website, so nothing you try there touches your real ones.
 3. Merge the pull request and the website updates by itself. If a check fails, the website stays as it was.
 
 ## Run it on this computer
@@ -95,6 +95,6 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5178. It keeps its own sets, separate from the website's, and never reaches your store. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
+Then open http://localhost:5178. It says **On this computer** at the top. It keeps its own sets, separate from the website's, and never reaches your store. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
 
 `npm test` runs the checks. `npm run build` makes a finished copy in `dist`, and `npm run preview` opens that copy with the website's own security rules. `npm run figure` rebuilds the person.
