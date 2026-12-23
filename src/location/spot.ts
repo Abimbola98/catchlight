@@ -1,60 +1,122 @@
-/** What the sun does through one day at the pin, with the buildings round it. */
+/** What the sun does through one day at the pin, with the buildings, hills and trees round it. */
 
 import tzLookup from '@photostructure/tz-lookup'
 import { create } from 'zustand'
 import type { SkyKind } from '../engine/atmosphere.ts'
 import { lightSpec } from '../engine/gear.ts'
 import { readSet } from '../engine/meter.ts'
-import { type OutdoorPlan, bearingToYaw, outdoorLight, planMoment } from '../engine/outdoors.ts'
+import { OPEN, type OutdoorPlan, type Shade, WALL, bearingToYaw, outdoorLight, planMoment, sunKind } from '../engine/outdoors.ts'
 import { APERTURES, ISOS, SHUTTERS, apertureFor, flashShutterFactor, luxSecondsFor, nearestMark } from '../engine/photometry.ts'
 import type { CameraRig, SetScene } from '../engine/scene.ts'
-import { RISE, type SunDay, sunDay, sunPosition, zonedTime } from '../engine/sun.ts'
+import { RISE, type SunDay, type SunPosition, sunDay, sunPosition, zonedTime } from '../engine/sun.ts'
 import { RAD, clamp } from '../engine/vec.ts'
 import { setShadeFinder, useApp } from '../state.ts'
 import type { Now } from '../studio/reading.ts'
-import { type Building, buildingsIn, floorAt, metreAt, skyline, skylineAt, toMercator } from './buildings.ts'
+import { type Building, buildingsIn, floorAt, inside, metreAt, skyline, skylineAt, toMercator, woodsIn } from './buildings.ts'
+import { type Land, horizon, landRound } from './land.ts'
+import { type Glade, type Stand, type Tree, along, isBare, standRound, through, treesRound } from './trees.ts'
 
-/** Buildings farther off than this only matter in the last minutes of the day. */
-const REACH = 600
+/** Buildings farther off than this, in metres, only matter in the last minutes of the day. */
+export const REACH = 600
+/** Metres from the ground to the eyes. */
+const EYE = 1.6
 
-interface Spot {
-  at: string
-  state: 'loading' | 'ready' | 'failed'
-  /** degrees of rooftop above level, by compass bearing */
+type Part = 'loading' | 'ready' | 'failed'
+/** The buildings and woods, which the first answer waits for, then the land and the single trees. */
+type Name = 'state' | 'hills' | 'trees'
+
+/** What the sun can go behind, as seen from the spot. */
+export interface Round {
+  /** degrees above level by compass bearing: the rooftops, and the land */
   line: Float32Array | null
+  ridge: Float32Array | null
+  stand: Stand | null
+}
+
+export interface Spot extends Round, Record<Name, Part> {
+  at: string
   /** metres above the street, when standing on a roof */
   floor: number
+  /** what all that was worked out from */
+  houses: Building[]
+  woods: Building[]
+  singles: Tree[]
+  land: Land | null
 }
-export const useSpot = create<Spot>()(() => ({ at: '', state: 'loading', line: null, floor: 0 }))
+const BLANK: Omit<Spot, 'at'> = { state: 'loading', hills: 'loading', trees: 'loading', line: null, ridge: null, stand: null, floor: 0, houses: [], woods: [], singles: [], land: null }
+export const useSpot = create<Spot>()(() => ({ ...BLANK, at: '' }))
 
-const keyOf = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`
+export const keyOf = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`
 
-const shadeAt = (p: OutdoorPlan): boolean | null => {
+/** What the sun is behind, and the share of its light that still reaches the spot. */
+function between(r: Round, sun: SunPosition, bare: boolean, glade = r.stand && along(r.stand, sun.azimuth)): [Shade['by'], share: number] {
+  if (r.line && sun.altitude < skylineAt(r.line, sun.azimuth)) return ['building', 0]
+  if (r.ridge && sun.altitude < skylineAt(r.ridge, sun.azimuth)) return ['hill', 0]
+  const share = glade ? through(glade, sun.altitude, bare) : 1
+  return share > 0.99 ? [null, 1] : ['tree', share]
+}
+
+export function shadeFrom(r: Round, sun: SunPosition, bare: boolean): Shade {
+  if (sun.altitude <= RISE) return OPEN
+  const [by, share] = between(r, sun, bare)
+  if (by === 'building') return WALL
+  // Of the light from an even sky, the part that comes in over the hills all round
+  if (by === 'hill') return { by, sun: 0, sky: r.ridge!.reduce((t, h) => t + Math.cos(h * RAD) ** 2, 0) / r.ridge!.length }
+  // Trees in leaf are taken to hide as much of the sky as walls do, and bare ones less: an estimate
+  return by ? { by, sun: share, sky: WALL.sky + (1 - WALL.sky) * share } : OPEN
+}
+
+const shadeAt = (p: OutdoorPlan): Shade | null => {
   const s = useSpot.getState()
-  if (s.state !== 'ready' || !s.line || s.at !== keyOf(p)) return null
-  const sun = sunPosition(planMoment(p), p)
-  return sun.altitude > RISE && sun.altitude < skylineAt(s.line, sun.azimuth)
+  return s.state === 'ready' && s.at === keyOf(p) ? shadeFrom(s, sunPosition(planMoment(p), p), isBare(p.lat, p.date)) : null
 }
 
-/** Loads the buildings round the pin and works out what they hide. */
-export async function survey(place: { lat: number; lon: number }) {
+let job: Promise<void> | null = null
+
+/**
+ * Loads what stands round the pin and works out what it hides. The buildings answer first. The land and the single
+ * trees are added when they come, and either can fail without spoiling the rest. Asking again tries only what failed.
+ */
+export function survey(place: { lat: number; lon: number }): Promise<void> {
   const at = keyOf(place)
-  if (useSpot.getState().at === at && useSpot.getState().state !== 'failed') return
-  useSpot.setState({ at, state: 'loading', line: null, floor: 0 })
-  setShadeFinder(shadeAt)
-  const [x, y] = toMercator(place.lon, place.lat)
-  const r = REACH * metreAt(place.lat)
-  let list: Building[]
-  try {
-    list = await buildingsIn([x - r, y - r, x + r, y + r])
-  } catch {
-    if (useSpot.getState().at === at) useSpot.setState({ state: 'failed' })
-    return
+  const now = useSpot.getState()
+  if (job && now.at === at && ![now.state, now.hills, now.trees].includes('failed')) return job
+  if (now.at !== at) {
+    useSpot.setState({ ...BLANK, at })
+    setShadeFinder(shadeAt)
   }
-  // The pin may have moved on while the tiles were coming
-  if (useSpot.getState().at !== at) return
-  useSpot.setState({ state: 'ready', line: skyline([x, y], place.lat, list), floor: floorAt([x, y], list) })
-  setShadeFinder(shadeAt)
+  const spot = toMercator(place.lon, place.lat)
+  const r = REACH * metreAt(place.lat)
+  const box: [number, number, number, number] = [spot[0] - r, spot[1] - r, spot[0] + r, spot[1] + r]
+  const add = async (name: Name, find: () => Promise<Partial<Spot>>) => {
+    // The pin may have moved on while the last thing was coming
+    if (useSpot.getState().at !== at || useSpot.getState()[name] === 'ready') return
+    useSpot.setState({ [name]: 'loading' })
+    const found: Partial<Spot> = await find().then((f) => ({ ...f, [name]: 'ready' }), () => ({ [name]: 'failed' }))
+    if (useSpot.getState().at !== at) return
+    const s = { ...useSpot.getState(), ...found }
+    const floor = floorAt(spot, s.houses)
+    const rise = s.land?.rise
+    useSpot.setState({
+      ...found, floor,
+      line: s.state === 'ready' ? skyline(spot, place.lat, s.houses, 720, EYE, rise) : null,
+      ridge: rise ? horizon(rise, floor + EYE) : null,
+      stand: standRound(spot, place.lat, s.singles, s.woods, rise, floor + EYE),
+    })
+    setShadeFinder(shadeAt)
+  }
+  job = (async () => {
+    await add('state', async () => ({ houses: await buildingsIn(box), woods: await woodsIn(box) }))
+    await Promise.all([
+      add('hills', async () => ({ land: await landRound(place) })),
+      add('trees', async () => {
+        const { woods } = useSpot.getState()
+        // A tree in a wood is already counted
+        return { singles: (await treesRound(place)).filter((t) => !woods.some((w) => inside([t.x, t.y], w))) }
+      }),
+    ])
+  })()
+  return job
 }
 
 /** Ready-made name for a spot picked on the map rather than searched for. */
@@ -77,29 +139,35 @@ export function clockMinutes(ms: number, zone: string): number {
 }
 export const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(Math.round(minutes) % 60).padStart(2, '0')}`
 
+type Span = [from: number, to: number]
 export interface DayLine {
   sun: SunDay
-  steps: { minutes: number; altitude: number; azimuth: number; roof: number }[]
+  /** trees that drop their leaves are taken to stand bare that day */
+  bare: boolean
+  steps: { minutes: number; altitude: number; azimuth: number; roof: number; land: number; glade: Glade | null; light: ReturnType<typeof sunKind> }[]
   /** wall-clock spans with the sun on this spot */
-  lit: [from: number, to: number][]
+  lit: Span[]
+  /** and spans when it only comes through trees */
+  thin: Span[]
 }
 
-export function dayLine(p: { lat: number; lon: number; date: string; zone: string }, line: Float32Array | null): DayLine {
+export function dayLine(p: { lat: number; lon: number; date: string; zone: string }, r: Round | null): DayLine {
   const start = zonedTime(p.date, 0, p.zone)
   const end = zonedTime(p.date, 1440, p.zone)
+  const bare = isBare(p.lat, p.date)
   const steps: DayLine['steps'] = []
-  const lit: DayLine['lit'] = []
+  const spans: Record<DayLine['steps'][0]['light'], Span[]> = { sun: [], thin: [], none: [] }
   for (let minutes = 0; minutes <= 1440; minutes += 5) {
     const s = sunPosition(zonedTime(p.date, minutes, p.zone), p)
-    const roof = line ? skylineAt(line, s.azimuth) : 0
-    steps.push({ minutes, altitude: s.altitude, azimuth: s.azimuth, roof })
-    if (s.altitude > Math.max(RISE, roof)) {
-      const l = lit[lit.length - 1]
-      if (l && minutes - l[1] <= 5) l[1] = minutes
-      else lit.push([minutes, minutes])
-    }
+    const glade = r?.stand && s.altitude > -2 ? along(r.stand, s.azimuth) : null
+    const light = s.altitude <= 0 ? 'none' : r ? sunKind(between(r, s, bare, glade)[1]) : 'sun'
+    steps.push({ minutes, altitude: s.altitude, azimuth: s.azimuth, roof: r?.line ? skylineAt(r.line, s.azimuth) : 0, land: r?.ridge ? skylineAt(r.ridge, s.azimuth) : 0, glade, light })
+    const last = spans[light].at(-1)
+    if (last && minutes - last[1] <= 5) last[1] = minutes
+    else spans[light].push([minutes, minutes])
   }
-  return { sun: sunDay(p, start, end), steps, lit: lit.filter(([a, b]) => b > a) }
+  const real = (list: Span[]) => list.filter(([a, b]) => b > a)
+  return { sun: sunDay(p, start, end), bare, steps, lit: real(spans.sun), thin: real(spans.thin) }
 }
 
 /** A sensible portrait exposure for this much light on the face, in whole clicks. */

@@ -1,7 +1,7 @@
 /** Trees and woods round a spot: where they stand, how big they are, and how much sun gets past them. */
 
-import { RAD } from '../engine/vec.ts'
-import { type Building, type Spot, fromMercator, metreAt, toMercator } from './buildings.ts'
+import { RAD, clamp } from '../engine/vec.ts'
+import { type Building, type Spot, WOOD, fromMercator, metreAt, toMercator } from './buildings.ts'
 import type { Land } from './land.ts'
 
 export interface Tree {
@@ -20,8 +20,6 @@ export interface Tree {
 
 /** A tree with no height on the map. Paris's own survey of 199,058 street and park trees averages 10.1 m. */
 export const USUAL = 10
-/** The map gives no height for any wood, so this is a plain estimate. */
-export const WOOD = 15
 
 interface Tags {
   /** height, width of the crown, leaf cycle, leaf type, genus or species */
@@ -149,13 +147,19 @@ const CROWN = { leaf: 0.03, bare: 0.45 }
  */
 const DEPTH = { leaf: (0.5 * 5.5) / WOOD, bare: (0.5 * 0.6) / WOOD }
 
-/** Trees and woods as seen from one spot: metres east, north and above the eye. */
+/** Trees and woods as seen from one spot, in metres east, north and above the eye. */
 export interface Stand {
   crowns: { e: number; n: number; z: number; reach: number; half: number; drops: boolean }[]
-  woods: { rings: Float64Array[]; top: number }[]
-  /** whether woods here are taken to stand bare in winter */
+  /** the outlines of each wood: east, north, east, north… */
+  woods: Float64Array[][]
+  /** how high the leaves of a wood reach, which follows the ground under it */
+  canopy: (east: number, north: number) => number
+  /** woods here are taken to stand bare in winter */
   drops: boolean
 }
+
+/** Woods farther off than this, in metres, only matter in the last minutes of the day. */
+const FAR = 600
 
 export function standRound([x, y]: Spot, lat: number, trees: Tree[], woods: Building[], rise: Land['rise'] = () => 0, eye = 1.6): Stand {
   const m = metreAt(lat)
@@ -166,18 +170,15 @@ export function standRound([x, y]: Spot, lat: number, trees: Tree[], woods: Buil
       const n = (y - t.y) / m
       return { e, n, z: (t.top + t.base) / 2 + rise(e, n) - eye, reach: t.reach, half: (t.top - t.base) / 2, drops: t.drops }
     }),
-    woods: woods.map((w) => {
-      const e = ((w.box[0] + w.box[2]) / 2 - x) / m
-      const n = (y - (w.box[1] + w.box[3]) / 2) / m
-      return { top: w.top + rise(e, n) - eye, rings: w.rings.map((r) => r.map((v, i) => (i % 2 ? (y - v) / m : (v - x) / m))) }
-    }),
+    woods: woods.map((w) => w.rings.map((r) => r.map((v, i) => (i % 2 ? (y - v) / m : (v - x) / m)))),
+    canopy: (e, n) => WOOD + rise(e, n) - eye,
   }
 }
 
-/** What one line of sight meets: the slopes each crown fills, and the stretches of wood, in metres along the ground. */
+/** What one line of sight meets: the slopes each crown fills, and pieces of wood with how high they reach. */
 export interface Glade {
   crowns: { from: number; to: number; drops: boolean }[]
-  woods: { from: number; to: number; top: number }[]
+  woods: { d: number; long: number; top: number }[]
   drops: boolean
 }
 
@@ -205,10 +206,11 @@ export function along(stand: Stand, azimuth: number): Glade {
       else crowns.push({ from: -Infinity, to: two, drops: t.drops })
     }
   }
-  const woods: Glade['woods'] = []
+
+  const spans: [from: number, to: number][] = []
   for (const w of stand.woods) {
     const cuts: number[] = []
-    for (const r of w.rings) {
+    for (const r of w) {
       for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
         // Which side of the line of sight each corner is on
         const p = r[j] * c - r[j + 1] * s
@@ -222,17 +224,32 @@ export function along(stand: Stand, azimuth: number): Glade {
     cuts.sort((p, q) => p - q)
     // An odd number of edges ahead means the spot is inside
     if (cuts.length % 2) cuts.unshift(0)
-    for (let i = 0; i < cuts.length; i += 2) woods.push({ from: cuts[i], to: cuts[i + 1], top: w.top })
+    for (let i = 0; i < cuts.length; i += 2) spans.push([cuts[i], Math.min(FAR, cuts[i + 1])])
+  }
+  const woods: Glade['woods'] = []
+  let reached = 0
+  // Woods overlap where two map tiles meet, and must count once
+  for (const [from, to] of spans.sort((p, q) => p[0] - q[0])) {
+    for (let d = Math.max(from, reached); d < to; d += 5) {
+      const long = Math.min(5, to - d)
+      const mid = d + long / 2
+      woods.push({ d: mid, long, top: stand.canopy(s * mid, c * mid) })
+    }
+    reached = Math.max(reached, to)
   }
   return { crowns, woods, drops: stand.drops }
 }
+
+/** Share of the direct sun that gets through one tree. */
+export const sheer = (drops: boolean, bare: boolean) => (bare && drops ? CROWN.bare : CROWN.leaf)
 
 /** Share of the direct sun that gets through, with the sun this high along that line of sight. */
 export function through(g: Glade, altitude: number, bare: boolean): number {
   const slope = Math.tan(altitude * RAD)
   let share = 1
-  for (const t of g.crowns) if (slope > t.from && slope < t.to) share *= bare && t.drops ? CROWN.bare : CROWN.leaf
+  for (const t of g.crowns) if (slope > t.from && slope < t.to) share *= sheer(t.drops, bare)
   let way = 0
-  for (const w of g.woods) if (w.top > 0) way += Math.max(0, Math.min(w.to, slope > 0 ? w.top / slope : Infinity) - w.from)
+  // The light is under the treetops for all, some or none of each piece
+  for (const w of g.woods) way += w.long * clamp((w.top - slope * w.d) / Math.max(1e-6, Math.abs(slope) * w.long) + 0.5, 0, 1)
   return share * Math.exp(-way * Math.hypot(1, slope) * (bare && g.drops ? DEPTH.bare : DEPTH.leaf))
 }

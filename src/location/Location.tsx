@@ -7,7 +7,7 @@ import { DayStrip } from './DayStrip.tsx'
 import { PlacePanel } from './PlacePanel.tsx'
 import { bringLights, dayLine, naturalNow, sunSide, survey, useSpot } from './spot.ts'
 
-/** Knows what the buildings hide at the pin for as long as daylight is in use. */
+/** Knows what hides the sun from the pin for as long as daylight is in use. */
 export function useSurvey(on: boolean) {
   const { lat, lon } = useApp((s) => s.plan)
   useEffect(() => { if (on) void survey({ lat, lon }) }, [on, lat, lon])
@@ -15,8 +15,8 @@ export function useSurvey(on: boolean) {
 
 function useDay() {
   const { lat, lon, date, zone } = useApp((s) => s.plan)
-  const { line } = useSpot()
-  return useMemo(() => dayLine({ lat, lon, date, zone }, line), [lat, lon, date, zone, line])
+  const { line, ridge, stand } = useSpot()
+  return useMemo(() => dayLine({ lat, lon, date, zone }, { line, ridge, stand }), [lat, lon, date, zone, line, ridge, stand])
 }
 
 export function useNatural(on: boolean): Now | null {

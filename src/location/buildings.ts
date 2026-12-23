@@ -1,4 +1,4 @@
-/** Building outlines and heights from OpenStreetMap, and the shadows they throw. */
+/** Building outlines and heights from OpenStreetMap, the woods between them, and the shadows they throw. */
 
 import { VectorTile, classifyRings } from '@mapbox/vector-tile'
 import Pbf from 'pbf'
@@ -25,11 +25,15 @@ export interface Building {
   box: [number, number, number, number]
 }
 
+/** The map gives no height for any wood, so this is a plain estimate, in metres. */
+export const WOOD = 15
+
 const TILES = 'https://tiles.openfreemap.org/planet'
 let template: Promise<string> | null = null
 
 interface Tile {
   buildings: Building[]
+  woods: Building[]
   /** read only when something wants to draw the streets */
   shapes: () => Shape[]
 }
@@ -43,17 +47,18 @@ function source(): Promise<string> {
   return template
 }
 
-export function readTile(data: Uint8Array, tx: number, ty: number): Building[] {
-  const layer = new VectorTile(new Pbf(data)).layers.building
+/** The buildings in a tile, or its woods, which are blocks of leaves of one height. */
+export function readTile(data: Uint8Array, tx: number, ty: number, woods = false): Building[] {
+  const layer = new VectorTile(new Pbf(data)).layers[woods ? 'landcover' : 'building']
   if (!layer) return []
   const k = 1 / (layer.extent * ACROSS)
   const out: Building[] = []
   for (let i = 0; i < layer.length; i++) {
     const f = layer.feature(i)
     // An outline whose parts are drawn separately would count twice
-    if (f.type !== 3 || f.properties.hide_3d) continue
-    const top = Number(f.properties.render_height) || 5
-    const base = Number(f.properties.render_min_height) || 0
+    if (f.type !== 3 || (woods ? f.properties.class !== 'wood' : f.properties.hide_3d)) continue
+    const top = woods ? WOOD : Number(f.properties.render_height) || 5
+    const base = woods ? 0 : Number(f.properties.render_min_height) || 0
     for (const poly of classifyRings(f.loadGeometry())) {
       const box: Building['box'] = [1, 1, 0, 0]
       const rings = poly.map((ring) => {
@@ -148,11 +153,11 @@ function tile(tx: number, ty: number): Promise<Tile> {
   const job = source().then(async (t) => {
     const r = await fetch(t.replace('{z}', String(ZOOM)).replace('{x}', String(tx)).replace('{y}', String(ty)))
     // Open sea and empty land have no tile at all
-    if (r.status === 404 || r.status === 204) return { buildings: [], shapes: () => [] }
+    if (r.status === 404 || r.status === 204) return { buildings: [], woods: [], shapes: () => [] }
     if (!r.ok) throw new Error(`map tile ${r.status}`)
     const data = new Uint8Array(await r.arrayBuffer())
     let shapes: Shape[] | null = null
-    return { buildings: readTile(data, tx, ty), shapes: () => (shapes ??= readShapes(data, tx, ty)) }
+    return { buildings: readTile(data, tx, ty), woods: readTile(data, tx, ty, true), shapes: () => (shapes ??= readShapes(data, tx, ty)) }
   })
   cache.set(id, job)
   job.catch(() => cache.delete(id))
@@ -170,16 +175,18 @@ function tilesIn(box: Box): Promise<Tile[]> {
   return Promise.all(jobs)
 }
 
+const within = (box: Box) => (b: Building) => b.box[2] >= box[0] && b.box[0] <= box[2] && b.box[3] >= box[1] && b.box[1] <= box[3]
+
 /** Every building in a rectangle of the map. */
-export async function buildingsIn(box: Box): Promise<Building[]> {
-  const all = (await tilesIn(box)).flatMap((t) => t.buildings)
-  return all.filter((b) => b.box[2] >= box[0] && b.box[0] <= box[2] && b.box[3] >= box[1] && b.box[1] <= box[3])
-}
+export const buildingsIn = async (box: Box): Promise<Building[]> => (await tilesIn(box)).flatMap((t) => t.buildings).filter(within(box))
+
+/** Every wood in it. They come in the same tiles, cut off a little way past the edge of each. */
+export const woodsIn = async (box: Box): Promise<Building[]> => (await tilesIn(box)).flatMap((t) => t.woods).filter(within(box))
 
 /** Streets, water and parks in the same rectangle. */
 export const shapesIn = async (box: Box): Promise<Shape[]> => (await tilesIn(box)).flatMap((t) => t.shapes())
 
-function inside([x, y]: Spot, b: Building): boolean {
+export function inside([x, y]: Spot, b: Building): boolean {
   if (x < b.box[0] || x > b.box[2] || y < b.box[1] || y > b.box[3]) return false
   let hit = false
   for (const r of b.rings) {
@@ -193,18 +200,25 @@ function inside([x, y]: Spot, b: Building): boolean {
 /** Metres above the street here: 0, or the height of the roof the spot is on. */
 export const floorAt = (spot: Spot, list: Building[]) => list.reduce((h, b) => (b.top > h && inside(spot, b) ? b.top : h), 0)
 
+/** Metres east and north of a spot to the middle of something on the map. */
+export function offTo([x, y]: Spot, lat: number, b: Building): [east: number, north: number] {
+  const m = metreAt(lat)
+  return [((b.box[0] + b.box[2]) / 2 - x) / m, (y - (b.box[1] + b.box[3]) / 2) / m]
+}
+
 /**
  * How high the rooftops reach, in degrees above level, in every direction from a spot.
- * Entry i looks along compass bearing i × 360 / length.
+ * Entry i looks along compass bearing i × 360 / length. `rise` is how far the ground stands above the ground
+ * at the spot, so many metres east and north of it.
  */
-export function skyline(spot: Spot, lat: number, list: Building[], steps = 720, eye = 1.6): Float32Array {
+export function skyline(spot: Spot, lat: number, list: Building[], steps = 720, eye = 1.6, rise: (east: number, north: number) => number = () => 0): Float32Array {
   const out = new Float32Array(steps)
   const m = metreAt(lat)
   const from = floorAt(spot, list) + eye
   const per = 360 / steps
   for (const b of list) {
-    if (b.top <= from) continue
-    const rise = b.top - from
+    const up = b.top + rise(...offTo(spot, lat, b)) - from
+    if (up <= 0) continue
     for (const r of b.rings) {
       for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
         // East and north of the spot, in metres
@@ -224,9 +238,9 @@ export function skyline(spot: Spot, lat: number, list: Building[], steps = 720, 
           if (Math.abs(across) < 1e-9) continue
           const d = cross / across
           if (d <= 0) continue
-          const up = Math.atan2(rise, d) * DEG
+          const high = Math.atan2(up, d) * DEG
           const k = ((q % steps) + steps) % steps
-          if (up > out[k]) out[k] = up
+          if (high > out[k]) out[k] = high
         }
       }
     }

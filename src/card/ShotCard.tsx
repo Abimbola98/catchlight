@@ -37,8 +37,8 @@ export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
     const make = async () => {
       const outside = now.scene.where === 'outdoor'
       const [site] = await Promise.all([outside ? neighbourhood(plan.lat, plan.lon) : null, outside && survey(plan), ...FACES.map((f) => document.fonts.load(f))])
-      const { line } = useSpot.getState()
-      const facts = cardText(now, plan, dayLine(plan, line), !!line, units)
+      const spot = useSpot.getState()
+      const facts = cardText(now, plan, dayLine(plan, spot), !!spot.line, units)
       const draw = async () => {
         const shot = await photo.take?.(photo.look === 'mono' ? 'mono' : 'photo')
         const picture = shot ? await createImageBitmap(shot) : null

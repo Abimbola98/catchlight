@@ -7,12 +7,10 @@ const LAT = 51.5
 const HERE = toMercator(-0.16, LAT)
 const M = metreAt(LAT)
 const crown = (e: number, n: number, z = 6, reach = 3, half = 4, drops = true) => ({ e, n, z, reach, half, drops })
-const stand = (crowns: Stand['crowns'], woods: Stand['woods'] = [], drops = true): Stand => ({ crowns, woods, drops })
+const stand = (crowns: Stand['crowns'], woods: Stand['woods'] = [], canopy: Stand['canopy'] = () => 13.4): Stand => ({ crowns, woods, canopy, drops: true })
 const share = (s: Stand, azimuth: number, altitude: number, bare = false) => through(along(s, azimuth), altitude, bare)
 /** A square wood, in metres east and north of the spot. */
-const wood = (e0: number, n0: number, e1: number, n1: number, clearing?: [number, number, number, number]) => ({
-  top: 13.4, rings: [[e0, n0, e1, n0, e1, n1, e0, n1], ...(clearing ? [[clearing[0], clearing[1], clearing[2], clearing[1], clearing[2], clearing[3], clearing[0], clearing[3]]] : [])].map((r) => Float64Array.from(r)),
-})
+const wood = (...outlines: [e0: number, n0: number, e1: number, n1: number][]) => outlines.map(([e0, n0, e1, n1]) => Float64Array.of(e0, n0, e1, n0, e1, n1, e0, n1))
 
 describe('the sun through a tree', () => {
   it('agrees with walking along the ray', () => {
@@ -58,7 +56,7 @@ describe('the sun through a tree', () => {
 })
 
 describe('the sun through a wood', () => {
-  const west = stand([], [wood(-150, -100, -50, 100)])
+  const west = stand([], [wood([-150, -100, -50, 100])])
   it('is lost behind its edge and clear above it', () => {
     // 13.4 m above the eye and 50 m away stands at 15°
     expect(share(west, 270, 9)).toBeLessThan(0.01)
@@ -72,16 +70,27 @@ describe('the sun through a wood', () => {
     expect(high).toBeLessThan(0.7)
   })
   it('is gone inside it in summer, and weak but there in winter', () => {
-    const s = stand([], [wood(-150, -150, 150, 150)])
+    const s = stand([], [wood([-150, -150, 150, 150])])
     expect(share(s, 180, 61)).toBeLessThan(0.1)
     const winter = share(s, 180, 15, true)
     expect(winter).toBeGreaterThan(0.25)
     expect(winter).toBeLessThan(0.5)
   })
   it('reaches a clearing', () => {
-    const s = stand([], [wood(-150, -150, 150, 150, [-60, -60, 60, 60])])
+    const s = stand([], [wood([-150, -150, 150, 150], [-60, -60, 60, 60])])
     expect(share(s, 180, 14)).toBe(1)
     expect(share(s, 180, 8)).toBeLessThan(0.01)
+  })
+  it('counts once where two map tiles overlap', () => {
+    const cut = stand([], [wood([-150, -100, -90, 100]), wood([-110, -100, -50, 100])])
+    for (const altitude of [2, 8, 11, 14]) expect(share(cut, 270, altitude, true)).toBeCloseTo(share(west, 270, altitude, true), 2)
+  })
+  it('climbs a hillside with the ground instead of standing as one tall block', () => {
+    // Rising one metre in four from 50 m away on: the treetops stand 14° up at the far edge, not 40 m high at the near one
+    const slope = stand([], [wood([-250, -100, -50, 100])], (e) => 13.4 + Math.max(0, -e - 50) / 4)
+    expect(share(slope, 270, 20)).toBe(1)
+    expect(share(slope, 270, 12)).toBeLessThan(0.01)
+    expect(share(slope, 270, 12)).toBeLessThan(share(west, 270, 12))
   })
 })
 
@@ -119,11 +128,13 @@ describe('trees on the map', () => {
     expect(at(12).z - at(0).z).toBeCloseTo(12)
   })
   it('make a wood as deep as its outline', () => {
-    const b: Building = { rings: [Float64Array.from([HERE[0] + 30 * M, HERE[1] - 50 * M, HERE[0] + 60 * M, HERE[1] - 50 * M, HERE[0] + 60 * M, HERE[1] + 50 * M, HERE[0] + 30 * M, HERE[1] + 50 * M])], top: 15, base: 0, box: [HERE[0] + 30 * M, HERE[1] - 50 * M, HERE[0] + 60 * M, HERE[1] + 50 * M] }
-    const [w] = along(standRound(HERE, LAT, [], [b]), 90).woods
-    expect(w.from).toBeCloseTo(30)
-    expect(w.to).toBeCloseTo(60)
-    expect(w.top).toBeCloseTo(13.4)
+    const box: Building['box'] = [HERE[0] + 30 * M, HERE[1] - 50 * M, HERE[0] + 60 * M, HERE[1] + 50 * M]
+    const b: Building = { rings: [Float64Array.of(box[0], box[1], box[2], box[1], box[2], box[3], box[0], box[3])], top: 15, base: 0, box }
+    const { woods } = along(standRound(HERE, LAT, [], [b], (e) => e / 10), 90)
+    expect(woods[0].d - woods[0].long / 2).toBeCloseTo(30)
+    expect(woods.reduce((d, w) => d + w.long, 0)).toBeCloseTo(30)
+    // 15 m of trees on ground 4.5 m up, seen from eye height
+    expect(woods[2].top).toBeCloseTo(15 + 4.25 - 1.6)
   })
 })
 

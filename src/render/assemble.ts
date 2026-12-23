@@ -18,8 +18,8 @@ export interface OutdoorLight {
   hazy: boolean
   light: Daylight
   sky: SkyModel
-  /** a building is in the way */
-  shaded: boolean
+  /** shares of the sun and of the sky that reach the spot */
+  shade: { sun: number; sky: number }
   ground: string
 }
 
@@ -121,10 +121,10 @@ export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
       ? {
           dir: outdoor.sunDir,
           blur: outdoor.hazy ? 0.06 : 0.0047,
-          sun: xyToRgb(outdoor.light.sunXy, c.wb).map((v) => (outdoor.shaded ? 0 : v * outdoor.light.sunLux * c.shutter)) as RGB,
+          sun: xyToRgb(outdoor.light.sunXy, c.wb).map((v) => v * outdoor.light.sunLux * c.shutter * outdoor.shade.sun) as RGB,
           sky: outdoor.sky,
-          // In the shade of a building, part of the sky is hidden too
-          skyScale: outdoor.sky.scale * c.shutter * (outdoor.shaded ? 0.6 : 1),
+          // Whatever hides the sun hides part of the sky too
+          skyScale: outdoor.sky.scale * c.shutter * outdoor.shade.sky,
         }
       : null,
   }
