@@ -2,12 +2,12 @@ import { type PointerEvent as RPointerEvent, useLayoutEffect, useMemo, useRef, u
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { headPoint, metered, panelCard } from '../engine/meter.ts'
 import { formatAperture } from '../engine/photometry.ts'
-import { cameraFrame, frameTangents } from '../engine/scene.ts'
+import { cameraFrame, frameTangents, isUp, standsAlone } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp, direction } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { formatLength } from '../ui/format.ts'
 import { tagColor, useNow } from './reading.ts'
-import { type P2, gearPoints, hull, path } from './silhouette.ts'
+import { type P2, boardOutline, gearPoints, hull, path } from './silhouette.ts'
 
 /** Side on, facing right, in metres for someone 1.75 m tall. */
 const BODY =
@@ -94,7 +94,7 @@ export function SideView() {
       const pitch = Math.round(clamp(Math.atan2(my - o.height, (mu - s.side * s.away) * d.tilt) * DEG, -89, 89))
       edit((q) => (d.sel.kind === 'light'
         ? { ...q, lights: q.lights.map((l) => (l.id === id ? { ...l, aim: 'free', pitch } : l)) }
-        : { ...q, panels: q.panels.map((p) => (p.id === id ? { ...p, pitch } : p)) }), 'tilt')
+        : { ...q, panels: q.panels.map((p) => (p.id === id ? { ...p, aim: 'free', yaw: o.yaw, pitch } : p)) }), 'tilt')
       return
     }
     const snap = (n: number) => Math.round((e.altKey ? n * 100 : n * 20)) / (e.altKey ? 100 : 20)
@@ -159,25 +159,18 @@ export function SideView() {
 
         {scene.panels.map((p) => {
           const s = slice(p.x, p.z)
-          const c = panelCard(p)
-          const n = p.round ? 20 : 4
-          const rim = Array.from({ length: n }, (_, i): P2 => {
-            const a = (i / n) * 2 * Math.PI
-            const [r, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
-            const q: Vec3 = [0, 1, 2].map((j) => c.pos[j] + c.right[j] * r * c.hw + c.up[j] * t * c.hh) as Vec3
-            return [U(s.u(q)), Y(q[1])]
-          })
+          const outline = path(boardOutline(panelCard(p), (q) => [U(s.u(q)), Y(q[1])]))
           const on = is('panel', p.id)
           const f = direction(p.yaw, 0)
           const fu = s.side * (f[0] * s.b[0] + f[2] * s.b[1]) >= 0 ? 1 : -1
           const cx = U(s.side * s.away), cy = Y(p.height)
           const a = (p.pitch * Math.PI) / 180
           return (
-            <g key={p.id} className={`item panel ${p.surface}${on ? ' on' : ''}`} onPointerDown={grab({ kind: 'panel', id: p.id }, p.x, p.height, p.z)}>
-              <path d={path(hull(rim))} className="hit-line" />
-              <path d={path(hull(rim))} className="board" />
+            <g key={p.id} className={`item panel ${p.surface}${on ? ' on' : ''}${isUp(p) ? '' : ' away'}`} onPointerDown={grab({ kind: 'panel', id: p.id }, p.x, p.height, p.z)}>
+              <path d={outline} className="hit-line" />
+              <path d={outline} className="board" />
               <title>{p.name}</title>
-              {on && (
+              {on && !standsAlone(p) && (
                 <g className="turn" onPointerDown={grab({ kind: 'panel', id: p.id }, p.x, p.height, p.z, fu)}>
                   <line x1={cx} y1={cy} x2={cx + Math.cos(a) * fu * 42} y2={cy - Math.sin(a) * 42} />
                   <circle cx={cx + Math.cos(a) * fu * 42} cy={cy - Math.sin(a) * 42} r={16} className="hit" />

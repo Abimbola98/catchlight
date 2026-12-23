@@ -44,7 +44,7 @@ describe('meter', () => {
   })
   it('a white board fills more than a black one, and a silver one aimed well fills most', () => {
     const lights = [lightAround('ad200proii', 'octa-85', -60, 1.2, 1.9)]
-    const fill = (kind: string) => readSet({ ...s, lights, panels: [panelAround(kind, 60, 0.8, 1.5)] }).panels[0].lux
+    const fill = (kind: string) => readSet({ ...s, lights, panels: [panelAround(kind, 60, 0.8, 1.5, { aim: 'light' })] }).panels[0].lux
     expect(fill('round-white')).toBeGreaterThan(fill('vflat-black') * 8)
     expect(fill('round-silver')).toBeGreaterThan(fill('round-white'))
   })
@@ -83,6 +83,21 @@ describe('sun and gear together', () => {
     const d = direction(-45, 14)
     const flag: PanelItem = { ...panelAround('flag', 0, 1), x: at[0] + d[0], height: at[1] + d[1], z: at[2] + d[2], yaw: 135, pitch: -14, w: 0.9, h: 0.9 }
     expect(readSet(outside([], [flag]), sun(-45, 14)).sun).toBe(0)
+  })
+  it('counts the sun that the ground sends back, and not a sun hidden by their own head', () => {
+    const lux = (yaw: number, ground: number) => readSet(outside([]), { ...sun(yaw, 28), ground }).ambient
+    // Half of what a face sees is ground. Pale paving in full sun is worth more to it than the whole sky.
+    expect(lux(180, 0)).toBeCloseTo(60 / 2, -1)
+    expect(lux(180, 0.4) - lux(180, 0)).toBeGreaterThan(30)
+    expect(lux(0, 0) - lux(180, 0)).toBeGreaterThan(300)
+  })
+  it('sees less sky past a board, and a brighter sky where it is brighter', () => {
+    const grey: Ambient = { sunDir: [0, 1, 0], sun: 0, sky: 60 }
+    const open = readSet(outside([]), grey).ambient
+    const board: PanelItem = { ...panelAround('vflat-black', 30, 0.6) }
+    expect(readSet(outside([], [board]), grey).ambient).toBeLessThan(open * 0.9)
+    // All of it low in front of them, as after sunset
+    expect(readSet(outside([]), { ...grey, glow: (d) => (d[2] > 0 ? 2 : 0) }).ambient).toBeGreaterThan(open * 1.5)
   })
   it('names the sun as the main light when it is the strongest', () => {
     const r = readSet(outside([]), sun(-48, 30))

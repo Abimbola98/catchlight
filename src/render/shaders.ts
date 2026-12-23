@@ -528,6 +528,41 @@ vec3 cosineDir(vec3 n, vec2 u){
   return normalize(n*1.0001 + vec3(r*cos(2.*PI*u.y), r*sin(2.*PI*u.y), z));
 }
 
+bool reflector(int mat){ return mat == ${M.white} || mat == ${M.silverBoard} || mat == ${M.goldBoard}; }
+
+/* How big a reflector looks from p, which is how often to aim at it. */
+float pull(int i, vec3 p, out float area){
+  area = uPRight[i].w*uPUp[i].w*(uPRound[i] > .5 ? PI : 4.);
+  vec3 r = uPPos[i].xyz - p;
+  return reflector(int(uPPos[i].w + .5)) ? area/(dot(r, r) + area) : 0.;
+}
+
+/* The way on from a matt surface. Rays that leave at random seldom find a small reflector, so half of them aim
+   at one. W makes up for it: a ray counts for less the more likely it was to go that way. */
+vec3 wayOn(vec3 p, vec3 n, vec3 u, inout vec3 W){
+  vec3 d = cosineDir(n, u.xy);
+  float all = 0., area, t;
+  for (int i = 0; i < uPanels; i++) all += pull(i, p, area);
+  if (all <= 0.) return d;
+  if (u.z < .5) {
+    float pick = u.z*2.*all; int k = 0;
+    for (int i = 0; i < uPanels; i++) {
+      float w = pull(i, p, area);
+      if (w > 0. && pick >= 0.) k = i;
+      pick -= w;
+    }
+    vec2 q = uPRound[k] > .5 ? sqrt(u.x)*vec2(cos(2.*PI*u.y), sin(2.*PI*u.y)) : u.xy*2. - 1.;
+    d = normalize(uPPos[k].xyz + uPRight[k].xyz*(q.x*uPRight[k].w) + uPUp[k].xyz*(q.y*uPUp[k].w) - p);
+  }
+  float c = max(dot(n, d), 0.), aimed = 0.;
+  for (int i = 0; i < uPanels; i++) {
+    float w = pull(i, p, area);
+    if (w > 0. && panelHit(i, p, d, 1e6, t)) aimed += w/all*t*t/(area*max(abs(dot(d, cross(uPRight[i].xyz, uPUp[i].xyz))), 1e-4));
+  }
+  W *= 2.*c/(c + PI*aimed + 1e-6);
+  return d;
+}
+
 vec3 limit(vec3 c, float top){ float m = max(c.r, max(c.g, c.b))*uClamp; return m > top ? c*(top/m) : c; }
 
 void main(){
@@ -570,9 +605,14 @@ void main(){
     } else {
       vec3 r = rnd(), add = vec3(0.);
       if (uLights > 0) {
-        float pick = r.z, c = 0.; int i = uLights - 1;
-        for (int k = 0; k < uLights; k++) { c += uLGrid[k].w; if (pick < c) { i = k; break; } }
-        if (uLGrid[i].w > 0.) add += fromLight(i, p, n, v, s, r.xy)/uLGrid[i].w;
+        // One light picked by chance, but every light on a reflector, because which one it catches matters
+        bool every = b == 1 && reflector(h.mat);
+        float pick = r.z;
+        for (int i = 0; i < uLights; i++) {
+          bool mine = pick >= 0. && pick < uLGrid[i].w;
+          if (every || mine) add += fromLight(i, p, n, v, s, r.xy)/(every ? 1. : uLGrid[i].w);
+          pick -= uLGrid[i].w;
+        }
       }
       if (uOutdoor > .5) add += fromSun(p, n, v, s, rnd().xy);
       L += limit(W*add, 6.);
@@ -581,7 +621,9 @@ void main(){
     float keep = max(W.r, max(W.g, W.b));
     vec3 r = rnd();
     if (b > 1) { if (r.z > keep) break; W /= max(keep, .05); }
-    if (s.kind == 3) d = cone(reflect(d, n), s.rough*.7, r.xy); else d = cosineDir(n, r.xy);
+    if (s.kind == 3) d = cone(reflect(d, n), s.rough*.7, r.xy);
+    else if (b == 0) d = wayOn(p, n, vec3(even(20), r.z), W);
+    else d = cosineDir(n, r.xy);
     if (dot(d, h.g) <= 0. && s.kind != 0) break;
     o = p + (dot(h.g, v) < 0. ? -h.g : h.g)*max(s.eps*.6, 3e-4);
   }

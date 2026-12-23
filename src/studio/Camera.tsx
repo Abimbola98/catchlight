@@ -56,7 +56,7 @@ export function Exposure() {
           <dd>{off === null ? '–' : <>{formatAperture(f)}<small className={Math.abs(off) > 0.5 ? 'warn' : ''}>{overUnder(off)}</small></>}</dd>
         </div>
         <div>
-          <dt title="Brighter cheek against darker cheek">Ratio</dt>
+          <dt title="Lit side of the face against the shadow side, with the light that comes back off boards, walls and ground">Ratio</dt>
           <dd>{ratio === null || reading.ratio === null ? '–' : <>{reading.ratio < 0.15 ? 'even' : reading.ratio > 6 ? 'over 64:1' : `${ratio.toFixed(ratio < 3 ? 1 : 0)}:1`}<small>{reading.ratio.toFixed(1)} stops</small></>}</dd>
         </div>
         <div>
