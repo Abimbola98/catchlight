@@ -18,7 +18,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, exposure, sun and sky.
 - `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
-- `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
+- `src/location`: the outdoor side. Map, day strip, 3D place, Google's city. What hides the sun is in `buildings.ts`, `land.ts` and `trees.ts`, put together for the pin in `spot.ts`. `counted.ts` says in words what was counted.
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
 
 Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
@@ -27,10 +27,13 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 - Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together.
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
-- Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
+- Shade comes from OpenStreetMap buildings, trees and woods, and from Mapterhorn's land heights. Google's city is only looked at: its terms do not allow working things out from it.
+- Buildings, hills and single trees load and fail one by one, and buildings answer first. A part that did not load is named as missing, never taken for "none here".
+- Anything guessed about trees (height, crown, bare dates, how much sun gets through) names its source beside the number in `trees.ts`, and `counted.ts` calls it an estimate.
 - Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
 - The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
 - Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
+- Single trees come from Geofabrik's Postpass, which allows light use only and shuts out AI agents that send repeated questions on their own. Ask once for each place, and never in a loop: tests use made-up answers.
 
 ## Traps
 
@@ -42,6 +45,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 ## Known limits
 
 - One standing adult subject, with a turnable head.
-- Shade ignores trees, hills and awnings.
+- Shade knows only mapped trees, and most of their heights are estimated. It ignores hedges and awnings.
+- Shadows of buildings and trees on the map are drawn as if the ground were level. The times at the pin do count the slope.
 - Google's city has only been tested against a stand-in server, never with a real key.
 - Sets do not sync between devices.

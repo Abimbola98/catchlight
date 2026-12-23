@@ -22,8 +22,8 @@ Your sets, kit and places are kept in the browser you use, not on the website, s
 ## Location
 
 - Search for a place or click the map to put your subject there. Drag the camera round them, and drag the time strip or press play.
-- **Sun on this spot** counts nearby buildings. It does not know about trees, hills or awnings.
-- **3D** shows the place from above or through your lens.
+- **Sun on this spot** counts nearby buildings, the trees and woods on OpenStreetMap, and hills up to 57 km away. **Sun through trees** gives the times when it only comes through bare branches or the edge of a wood. **What the shade counts**, at the end of the panel, lists what it found, what it estimated and what it could not know.
+- **3D** shows the place from above or through your lens, with its trees, its woods and the lie of the land. The trees inside a wood are made up to fill it.
 - **Add my lights** takes that daylight to the set. It puts daylight one stop under your flashes, with the two together on exposure.
 
 **Shot card**, at the top right, makes one picture with the photo, the plan and every setting.
@@ -45,6 +45,10 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 - Meter a light once, type the f-number into **Match my meter**, and the app corrects that light.
 - Passing your sync speed is assumed to cost 1.5 stops. Change it under **Camera**, **My camera body**.
 - Daylight is a model of a clear, hazy or overcast sky, so take a meter reading before you shoot.
+- Hills come from land surveys. Viganella, an Italian village, is known for losing the sun behind its mountain [from 11 November to 2 February](https://en.wikipedia.org/wiki/Viganella), and the app makes it 9 November to 2 February. Under a steep slope a few steps can change the time by many minutes, so put the pin exactly where they will stand.
+- Few trees have a height on the map. The rest are taken to be 10 m tall, the average of the 199,058 trees in [Paris's own survey](https://opendata.paris.fr/explore/assets/les-arbres/). A wood is taken to be 15 m tall, which is a plain estimate.
+- A tree in leaf hides the sun almost completely. A bare one takes about a stop off it, going by [measurements under street trees in Gothenburg](https://doi.org/10.1007/s00704-013-1000-3). The dates between which trees are bare are averages for the latitude, so a mild or a cold year moves them.
+- The app cannot know about trees that nobody has mapped, hedges, awnings or new buildings. Shadows on the map are drawn as if the ground were level, so on a slope go by the times.
 
 ## What goes over the internet
 
@@ -53,9 +57,13 @@ The Set side works offline. These are contacted only when you use them:
 | Service | When | What it gets |
 | --- | --- | --- |
 | OpenFreeMap | Location is open, or the set is outdoors | the map area you look at |
+| Mapterhorn | the same, for the hills | which squares of the map the pin is in, about 3 km across at the smallest |
+| Geofabrik's Postpass | the same, for single trees | a box of about 1 km round the pin |
 | Nominatim (OpenStreetMap) | you search for a place | the words you typed |
 | Open-Meteo | you press Forecast | the pin's position and date |
 | Google | you choose Google in 3D | your key and the area you look at |
+
+If the hills or the trees do not load, the app says so and still answers from the rest. Geofabrik runs [Postpass](https://github.com/woodpeck/postpass-ops) for light use and does not promise to keep it up.
 
 Vercel's free plan is for [personal, non-commercial use](https://vercel.com/docs/limits/fair-use-guidelines), and so are [Open-Meteo's free forecasts](https://open-meteo.com/en/terms).
 
