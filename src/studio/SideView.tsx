@@ -1,12 +1,12 @@
 import { type PointerEvent as RPointerEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
-import { headPoint, metered, panelCard } from '../engine/meter.ts'
+import { faces, metered, panelCard } from '../engine/meter.ts'
 import { formatAperture } from '../engine/photometry.ts'
-import { cameraFrame, frameTangents, isUp, standsAlone } from '../engine/scene.ts'
+import { NAMES, WHO, aimPoint, cameraFrame, frameTangents, headPoint, isUp, middle, people, standsAlone } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp, direction } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { formatLength } from '../ui/format.ts'
-import { tagColor, useNow } from './reading.ts'
+import { readLight, tagColor, useNow } from './reading.ts'
 import { type P2, boardOutline, gearPoints, hull, path } from './silhouette.ts'
 
 /** Side on, facing right, in metres for someone 1.75 m tall. */
@@ -14,7 +14,8 @@ const BODY =
   'M-.052 1.5C-.05 1.44 -.09 1.43 -.115 1.37C-.15 1.28 -.13 1.18 -.095 1.09C-.09 1.02 -.15 .96 -.145 .87C-.135 .78 -.09 .66 -.085 .5C-.105 .38 -.085 .2 -.07 .09L-.09 0H.185C.19 .035 .15 .05 .06 .085C.045 .25 .085 .42 .08 .52C.105 .68 .11 .82 .105 .93C.12 1.02 .125 1.1 .13 1.2C.135 1.31 .09 1.38 .045 1.42L.04 1.5Z'
 
 export function SideView() {
-  const { scene, emitters, reading, outdoors } = useNow()
+  const now = useNow()
+  const { scene, emitters, reading, outdoors } = now
   const selected = useApp((s) => s.selected)
   const select = useApp((s) => s.select)
   const edit = useApp((s) => s.edit)
@@ -32,25 +33,32 @@ export function SideView() {
     return () => ro.disconnect()
   }, [])
 
-  const { subject, camera, backdrop, room } = scene
+  const { camera, backdrop, room } = scene
   const studio = scene.where === 'studio'
-  const lens = { x: camera.x - subject.x, z: camera.z - subject.z }
+  const mid = middle(scene)
+  const lens = { x: camera.x - mid.x, z: camera.z - mid.z }
   const lensAway = Math.hypot(lens.x, lens.z) || 1
+  /** Everyone, by how far they stand towards the lens. Seen from camera left, so whoever is on that side is drawn last. */
+  const cast = people(scene).map((s, i) => {
+    const [dx, dz] = [s.x - mid.x, s.z - mid.z]
+    return { s, who: WHO[i], u: (dx * lens.x + dz * lens.z) / lensAway, behind: (dx * lens.z - dz * lens.x) / lensAway }
+  }).sort((a, b) => b.behind - a.behind)
+  const two = cast.length > 1
 
-  /** The upright slice through the subject and this thing; things nearer the lens go to the right. */
+  /** The upright slice through the subject, or the middle of two, and this thing; things nearer the lens go to the right. */
   const slice = (x: number, z: number) => {
-    const dx = x - subject.x
-    const dz = z - subject.z
+    const dx = x - mid.x
+    const dz = z - mid.z
     const away = Math.hypot(dx, dz)
     const b: P2 = away > 0.01 ? [dx / away, dz / away] : [lens.x / lensAway, lens.z / lensAway]
     const side = b[0] * lens.x + b[1] * lens.z >= -1e-6 ? 1 : -1
-    return { away, b, side, u: (p: Vec3) => side * ((p[0] - subject.x) * b[0] + (p[2] - subject.z) * b[1]) }
+    return { away, b, side, u: (p: Vec3) => side * ((p[0] - mid.x) * b[0] + (p[2] - mid.z) * b[1]) }
   }
 
   const [w, h] = size
   const auto = useMemo(() => {
-    const us = [0.6, -0.6, lensAway + 0.35]
-    let top = Math.max(subject.tall + 0.35, camera.height + 0.3)
+    const us = [...cast.flatMap(({ u }) => [u + 0.6, u - 0.6]), lensAway + 0.35]
+    let top = Math.max(...cast.map(({ s }) => s.tall + 0.35), camera.height + 0.3)
     for (const o of [...scene.lights, ...scene.panels]) {
       const s = slice(o.x, o.z)
       us.push(s.side * (s.away + 0.6))
@@ -101,7 +109,7 @@ export function SideView() {
     const away = e.shiftKey ? null : Math.max(0.15, snap((mu + d.du) * d.side))
     const y = clamp(snap(my + d.dy), 0.1, 6)
     const put = <T extends { x: number; z: number; height: number }>(o: T): T => ({
-      ...o, height: y, ...(away === null ? {} : { x: subject.x + d.b[0] * away, z: subject.z + d.b[1] * away }),
+      ...o, height: y, ...(away === null ? {} : { x: mid.x + d.b[0] * away, z: mid.z + d.b[1] * away }),
     })
     edit((q) => {
       if (d.sel.kind === 'light') return { ...q, lights: q.lights.map((l) => (l.id === id ? put(l) : l)) }
@@ -115,9 +123,15 @@ export function SideView() {
     setHeld(null)
   }
 
-  const k = subject.tall / 1.75
-  const head = headPoint(subject)
-  const cam = cameraFrame(camera, subject)
+  /** Where each person's label goes: under their feet, or moved apart when they stand side by side and overlap in this view. */
+  const under = (() => {
+    const [a, b] = WHO.map((who) => U(cast.find((c) => c.who === who)?.u ?? 0))
+    const push = Math.max(0, 70 - Math.abs(a - b)) / 2
+    return a <= b ? [a - push, b + push] : [a + push, b - push]
+  })()
+
+  const head = aimPoint('both', scene)!
+  const cam = cameraFrame(camera, mid)
   const cs = slice(camera.x, camera.z)
   const [, tanY] = frameTangents(camera)
   const pitch = Math.asin(clamp(cam.fwd[1], -1, 1))
@@ -148,14 +162,29 @@ export function SideView() {
         )}
         <path d={path([[U(lensAway), Y(camera.height)], ray(1), ray(-1)])} className="cone" />
 
-        <g className={`item person${is('subject') ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); select({ kind: 'subject' }) }}>
-          <title>Subject</title>
-          <g transform={`translate(${U(0)} ${Y(0)}) scale(${v.k * k} ${-v.k * k})`}>
-            <path d={BODY} className="shoulders" style={{ fill: subject.top }} />
-            <path d="M.09 1.645L.122 1.606L.088 1.592Z" className="nose" />
-            <ellipse cx={0} cy={1.636} rx={0.097} ry={0.12} className="head" />
+        {cast.map(({ s, who, u }) => (
+          <g key={who} className={`item person${is(who) ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); select({ kind: who }) }}>
+            <title>{two ? NAMES[who] : 'Subject'}</title>
+            <g transform={`translate(${U(u)} ${Y(0)}) scale(${(v.k * s.tall) / 1.75} ${(-v.k * s.tall) / 1.75})`}>
+              <path d={BODY} className="shoulders" style={{ fill: s.top }} />
+              <path d="M.09 1.645L.122 1.606L.088 1.592Z" className="nose" />
+              <ellipse cx={0} cy={1.636} rx={0.097} ry={0.12} className="head" />
+            </g>
           </g>
-        </g>
+        ))}
+        {two && WHO.map((who, i) => {
+          const { total } = faces(reading)[i]
+          return (
+            <g key={who} className={`item person${is(who) ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); select({ kind: who }) }}>
+              <g transform={`translate(${under[i]} ${Y(0) + 14})`} className="tag">
+                <rect x={-33} y={-10} width={66} height={20} rx={10} />
+                <circle cx={-23} cy={0} r={7.5} />
+                <text x={-23} y={3.6} textAnchor="middle" className="letter">{i + 1}</text>
+                <text x={9} y={4} textAnchor="middle">{total > 0 ? formatAperture(metered(total, camera)) : 'no light'}</text>
+              </g>
+            </g>
+          )
+        })}
 
         {scene.panels.map((p) => {
           const s = slice(p.x, p.z)
@@ -189,9 +218,11 @@ export function SideView() {
           const flat = (p: Vec3): P2 => [U(s.u(p)), Y(p[1])]
           const g = gearPoints(e, mod)
           const on = is('light', l.id)
-          const r = reading.lights[i]
+          const r = readLight(now, i)
           const [lx, ly] = flat(e.pos)
-          const [hx, hy] = [U(0), Y(head[1])]
+          // To the face as drawn here
+          const them = l.aim === 'free' ? null : cast.find((c) => c.who === l.aim)
+          const [hx, hy] = them ? [U(them.u), Y(headPoint(them.s)[1])] : [U(0), Y(head[1])]
           const out = s.side * (0.3 + mod.depth)
           const tx = clamp(lx + out * v.k, 64, w - 46)
           const ty = clamp(ly - 0.22 * v.k, 16, h - 40)
@@ -201,7 +232,7 @@ export function SideView() {
           return (
             <g key={l.id} className={`item light${on ? ' on' : ''}${l.on ? '' : ' dark'}`} style={{ color: tagColor(l.tag) }} onPointerDown={grab({ kind: 'light', id: l.id }, l.x, l.height, l.z)}>
               <path d={`M${lx} ${ly}V${Y(0)}`} className="mast" />
-              {on && l.aim === 'subject' && <line x1={lx} y1={ly} x2={hx} y2={hy} className="aim" />}
+              {on && l.aim !== 'free' && <line x1={lx} y1={ly} x2={hx} y2={hy} className="aim" />}
               <circle cx={lx} cy={ly} r={20} className="hit" />
               <path d={path(hull([...g.shell, ...g.head].map(flat)))} className="shell" />
               <path d={path(hull(g.face.map(flat)))} className="glow" />
@@ -215,7 +246,7 @@ export function SideView() {
               {on && (
                 <g className="note">
                   <text x={lx + 8} y={(ly + Y(0)) / 2}>{formatLength(l.height, units)} high</text>
-                  {l.aim === 'subject' && Math.abs(lx - hx) > 60 && <text x={(lx + hx) / 2} y={(ly + hy) / 2 - 8} textAnchor="middle">{Math.abs(Math.round(r.rise))}° {r.rise >= 0 ? 'above' : 'below'}</text>}
+                  {l.aim !== 'free' && Math.abs(lx - hx) > 60 && <text x={(lx + hx) / 2} y={(ly + hy) / 2 - 8} textAnchor="middle">{Math.abs(Math.round(r.rise))}° {r.rise >= 0 ? 'above' : 'below'}</text>}
                 </g>
               )}
               {on && l.aim === 'free' && (

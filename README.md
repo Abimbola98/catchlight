@@ -31,6 +31,8 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - **Set to f/…** changes a light's power until it meters at your aperture.
 - **Add reflector or flag** stands it where it works, just out of the picture: a reflector where it opens the shadows, a flag where it keeps your light off the backdrop. The list says how many stops each one changes, or that it changes nothing. Its switch takes it off the set, so you can compare.
 - A reflector keeps turning to catch your main light when you move things. **Fixed aim** holds it still, and **Best spot** finds it a new place. A flag has **Move it to darken**, for the backdrop, the clothes or the shadow side.
+- **Add person**, beside the subject, puts a second person on the set, with their own place, direction, height, skin, hair and top. You then see a reading for each face and the difference in stops, and the app says when one of them stands in the other's light. Location shows both, one either side of the pin.
+- With two people, **Points at** aims a light at one of them, or halfway between the two. **Throws light on** does the same for a reflector. What a reflector or flag changes is listed for each of them.
 - The set-up menu holds ten starting points and your own saved sets.
 
 ## Location
@@ -58,6 +60,7 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 - The AD200 figures come from Godox's guide numbers and one published meter test of the original AD200. Lights without a published figure are estimated and can be half a stop out or more. Every light says where its figure comes from under **Match my meter, and flash facts**.
 - Meter a light once, type the f-number into **Match my meter**, and the app corrects that light.
 - What a reflector or flag changes is the light on each part, as a meter held there would read it. A rim light also shines off the skin, so the edge of the face can change less in the photo than the figure says.
+- With two people, the difference between their faces is usually within a quarter of a stop of the photo. It can be about a stop out where the edge of one person's shadow crosses the other's face, or when every light is behind them.
 - Passing your sync speed is assumed to cost 1.5 stops. Change it under **Camera**, **My camera body**.
 - Daylight is a model of a clear, hazy or overcast sky, with the light that comes back up off the ground you choose. Take a meter reading before you shoot.
 - Hills come from land surveys. Viganella, an Italian village, is known for losing the sun behind its mountain [from 11 November to 2 February](https://en.wikipedia.org/wiki/Viganella), and the app makes it 9 November to 2 February. Under a steep slope a few steps can change the time by many minutes, so put the pin exactly where they will stand.

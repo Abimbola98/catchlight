@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { changes, standNew } from '../engine/boards.ts'
 import { buildEmitter } from '../engine/emitter.ts'
-import { metered, readSet } from '../engine/meter.ts'
+import { brighter, metered, readSet } from '../engine/meter.ts'
 import { OPEN, type OutdoorPlan, WALL, outdoorLight } from '../engine/outdoors.ts'
-import { PANEL_KINDS, buildRecipe, panelAround } from '../engine/presets.ts'
+import { PANEL_KINDS, buildRecipe, panelAround, personBeside } from '../engine/presets.ts'
 import { formatShutter } from '../engine/photometry.ts'
+import { withSecond } from '../engine/scene.ts'
 import { useApp } from '../state.ts'
 import { type Round, dayLine, naturalNow, outdoorsWith, shadeFrom, survey, useSpot } from './spot.ts'
 import type { Stand } from './trees.ts'
@@ -29,7 +30,7 @@ describe('taking the lights outdoors', () => {
     for (const p of [plan({ minutes: 720, sky: 'overcast' }), plan({ minutes: 720, shade: 'shade' }), plan({ heading: 228 }), plan({ heading: 228, ground: 'grass' })]) {
       const s = { ...outdoorsWith(studio, p), panels: [] }
       const { ambient } = outdoorLight(p, s.camera)
-      const lamps = s.lights.map((l) => buildEmitter(l, s.subject, s.camera))
+      const lamps = s.lights.map((l) => buildEmitter(l, s, s.camera))
       const b = standNew(panelAround(kind, 70, 1), s, ambient, lamps)
       const does = changes({ ...s, panels: [b] }, ambient, lamps).get(b.id)!
       const shadow = does.find((c) => c.part === 'shadow')!.stops
@@ -50,6 +51,18 @@ describe('taking the lights outdoors', () => {
     const p = plan({ minutes: 985 })
     const s = outdoorsWith(buildRecipe(id), p)
     expect(Math.abs(over(readSet(s, outdoorLight(p, s.camera).ambient).total, s))).toBeLessThan(0.2)
+  })
+  it('exposes for the brighter of two faces, whichever that is', () => {
+    const two = withSecond(studio, personBeside(studio))
+    const p = plan({ heading: 330 })
+    for (const pair of [two, { ...two, subject: two.second!, second: two.subject }]) {
+      const s = outdoorsWith(pair, p)
+      const r = readSet(s, outdoorLight(p, s.camera).ambient)
+      expect(r.gap).not.toBeCloseTo(0, 1)
+      expect(Math.abs(over(brighter(r).total, s))).toBeLessThan(0.12)
+      const day = naturalNow(pair, p)
+      expect(Math.abs(over(brighter(day.reading).total, day.scene))).toBeLessThan(0.2)
+    }
   })
   it('leaves the settings alone at midnight', () => {
     const s = outdoorsWith(studio, plan({ minutes: 0 }))

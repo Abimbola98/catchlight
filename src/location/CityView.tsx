@@ -1,6 +1,6 @@
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { planMoment } from '../engine/outdoors.ts'
-import { type CameraRig, frameTangents } from '../engine/scene.ts'
+import { type CameraRig, frameTangents, middle } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { useApp } from '../state.ts'
 import { Length, Num, Popover, Segmented } from '../ui/bits.tsx'
@@ -22,6 +22,7 @@ export default function CityView({ day }: { day: DayLine }) {
   const edit = useApp((s) => s.edit)
   const camera = useApp((s) => s.scene.camera)
   const subject = useApp((s) => s.scene.subject)
+  const second = useApp((s) => s.scene.second)
   const box = useRef<HTMLDivElement>(null)
   const city = useRef<City | null>(null)
   const [state, setState] = useState<CityState | null>(null)
@@ -76,8 +77,8 @@ export default function CityView({ day }: { day: DayLine }) {
 
   useEffect(() => setChoice(null), [plan.lat, plan.lon])
   useEffect(() => {
-    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, subject, mode, onTop, bare: day.bare, hill })
-  }, [plan, sun, day, camera, subject, mode, onTop, hill])
+    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, who: { subject, second }, mode, onTop, bare: day.bare, hill })
+  }, [plan, sun, day, camera, subject, second, mode, onTop, hill])
 
   const drag = useRef<{ x: number; heading: number } | null>(null)
   const swing = (e: PointerEvent) => {
@@ -95,7 +96,8 @@ export default function CityView({ day }: { day: DayLine }) {
     keepKey(k)
     setKey(k)
   }
-  const away = Math.hypot(camera.x - subject.x, camera.z - subject.z)
+  const mid = middle({ subject, second })
+  const away = Math.hypot(camera.x - mid.x, camera.z - mid.z)
   const frame = finder(frameTangents(camera), size[0], size[1])
   const refused = state?.phase === 'refused'
   const showing = !asking && !refused
@@ -118,7 +120,7 @@ export default function CityView({ day }: { day: DayLine }) {
               <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => set({ focal }, 'focal')} />
               <Length
                 label="Distance" value={away} min={0.35} max={20}
-                onChange={(v) => { const a = Math.atan2(camera.x - subject.x, camera.z - subject.z); set({ x: subject.x + Math.sin(a) * v, z: subject.z + Math.cos(a) * v }, 'away') }}
+                onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); set({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
               />
             </>
           ) : <button type="button" className="btn small" onClick={() => city.current?.home()}>Reset view</button>}

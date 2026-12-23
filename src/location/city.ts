@@ -1,6 +1,7 @@
 /**
- * The place in 3D with the chosen sun on it: your subject, your camera, the sun's path, and a city to stand in.
+ * The place in 3D with the chosen sun on it: your people, your camera, the sun's path, and a city to stand in.
  * World axes run x west, y up, z north, in metres, with the pin on the ground at the origin.
+ * The pin marks the subject, wherever they stand in the set. Two people stand either side of it.
  */
 
 import {
@@ -10,7 +11,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { type SkyKind, daylight, skyModel } from '../engine/atmosphere.ts'
 import { type RGB, xyToRgb } from '../engine/color.ts'
-import { type CameraRig, type Subject, cameraFrame, frameTangents } from '../engine/scene.ts'
+import { type CameraRig, type People, cameraFrame, frameTangents, middle, people } from '../engine/scene.ts'
 import { RAD, type Vec3, clamp } from '../engine/vec.ts'
 import { type FigureData, type Hair, loadFigure, standIn } from '../render/figure.ts'
 import { MeshBuilder, addCamera } from '../render/gearMesh.ts'
@@ -40,7 +41,7 @@ export interface CityShot {
   sky: SkyKind
   path: { minutes: number; altitude: number; azimuth: number }[]
   camera: CameraRig
-  subject: Subject
+  who: People
   mode: CityMode
   /** stand on the top surface at the pin, or on the ground next to it */
   onTop: boolean
@@ -102,7 +103,7 @@ export class City {
 
   private shot: CityShot | null = null
   private figure: FigureData | null = null
-  private wearing = ''
+  private wearing: string[] = []
   private raf = 0
   private stale = true
   private looking = true
@@ -163,7 +164,7 @@ export class City {
     this.marks.remove()
   }
 
-  /** Swaps the city underfoot. The person, the camera, the sun and the view stay as they are. */
+  /** Swaps the city underfoot. The people, the camera, the sun and the view stay as they are. */
   use(ground: Ground) {
     const old = this.ground
     if (old === ground) return
@@ -276,26 +277,38 @@ export class City {
   }
 
   private dress(s: CityShot) {
-    place(this.people, [0, 0, 0])
-    this.people.rotation.y = s.subject.yaw * RAD
-    this.people.scale.setScalar(s.subject.tall / 1.75)
-    const outfit = `${s.subject.hair},${s.subject.headYaw},${s.subject.headPitch}`
-    if (this.figure && outfit !== this.wearing) {
-      this.wearing = outfit
-      const f = standIn(this.figure, s.subject.hair as Hair, s.subject.headYaw, s.subject.headPitch)
+    const mid = middle(s.who)
+    const cast = people(s.who)
+    const bodies = this.people.children as Group[]
+    while (bodies.length < cast.length) this.people.add(new Group())
+    while (bodies.length > cast.length) {
+      const gone = bodies[bodies.length - 1]
+      this.clear(gone)
+      this.people.remove(gone)
+      this.wearing.length = bodies.length
+    }
+    cast.forEach((p, i) => {
+      const body = bodies[i]
+      place(body, [p.x - mid.x, 0, p.z - mid.z])
+      body.rotation.y = p.yaw * RAD
+      body.scale.setScalar(p.tall / 1.75)
+      const outfit = `${p.hair},${p.headYaw},${p.headPitch}`
+      if (!this.figure || outfit === this.wearing[i]) return
+      this.wearing[i] = outfit
+      const f = standIn(this.figure, p.hair as Hair, p.headYaw, p.headPitch)
       const g = new BufferGeometry()
       g.setAttribute('position', new BufferAttribute(f.pos, 3))
       g.setAttribute('normal', new BufferAttribute(f.nrm, 3))
       g.setIndex(new BufferAttribute(f.idx, 1))
-      this.clear(this.people)
-      const body = new Mesh(g, new MeshLambertMaterial({ color: 0xc4c0b8, side: DoubleSide }))
-      body.castShadow = body.receiveShadow = true
-      this.people.add(body)
-    }
+      this.clear(body)
+      const skin = new Mesh(g, new MeshLambertMaterial({ color: 0xc4c0b8, side: DoubleSide }))
+      skin.castShadow = skin.receiveShadow = true
+      body.add(skin)
+    })
 
     this.clear(this.rig)
     if (s.mode === 'lens') return
-    const c = cameraFrame(s.camera, s.subject)
+    const c = cameraFrame(s.camera, mid)
     const b = new MeshBuilder()
     addCamera(b, c.pos, c.fwd, s.camera.focal)
     const soup = b.soup()
@@ -305,13 +318,12 @@ export class City {
     const tripod = new Mesh(g, new MeshLambertMaterial({ color: 0x2b2b2d }))
     tripod.castShadow = true
     const [tx, ty] = frameTangents(s.camera)
-    const far = Math.hypot(c.pos[0] - s.subject.x, c.pos[2] - s.subject.z)
+    const far = Math.hypot(c.pos[0] - mid.x, c.pos[2] - mid.z)
     const corner = (x: number, y: number): Vec3 => [0, 1, 2].map((a) => c.pos[a] + (c.fwd[a] + c.right[a] * x * tx + c.up[a] * y * ty) * far) as Vec3
     const q = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)]
     const frame = new LineSegments(line(q.flatMap((p, i) => [c.pos, p, p, q[(i + 1) % 4]])), new LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4, fog: false }))
     this.rig.add(tripod, frame)
-    // The pin marks the subject, wherever they stand in the set
-    place(this.rig, [-s.subject.x, 0, -s.subject.z])
+    place(this.rig, [-mid.x, 0, -mid.z])
   }
 
   private daylight(s: CityShot) {
@@ -403,10 +415,11 @@ export class City {
   private aim(s: CityShot) {
     this.orbit.enabled = s.mode === 'round'
     if (s.mode === 'lens') {
-      const c = cameraFrame(s.camera, s.subject)
+      const mid = middle(s.who)
+      const c = cameraFrame(s.camera, mid)
       const a = this.set.rotation.y
       const out = (v: Vec3): Vec3 => [v[0] * Math.cos(a) + v[2] * Math.sin(a), v[1], -v[0] * Math.sin(a) + v[2] * Math.cos(a)]
-      const p = out([c.pos[0] - s.subject.x, c.pos[1], c.pos[2] - s.subject.z])
+      const p = out([c.pos[0] - mid.x, c.pos[1], c.pos[2] - mid.z])
       // On a slope or steps the photographer stands higher or lower than the subject
       const under = this.settled ? this.column(p[0], p[2]).reduce((best, y) => (Math.abs(y) < Math.abs(best) ? y : best), Infinity) : 0
       if (Math.abs(under) < 2.5) p[1] += under

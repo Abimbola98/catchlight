@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react'
 import { type SkyKind, daylight } from '../engine/atmosphere.ts'
 import { type OutdoorPlan, planMoment, sunKind } from '../engine/outdoors.ts'
+import { people } from '../engine/scene.ts'
 import { compass, formatClock, localDate, sunPosition } from '../engine/sun.ts'
 import { RAD } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
@@ -88,7 +89,7 @@ function sunHere({ by, sun }: NonNullable<OutdoorPlan['mapShade']>, hill: string
 
 export function PlacePanel({ day }: { day: DayLine }) {
   const { plan, setPlan, units } = useApp()
-  const tall = useApp((s) => s.scene.subject.tall)
+  const tall = useApp((s) => Math.max(...people(s.scene).map((p) => p.tall)))
   const spot = useSpot()
   const [cloud, setCloud] = useState('')
   const sun = sunPosition(planMoment(plan), plan)

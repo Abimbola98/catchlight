@@ -11,11 +11,11 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
 - Look at the result in a browser, on both Set and Location, and at phone width (390 px). A copy on this computer has a mark in the top bar that the live site does not. `VERCEL_ENV=production npm run dev` shows the bar as the live site has it, and `VERCEL_ENV=preview npm run dev` as a test link does.
 - The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks. That sign-in is also all that guards their saved sets, at `/api/sync`.
-- Write for a photographer in plain words. The subject is "they".
+- Write for a photographer in plain words. The subject is "they", and two of them are "Person 1" and "Person 2".
 
 ## Where things are
 
-- `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, exposure, sun and sky. `boards.ts` finds places for reflectors and flags, and works out what each one changes.
+- `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, the shape of a person that shades the other (`body.ts`), exposure, sun and sky. `boards.ts` finds places for reflectors and flags, and works out what each one changes.
 - `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
 - `src/location`: the outdoor side. Map, day strip, 3D place, Google's city. What hides the sun is in `buildings.ts`, `land.ts` and `trees.ts`, put together for the pin in `spot.ts`. `counted.ts` says in words what was counted.
@@ -29,6 +29,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 - Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together. The plan's light map (`src/studio/field.ts`) does them too. Outdoors the meter uses the shader's own sky and ground, through `Ambient` in `outdoors.ts`.
 - Readings are light falling on a surface, as a meter gives it. A rim light's shine on the skin shows in the photo only, so compare the two with the rim light off.
+- `body.ts` is fitted to the person in the photo, and `body.test.ts` holds the two together. Fit it again if `figure.bin` changes.
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
 - Shade comes from OpenStreetMap buildings, trees and woods, and from Mapterhorn's land heights. Google's city is only looked at: its terms do not allow working things out from it.
 - Buildings, hills and single trees load and fail one by one, and buildings answer first. A part that did not load is named as missing, never taken for "none here".
@@ -49,6 +50,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
 - The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
+- `scene.subject` is only the first of two people. Go through `people`, `middle` and `faces`, which count the second when there is one. Whose face a light or a reflector is for comes from `aim` and `boardAim`.
 - Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 - The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
@@ -56,7 +58,8 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 ## Known limits
 
-- One standing adult subject, with a turnable head.
+- One or two standing adults, with heads that turn. They cannot sit, touch or hold anything.
+- The numbers leave out light that one person throws on the other. At the edge of one person's shadow they can be about a stop from the photo.
 - Shade knows only mapped trees, and most of their heights are estimated. It ignores hedges and awnings.
 - Shadows of buildings and trees on the map are drawn as if the ground were level. The times at the pin do count the slope.
 - Google's city has only been tested against a stand-in server, never with a real key.

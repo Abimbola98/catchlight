@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { type Change, type Part, changes, jobsFor, mainChange, placeFor, standNew } from './boards.ts'
+import { type Change, type Part, changes, jobsFor, mainChange, partName, partPlace, placeFor, standNew } from './boards.ts'
 import { buildEmitter } from './emitter.ts'
-import { type Ambient, headPoint, panelCard, readSet } from './meter.ts'
-import { PANEL_KINDS, RECIPES, buildRecipe, panelAround } from './presets.ts'
-import { type PanelItem, type SetScene, bouncePose, cameraFrame, frameTangents } from './scene.ts'
+import { type Ambient, glance, panelCard, readSet } from './meter.ts'
+import { PANEL_KINDS, RECIPES, buildRecipe, lightAround, panelAround, personBeside } from './presets.ts'
+import { type PanelItem, type SetScene, type Subject, type Who, WHO, aimPoint, bouncePose, cameraFrame, frameSubject, frameTangents, headPoint, middle, people, withSecond } from './scene.ts'
 import { type Vec3, add, direction, dot, scale, sub } from './vec.ts'
 
-const lit = (s: SetScene) => s.lights.map((l) => buildEmitter(l, s.subject, s.camera))
+const lit = (s: SetScene) => s.lights.map((l) => buildEmitter(l, s, s.camera))
 const put = (s: SetScene, kind: string, ambient: Ambient | null = null) => standNew(panelAround(kind, 70, 1), s, ambient, lit(s))
 const does = (s: SetScene, p: PanelItem, ambient: Ambient | null = null) => changes({ ...s, panels: [...s.panels, p] }, ambient, lit(s)).get(p.id)!
 const by = (list: Change[], part: Part) => list.find((c) => c.part === part)?.stops ?? 0
@@ -15,7 +15,7 @@ const FLAGS = PANEL_KINDS.filter((k) => k.surface === 'black').map((k) => k.kind
 
 /** Is any of the board, or of the stand under it, in the picture? */
 function inPicture(s: SetScene, p: PanelItem): boolean {
-  const { pos, fwd, right, up } = cameraFrame(s.camera, s.subject)
+  const { pos, fwd, right, up } = cameraFrame(s.camera, middle(s))
   const [tx, ty] = frameTangents(s.camera)
   const c = panelCard(p)
   const points: Vec3[] = []
@@ -200,5 +200,129 @@ describe('a board that follows the light', () => {
   })
   it('keeps a V-flat upright', () => {
     expect(shown({ ...s, panels: [{ ...panelAround('vflat-white', 60, 1.1), aim: 'light', pitch: 20 }] }).pitch).toBe(0)
+  })
+})
+
+describe('with two people', () => {
+  /** A starting set with a second person beside the first, or with both moved. */
+  const pair = (id: string, a?: Partial<Subject>, b?: Partial<Subject>): SetScene => {
+    const one = { ...buildRecipe(id), panels: [] }
+    const two = withSecond(one, personBeside(one))
+    if (!a && !b) return two
+    const moved = { ...two, subject: { ...two.subject, ...a }, second: { ...two.second!, ...b } }
+    return { ...moved, camera: frameSubject(moved.camera, moved, 'chest') }
+  }
+  const POSES: [string, Partial<Subject>?, Partial<Subject>?][] = [
+    ['side by side'], ['apart', { x: -0.75 }, { x: 0.75, z: 0 }], ['face to face', { x: -0.3, yaw: 60 }, { x: 0.3, z: 0, yaw: -60 }], ['one behind', { x: 0 }, { x: 0.35, z: -0.6 }],
+  ]
+  /** The most it opens the dark side of this face, or the shadow under the chin. */
+  const helps = (list: Change[], who: Who) => Math.max(...list.filter((c) => c.who === who && c.part !== 'lit' && c.part !== 'clothes').map((c) => c.stops))
+  /** Metres on the floor from someone to the nearest part of a board below the top of their head. */
+  const clear = (p: PanelItem, q: Subject) => {
+    const c = panelCard(p)
+    let least = Infinity
+    for (let u = -1; u <= 1; u += 0.1) {
+      for (let v = -1; v <= 1; v += 0.1) {
+        const [x, y, z] = add(add(c.pos, scale(c.right, u * c.hw)), scale(c.up, v * c.hh))
+        if ((!c.round || u * u + v * v <= 1) && y < q.tall) least = Math.min(least, Math.hypot(x - q.x, z - q.z))
+      }
+    }
+    return least
+  }
+
+  it.each(REFLECTORS)('a new %s looks after both faces when one place does that', (kind) => {
+    for (const id of ['rembrandt', 'split', 'window']) {
+      const s = pair(id)
+      const p = put(s, kind)
+      expect(p, id).toMatchObject({ aim: 'light', onto: 'both' })
+      const list = does(s, p)
+      for (const who of WHO) expect(helps(list, who), `${id}, ${who}`).toBeGreaterThan(0.3)
+      // And it is not much worse for either than a place found for them alone
+      for (const who of WHO) expect(helps(list, who), `${id}, ${who}`).toBeGreaterThan(0.6 * helps(does(s, placeFor('fill', panelAround(kind, 70, 1), s, null, lit(s), who)!), who))
+    }
+  })
+  it('looks after the one it helps more when no place does both', () => {
+    // One light between them, so each has the dark side on the outside
+    const s = pair('hard', { x: -0.75 }, { x: 0.75, z: 0 })
+    const between = { ...s, lights: [lightAround('ad200proii', 'octa-85', 10, 1.4, 2, { aim: 'both' })] }
+    const p = put(between, 'round-white')
+    const other = WHO.find((who) => who !== p.onto)!
+    expect(p.onto).not.toBe('both')
+    expect(helps(does(between, p), p.onto as Who)).toBeGreaterThan(0.3)
+    expect(helps(does(between, p), other)).toBeLessThan(0.3)
+  })
+  it.each(POSES)('never stands in anybody, in the picture or in the light of a face: %s', (_, a, b) => {
+    for (const id of ['rembrandt', 'split', 'window', 'double-rim']) for (const kind of ['vflat-white', 'vflat-black', 'round-silver', 'flag']) {
+      const s = pair(id, a, b)
+      const start = panelAround(kind, 70, 1)
+      const p = standNew(start, s, null, lit(s))
+      // Where nothing helps it goes to one side, which is allowed to show
+      if (p.x === start.x && p.z === start.z) continue
+      const list = does(s, p)
+      const what = `${kind} in ${id}`
+      expect(inPicture(s, p), what).toBe(false)
+      for (const q of people(s)) expect(clear(p, q), what).toBeGreaterThan(0.2)
+      for (const c of list) if (c.part === 'lit' || (p.surface !== 'black' && c.part !== 'backdrop')) expect(c.stops, `${what}, ${partName(c)}`).toBeGreaterThan(-0.13)
+    }
+  })
+  it('gives each of them their own changes, and says whose they are', () => {
+    const s = pair('rembrandt')
+    const list = does(s, put(s, 'round-white'))
+    expect(list.filter((c) => c.part === 'shadow').map((c) => c.who)).toEqual(WHO)
+    expect(list.filter((c) => !c.who).map((c) => c.part)).toEqual(['backdrop'])
+    expect(partPlace({ part: 'shadow', who: 'second' })).toBe('on Person 2’s shadow side')
+    expect(partPlace({ part: 'chin', who: 'subject' })).toBe('under Person 1’s chin')
+    // One person needs no name
+    const alone = buildRecipe('rembrandt')
+    expect(does(alone, put(alone, 'round-white')).every((c) => !('who' in c))).toBe(true)
+    expect(partPlace({ part: 'shadow' })).toBe('on the shadow side')
+    expect(partPlace({ part: 'chin' })).toBe('under the chin')
+  })
+  it('says so first when a reflector stands in the light of the other one', () => {
+    const s = pair('rembrandt')
+    const p = put(s, 'round-silver')
+    expect(mainChange(p, does(s, p))!.stops).toBeGreaterThan(1)
+    // Person 2 steps behind it, where the light no longer gets to them
+    const behind = { ...s, second: { ...s.second!, x: 1.3, z: 0.45 } }
+    const list = does(behind, p)
+    expect(list.some((c) => c.who === 'subject' && c.part === 'shadow' && c.stops > 0.2)).toBe(true)
+    expect(mainChange(p, list)).toMatchObject({ who: 'second', part: 'lit' })
+    expect(mainChange(p, list)!.stops).toBeLessThan(-2)
+  })
+  it('darkens the clothes of whoever it is asked to', () => {
+    const s = pair('hard', { x: -0.45 }, { x: 0.45, z: 0 })
+    for (const who of WHO) {
+      const p = placeFor('clothes', panelAround('flag', 60, 1), s, null, lit(s), who)!
+      expect(does(s, p).find((c) => c.who === who && c.part === 'clothes')!.stops, who).toBeLessThan(-0.5)
+      for (const c of does(s, p)) if (c.part === 'lit') expect(c.stops, `${who}, ${partName(c)}`).toBeGreaterThan(-0.13)
+    }
+  })
+  it('turns to throw the light where it is told', () => {
+    const s = pair('hard', { x: -0.45 }, { x: 0.45, z: 0 })
+    const board = { ...panelAround('round-silver', 60, 1.4, 1.4), aim: 'light' as const }
+    const l = s.lights[0]
+    for (const onto of ['subject', 'both', 'second'] as const) {
+      const [shown] = readSet({ ...s, panels: [{ ...board, onto }] }).boards
+      expect(shown, onto).toMatchObject(bouncePose([board.x, board.height, board.z], [l.x, l.height, l.z], aimPoint(onto, s)!))
+    }
+    // Left out, it is for the first person, as in a set from before there were two
+    expect(readSet({ ...s, panels: [board] }).boards[0].yaw).toBe(readSet({ ...s, panels: [{ ...board, onto: 'subject' }] }).boards[0].yaw)
+  })
+  it('catches the light that falls on the one it is for', () => {
+    // Each has a light of their own
+    const lights = [lightAround('ad200proii', 'snoot', -60, 1.6, 1.8, { id: 'a', aim: 'subject' }), lightAround('ad200proii', 'snoot', 60, 1.6, 1.8, { id: 'b', aim: 'second', power: -4 })]
+    const s = { ...pair('hard', { x: -0.6 }, { x: 0.6, z: 0 }), lights }
+    const all = readSet(s).everyone
+    const from = (onto: Who | 'both') => glance({ ...panelAround('round-silver', 0, 1), aim: 'light', onto }, s, all)?.from.id
+    expect([from('subject'), from('second'), from('both')]).toEqual(['a', 'b', 'a'])
+    const dark = { ...s, lights: lights.map((l) => ({ ...l, on: false })) }
+    expect(glance({ ...panelAround('round-silver', 0, 1), aim: 'light', onto: 'both' }, dark, readSet(dark).everyone)).toBeNull()
+  })
+  it('is quick enough not to be noticed', () => {
+    const s = pair('rembrandt')
+    for (const { kind } of PANEL_KINDS) put(s, kind)
+    const t = performance.now()
+    for (const { kind } of PANEL_KINDS) put(s, kind)
+    expect((performance.now() - t) / PANEL_KINDS.length).toBeLessThan(200)
   })
 })

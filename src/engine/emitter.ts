@@ -6,7 +6,7 @@
 import { type RGB, cctToRgb, luminance, shiftMired } from './color.ts'
 import { type Shape, type Spread, gelById, lightSpec, modifierFor, onAxisIntensity } from './gear.ts'
 import { flashShutterFactor } from './photometry.ts'
-import { type CameraRig, type LightItem, type Subject, lightDirection, lightPos } from './scene.ts'
+import { type CameraRig, type LightItem, type People, lightDirection, lightPos } from './scene.ts'
 import { type Vec3, basis, dot, RAD } from './vec.ts'
 
 export interface Emitter {
@@ -33,11 +33,11 @@ export interface Emitter {
 
 export const RING_INNER = 0.36
 
-export function buildEmitter(l: LightItem, s: Subject, c: CameraRig): Emitter {
+export function buildEmitter(l: LightItem, p: People, c: CameraRig): Emitter {
   const spec = lightSpec(l.specId)
   const mod = modifierFor(spec, l.modifierId)
   const gel = gelById(l.gel)
-  const fwd = lightDirection(l, s)
+  const fwd = lightDirection(l, p)
   const { right, up } = basis(fwd)
   const gridOn = l.grid && mod.grid
   const cct = l.cct ?? spec.cct

@@ -18,7 +18,7 @@ const light = (o: Partial<LightItem>): LightItem => ({
 })
 /** f-stop on axis at a distance, ISO 100 */
 const reading = (o: Partial<LightItem>, metres: number, cam = camera) => {
-  const e = buildEmitter(light({ ...o, x: 0, z: metres, height: 1.6 }), subject, cam)
+  const e = buildEmitter(light({ ...o, x: 0, z: metres, height: 1.6 }), { subject }, cam)
   return apertureFor(lightAt(e, [0, 1.6, 0], 32).direct, 100)
 }
 const stopsApart = (a: number, b: number) => 2 * Math.log2(a / b)
@@ -79,7 +79,7 @@ describe('the catalogue', () => {
   it('LEDs match their published lux at 1 m', () => {
     const spec = lightSpec('200ds')
     expect(onAxisIntensity(spec, modifierFor(spec, 'reflector'))).toBe(55800)
-    const e = buildEmitter(light({ specId: '200ds', modifierId: 'reflector', z: 4 }), subject, { ...camera, shutter: 1 / 100 })
+    const e = buildEmitter(light({ specId: '200ds', modifierId: 'reflector', z: 4 }), { subject }, { ...camera, shutter: 1 / 100 })
     expect(lightAt(e, [0, 1.6, 0], 32).direct).toBeCloseTo(55800 / 100 / 16, 0)
   })
 })
@@ -87,7 +87,7 @@ describe('the catalogue', () => {
 describe('sampling', () => {
   it('stays on the emitter and averages to 1 across the face', () => {
     for (const shape of ['rect', 'octa', 'round', 'ring'] as const) {
-      const e = { ...buildEmitter(light({}), subject, camera), shape, edge: 0.4 }
+      const e = { ...buildEmitter(light({}), { subject }, camera), shape, edge: 0.4 }
       let sum = 0
       const n = 20000
       for (let i = 0; i < n; i++) {

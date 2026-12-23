@@ -1,10 +1,10 @@
 /** Draws the shot card: one tall picture on white, so that it prints well and can be read in the sun. */
 
 import { modifierFor, lightSpec } from '../engine/gear.ts'
-import { panelCard } from '../engine/meter.ts'
+import { faces, metered, panelCard } from '../engine/meter.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
-import { formatPower } from '../engine/photometry.ts'
-import { type CameraRig, cameraFrame, frameTangents, isUp } from '../engine/scene.ts'
+import { formatAperture, formatPower } from '../engine/photometry.ts'
+import { type CameraRig, aimPoint, cameraFrame, frameTangents, isUp, middle, people, standpoint } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
 import { PAPER, type Shape, metreAt, paintPlan, toMercator } from '../location/buildings.ts'
@@ -12,10 +12,10 @@ import { type Throwers, paintShade, paintTrees } from '../location/shade.ts'
 import { clock } from '../location/spot.ts'
 import { isBare } from '../location/trees.ts'
 import type { Units } from '../state.ts'
-import { type Now, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull } from '../studio/silhouette.ts'
+import { type Now, readLight, tagColor } from '../studio/reading.ts'
+import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
-import type { CardText, Cell } from './facts.ts'
+import type { CardItem, CardText, Cell } from './facts.ts'
 
 const W = 1500
 const M = 72
@@ -154,13 +154,15 @@ function sunMark(g: G, x: number, y: number, r: number) {
 }
 
 /** The set from above, camera at the bottom, on a floor of one-metre squares. */
-function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, units: Units) {
+function setPlan(g: G, b: Box, now: Now, units: Units) {
+  const { scene: s, emitters, reading, outdoors } = now
   const v = around(s, b.w, b.h)
   const X = (x: number) => b.x + b.w / 2 + (x - v.cx) * v.k
   const Y = (z: number) => b.y + b.h / 2 + (z - v.cz) * v.k
   const P = (p: Vec3): P2 => [X(p[0]), Y(p[2])]
-  const { subject, camera, backdrop } = s
-  const them: P2 = [X(subject.x), Y(subject.z)]
+  const { camera, backdrop } = s
+  const mid = middle(s)
+  const them: P2 = [X(mid.x), Y(mid.z)]
   g.fillStyle = FLOOR
   g.fillRect(b.x, b.y, b.w, b.h)
   const half = [b.w / v.k / 2, b.h / v.k / 2]
@@ -179,7 +181,7 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
   }
 
   // What the lens sees
-  const frame = cameraFrame(camera, subject)
+  const frame = cameraFrame(camera, mid)
   const turn = Math.atan2(frame.fwd[0], frame.fwd[2])
   const wide = Math.atan(frameTangents(camera)[0])
   const eye = P(frame.pos)
@@ -187,18 +189,23 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
   shape(g, [eye, ray(-wide), ray(wide)], '#0000000a')
   for (const a of [-wide, wide]) line(g, eye, ray(a), '#0004', 1.5, [8, 7])
 
+  let sun: P2 | null = null
   if (outdoors && outdoors.altitude > 0 && !outdoors.shaded && outdoors.light.sunLux > 500) {
     const flat = Math.hypot(outdoors.sunDir[0], outdoors.sunDir[2]) || 1
     const [ux, uy] = [outdoors.sunDir[0] / flat, outdoors.sunDir[2] / flat]
     const room = Math.min(...[((ux > 0 ? b.x + b.w - 46 : b.x + 46) - them[0]) / ux, ((uy > 0 ? b.y + b.h - 70 : b.y + 46) - them[1]) / uy].filter((q) => q > 0 && Number.isFinite(q)))
     const at: P2 = [them[0] + ux * room, them[1] + uy * room]
+    sun = at
     line(g, at, them, SUN, 4, [14, 9])
     sunMark(g, ...at, 19)
     pill(g, `${Math.round(outdoors.altitude)}° up`, at[0], at[1] + 44, b)
   }
 
-  const lit = s.lights.flatMap((l, i) => (l.on ? [{ l, e: emitters[i], r: reading.lights[i], mod: modifierFor(lightSpec(l.specId), l.modifierId) }] : []))
-  for (const { l, e } of lit) if (l.aim === 'subject') line(g, P(e.pos), them, '#0006', 2, [3, 7])
+  const lit = s.lights.flatMap((l, i) => (l.on ? [{ l, e: emitters[i], r: readLight(now, i), mod: modifierFor(lightSpec(l.specId), l.modifierId) }] : []))
+  for (const { l, e } of lit) {
+    const goal = aimPoint(l.aim, s)
+    if (goal) line(g, P(e.pos), P(goal), '#0006', 2, [3, 7])
+  }
   line(g, eye, them, '#0004', 1.5)
 
   for (const p of s.panels.filter(isUp)) {
@@ -207,25 +214,27 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
     shape(g, outline, { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
   }
 
-  const k = (subject.tall / 1.75) * v.k
-  const body = (yaw: number, draw: () => void) => {
-    g.save()
-    g.translate(...them)
-    g.rotate(-yaw * RAD)
-    g.scale(k, k)
-    g.strokeStyle = '#000a'
-    g.lineWidth = 0.012
-    draw()
-    g.restore()
-  }
   const solid = (d: Path2D, fill: string) => { g.fillStyle = fill; g.fill(d); g.stroke(d) }
-  body(subject.yaw, () => solid(new Path2D(SHOULDERS), subject.top))
-  body(subject.yaw + subject.headYaw, () => {
-    const head = new Path2D()
-    head.ellipse(0, 0.012, 0.077, 0.1, 0, 0, 7)
-    solid(new Path2D(NOSE), '#c9a288')
-    solid(head, '#c9a288')
-  })
+  for (const p of people(s)) {
+    const k = (p.tall / 1.75) * v.k
+    const body = (yaw: number, draw: () => void) => {
+      g.save()
+      g.translate(X(p.x), Y(p.z))
+      g.rotate(-yaw * RAD)
+      g.scale(k, k)
+      g.strokeStyle = '#000a'
+      g.lineWidth = 0.012
+      draw()
+      g.restore()
+    }
+    body(p.yaw, () => solid(new Path2D(SHOULDERS), p.top))
+    body(p.yaw + p.headYaw, () => {
+      const head = new Path2D()
+      head.ellipse(0, 0.012, 0.077, 0.1, 0, 0, 7)
+      solid(new Path2D(NOSE), '#c9a288')
+      solid(head, '#c9a288')
+    })
+  }
 
   for (const { l, e, mod } of lit) {
     const gear = gearPoints(e, mod)
@@ -236,15 +245,28 @@ function setPlan(g: G, b: Box, { scene: s, emitters, reading, outdoors }: Now, u
   cameraMark(g, ...eye, -turn, Math.max(2, v.k / 75))
 
   // Labels last, so that nothing covers them
-  const mid = (a: P2, c: P2, t: number): P2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t]
-  pill(g, formatLength(Math.hypot(camera.x - subject.x, camera.z - subject.z), units), ...mid(them, eye, 0.62), b)
-  for (const { l, e, r, mod } of lit) {
-    const out = Math.atan2(l.x - subject.x, l.z - subject.z)
+  const along = (a: P2, c: P2, t: number): P2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t]
+  pill(g, formatLength(Math.hypot(camera.x - mid.x, camera.z - mid.z), units), ...along(them, eye, 0.62), b)
+  const tags = lit.map(({ l, e, mod }): P2 => {
+    const from = standpoint(l.aim, s)
+    const out = Math.atan2(l.x - from.x, l.z - from.z)
     const back = (0.27 + mod.depth) * v.k + 14
     const at = P(e.pos)
-    if (Math.hypot(at[0] - them[0], at[1] - them[1]) > 100) pill(g, formatLength(r.distance, units), ...mid(them, at, 0.56), b)
-    pill(g, formatPower(l.power), at[0] + Math.sin(out) * back, at[1] + Math.cos(out) * back, b, { tag: l.tag, color: tagColor(l.tag) })
-  }
+    return [at[0] + Math.sin(out) * back, at[1] + Math.cos(out) * back]
+  })
+  const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.filter(isUp).map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
+  const pair = s.second ? people(s).map((p): P2 => [X(p.x), Y(p.z)]) : []
+  const named = pair.map((q, i) => labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28))
+  lit.forEach(({ l, e, r }, i) => {
+    const at = P(e.pos)
+    const goal = P(r.from)
+    if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) > 100) pill(g, formatLength(r.distance, units), ...noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45), b)
+    pill(g, formatPower(l.power), ...tags[i], b, { tag: l.tag, color: tagColor(l.tag) })
+  })
+  named.forEach((q, i) => {
+    const { total } = faces(reading)[i]
+    pill(g, total > 0 ? formatAperture(metered(total, camera)) : 'no light', ...q, b, { tag: `${i + 1}`, color: '#dcdcd7' })
+  })
   say(g, 'Each square is 1 m', b.x + 16, b.y + b.h - 16, text(20), SOFT)
 }
 
@@ -332,7 +354,7 @@ function row(g: G, cells: Cell[], x: number, y: number, w: number, px: number) {
 const rule = (g: G, y: number) => { g.fillStyle = RULE; g.fillRect(M, y, IN, 2) }
 
 export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | null, picture: CanvasImageSource | null, units: Units): HTMLCanvasElement {
-  const c = Object.assign(document.createElement('canvas'), { width: W, height: 1700 + t.items.length * 190 + 900 })
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: 1700 + (t.people.length + t.items.length) * 190 + 900 })
   const g = c.getContext('2d')!
   g.fillStyle = '#fff'
   g.fillRect(0, 0, c.width, c.height)
@@ -359,7 +381,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   y += 96
 
   const names = 500
-  for (const i of t.items) {
+  const entry = (i: CardItem) => {
     rule(g, y)
     y += 24
     if (i.tag) disc(g, i.tag, i.color, M + 25, y + 32, 25, 32)
@@ -374,9 +396,12 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     }
     say(g, i.name, M + 72, y + 26, text(31, 600), INK, names - 90)
     const under = wrap(g, i.detail, M + 72, y + 36, 25, names - 90)
-    row(g, i.cells, M + names, y - 4, IN - names, 34)
+    // With two people there is a reading for each, which takes one more column
+    row(g, i.cells, M + names, y - 4, IN - names, i.cells.length > 5 ? 30 : 34)
     y = Math.max(y + 84, under + 14)
   }
+  t.people.forEach(entry)
+  t.items.forEach(entry)
 
   if (t.place) {
     rule(g, y)
