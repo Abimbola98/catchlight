@@ -141,7 +141,6 @@ export function GearList() {
             </ul>
           )}
         </Popover>
-        {!two && <button type="button" className="btn" title="Put a second person on the set" onClick={addPerson}>Add person</button>}
       </div>
       <ul className="gear-list">
         {scene.lights.map((l, i) => {
@@ -182,7 +181,9 @@ export function GearList() {
                 <i className="swatch" style={{ background: p.top }} /><span className="gear-name">{two ? NAMES[who] : 'Subject'}</span>
                 {two && <span className="gear-read" title="A meter held at this face, with every light on">{total > 0 ? formatAperture(metered(total, c)) : 'no light'}</span>}
               </button>
-              {two && <button type="button" className="icon" aria-label={`Take ${NAMES[who]} off the set`} title={`Take ${NAMES[who]} off the set`} onClick={() => removePerson(who)}>×</button>}
+              {two
+                ? <button type="button" className="icon" aria-label={`Take ${NAMES[who]} off the set`} title={`Take ${NAMES[who]} off the set`} onClick={() => removePerson(who)}>×</button>
+                : <button type="button" className="btn small" title="Put a second person on the set" onClick={addPerson}>Add person</button>}
             </li>
           )
         })}
