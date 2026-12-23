@@ -45,7 +45,20 @@ export interface PanelItem {
   height: number
   yaw: number
   pitch: number
+  /** 'light' keeps turning a reflector so that it throws the main light on to the face; otherwise it holds yaw and pitch */
+  aim?: 'light' | 'free'
+  /** whose face that is, with two people on set, or 'both' for halfway between them. Left out, it is the first person's. */
+  onto?: Who | 'both'
+  /** false while it is taken off the set. Boards had no switch at first, so nothing here means it is up. */
+  on?: boolean
 }
+
+export const isUp = (p: PanelItem) => p.on !== false
+/** V-flats stand on the floor, so they turn but do not tilt. Everything else is held by a stand. */
+export const standsAlone = (p: PanelItem) => p.kind.startsWith('vflat')
+
+/** What a board follows: whose face it throws light on, or 'free' when it stays as it is. */
+export const boardAim = (p: PanelItem, { second }: People): LightItem['aim'] => (p.aim !== 'light' || p.surface === 'black' ? 'free' : (second && p.onto) || 'subject')
 
 /** The two places for a person on set. The first is always filled. */
 export type Who = 'subject' | 'second'
@@ -267,12 +280,13 @@ function reframe(next: SetScene, was: SetScene): SetScene {
 /** The same set with a second person on it. The camera steps back to take in both. */
 export const withSecond = (s: SetScene, second: Subject): SetScene => reframe({ ...s, second }, s)
 
-/** The same set after one of two people has left. Whoever stays is the first person, and lights that followed a face follow theirs. */
+/** The same set after one of two people has left. Whoever stays is the first person, and what followed a face follows theirs. */
 export function without(s: SetScene, who: Who): SetScene {
   const { second, ...rest } = s
   if (!second) return s
   const lights = s.lights.map((l): LightItem => (l.aim === 'free' ? l : { ...l, aim: 'subject' }))
-  return reframe({ ...rest, lights, subject: who === 'subject' ? second : s.subject }, s)
+  const panels = s.panels.map(({ onto: _, ...p }): PanelItem => p)
+  return reframe({ ...rest, lights, panels, subject: who === 'subject' ? second : s.subject }, s)
 }
 
 /** How a board has to face so that it throws light from one point to another. */

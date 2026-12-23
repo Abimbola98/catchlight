@@ -1,13 +1,14 @@
 import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { mainChange } from '../engine/boards.ts'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { faces, metered } from '../engine/meter.ts'
-import { formatAperture } from '../engine/photometry.ts'
-import { NAMES, WHO, people, withPerson } from '../engine/scene.ts'
+import { formatAperture, formatStops } from '../engine/photometry.ts'
+import { NAMES, WHO, isUp, people, withPerson } from '../engine/scene.ts'
 import { type Vec3, RAD, add, basis, clamp, dot, scale, sub } from '../engine/vec.ts'
 import type { View } from '../render/assemble.ts'
 import { type Selection, useApp } from '../state.ts'
 import { Toggle } from '../ui/bits.tsx'
-import { readLight, tagColor, useNow } from './reading.ts'
+import { readLight, tagColor, useChanges, useNow } from './reading.ts'
 import { useTracer } from './tracer.ts'
 
 interface Orbit {
@@ -23,6 +24,7 @@ let kept = START
 export function SetView() {
   const now = useNow()
   const { scene, reading, emitters } = now
+  const does = useChanges()
   const selected = useApp((s) => s.selected)
   const select = useApp((s) => s.select)
   const edit = useApp((s) => s.edit)
@@ -149,11 +151,12 @@ export function SetView() {
       {state.phase === 'ready' && scene.panels.map((p) => {
         const at = project([p.x, p.height + p.h / 2 + 0.08, p.z])
         if (!at || at[0] < 0 || at[1] < 0 || at[0] > w || at[1] > h) return null
+        const most = mainChange(p, does.get(p.id))
         return (
           <button
             key={p.id} type="button" className={`pin plain${selected?.kind === 'panel' && selected.id === p.id ? ' on' : ''}`} style={{ left: at[0], top: at[1] }}
             onPointerDown={pick({ kind: 'panel', id: p.id }, [p.x, p.height, p.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
-          >{p.name.split(',')[0]}</button>
+          >{p.name.split(',')[0]} {!isUp(p) ? 'off' : most && <strong>{formatStops(most.stops)}</strong>}</button>
         )
       })}
       {state.phase === 'ready' && scene.second && people(scene).map((s, i) => {

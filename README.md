@@ -29,8 +29,10 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - The curved lines on the plan join places that meter the same.
 - The photo shows what the camera would record. Click it for a spot reading. **Stops** colours every part by its exposure.
 - **Set to f/…** changes a light's power until it meters at your aperture.
+- **Add reflector or flag** stands it where it works, just out of the picture: a reflector where it opens the shadows, a flag where it keeps your light off the backdrop. The list says how many stops each one changes, or that it changes nothing. Its switch takes it off the set, so you can compare.
+- A reflector keeps turning to catch your main light when you move things. **Fixed aim** holds it still, and **Best spot** finds it a new place. A flag has **Move it to darken**, for the backdrop, the clothes or the shadow side.
 - **Add person**, beside the subject, puts a second person on the set, with their own place, direction, height, skin, hair and top. You then see a reading for each face and the difference in stops, and the app says when one of them stands in the other's light. Location shows both, one either side of the pin.
-- With two people, **Points at** aims a light at one of them, or halfway between the two.
+- With two people, **Points at** aims a light at one of them, or halfway between the two. **Throws light on** does the same for a reflector. What a reflector or flag changes is listed for each of them.
 - The set-up menu holds ten starting points and your own saved sets.
 
 ## Location
@@ -38,7 +40,7 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - Search for a place or click the map to put your subject there. Drag the camera round them, and drag the time strip or press play.
 - **Sun on this spot** counts nearby buildings. It does not know about trees, hills or awnings.
 - **3D** shows the place from above or through your lens.
-- **Add my lights** takes that daylight to the set. It puts daylight one stop under your flashes, with the two together on exposure.
+- The photo here shows daylight alone. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
 
 **Shot card**, at the top right, makes one picture with the photo, the plan and every setting.
 
@@ -57,9 +59,10 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 
 - The AD200 figures come from Godox's guide numbers and one published meter test of the original AD200. Lights without a published figure are estimated and can be half a stop out or more. Every light says where its figure comes from under **Match my meter, and flash facts**.
 - Meter a light once, type the f-number into **Match my meter**, and the app corrects that light.
+- What a reflector or flag changes is the light on each part, as a meter held there would read it. A rim light also shines off the skin, so the edge of the face can change less in the photo than the figure says.
 - With two people, the difference between their faces is usually within a quarter of a stop of the photo. It can be about a stop out where the edge of one person's shadow crosses the other's face, or when every light is behind them.
 - Passing your sync speed is assumed to cost 1.5 stops. Change it under **Camera**, **My camera body**.
-- Daylight is a model of a clear, hazy or overcast sky, so take a meter reading before you shoot.
+- Daylight is a model of a clear, hazy or overcast sky, with the light that comes back up off the ground you choose. Take a meter reading before you shoot.
 
 ## What goes over the internet
 

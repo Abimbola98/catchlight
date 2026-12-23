@@ -178,7 +178,8 @@ const tenths = (v: number) => Math.round(v * 10) / 10
 export function outdoorsWith(scene: SetScene, plan: OutdoorPlan): SetScene {
   const { camera: c } = scene
   const lead = faces(readSet(scene)).some((f) => f.lights.some((l) => l.role === 'key' || l.role === 'fill'))
-  const perSecond = brighter(readSet({ ...scene, lights: [], panels: [] }, outdoorLight(plan, { ...c, shutter: 1 }).ambient, [])).total
+  // Softboxes and boards hide some of the sky, so they are there when the daylight is metered
+  const perSecond = Math.max(...faces(readSet({ ...scene, where: 'outdoor' }, outdoorLight(plan, { ...c, shutter: 1 }).ambient)).map((f) => f.ambient))
   const need = (k: CameraRig) => 2 * Math.log2(k.aperture) + k.nd - Math.log2(k.iso)
   const at = (camera: CameraRig, shift: number, tidy = (v: number) => v): SetScene => ({
     ...scene, where: 'outdoor', camera,

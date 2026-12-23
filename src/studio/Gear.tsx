@@ -1,12 +1,14 @@
 import { type FormEvent, type MouseEvent, useMemo, useRef, useState } from 'react'
+import { mainChange, partName } from '../engine/boards.ts'
 import { type LightSpec, allLights, lightSpec, modifierFor } from '../engine/gear.ts'
 import { faces, metered } from '../engine/meter.ts'
 import { formatAperture, formatPower } from '../engine/photometry.ts'
 import { MY_LIGHT, PANEL_KINDS, newId } from '../engine/presets.ts'
-import { NAMES, type SetScene, WHO, people } from '../engine/scene.ts'
+import { NAMES, type SetScene, WHO, isUp, people } from '../engine/scene.ts'
 import { useApp } from '../state.ts'
 import { Popover } from '../ui/bits.tsx'
-import { tagColor, useNow } from './reading.ts'
+import { formatChange } from '../ui/format.ts'
+import { tagColor, useChanges, useNow } from './reading.ts'
 
 /** A bracketed pair takes two heads out of the bag. */
 const heads = (specId: string): [string, number] => (specId === 'ad200proii-pair' ? [MY_LIGHT, 2] : [specId, 1])
@@ -122,6 +124,7 @@ export function AddLight() {
 
 export function GearList() {
   const { scene, reading } = useNow()
+  const does = useChanges()
   const { selected, select, edit, addPanel, addPerson, removePerson, kit } = useApp()
   const used = inUse(scene)
   const over = Object.entries(used).filter(([id, n]) => n > (kit[id] ?? 0))
@@ -167,13 +170,25 @@ export function GearList() {
             </li>
           )
         })}
-        {scene.panels.map((p) => (
-          <li key={p.id} className={is('panel', p.id) ? 'on' : ''}>
-            <button type="button" className="gear-row" aria-pressed={is('panel', p.id)} onClick={() => select({ kind: 'panel', id: p.id })}>
-              <i className={`swatch ${p.surface}`} /><span className="gear-name">{p.name}</span>
-            </button>
-          </li>
-        ))}
+        {scene.panels.map((p) => {
+          const up = isUp(p)
+          const list = does.get(p.id)
+          const most = mainChange(p, list)
+          // "Reflector 110 cm, silver" is too long for one line beside its reading
+          const [, what, which] = /^([^\d,]+),? (.*)$/.exec(p.name) ?? [, p.name, '']
+          return (
+            <li key={p.id} className={`${is('panel', p.id) ? 'on' : ''}${up ? '' : ' dim'}`}>
+              <button type="button" className="gear-row" aria-pressed={is('panel', p.id)} onClick={() => select({ kind: 'panel', id: p.id })}>
+                <i className={`swatch ${p.surface}`} /><span className="gear-name">{what}{which && <small>{which}</small>}</span>
+                {!up ? <span className="gear-read">off</span> : most ? <span className="gear-read">{formatChange(most.stops)}<small>{partName(most)}</small></span> : <span className="gear-read quiet">{list && 'no change'}</span>}
+              </button>
+              <button
+                type="button" className="icon power" role="switch" aria-checked={up} aria-label={p.name} title={up ? 'Take it off the set' : 'Put it back'}
+                onClick={() => edit((s) => ({ ...s, panels: s.panels.map((x) => (x.id === p.id ? { ...x, on: !up } : x)) }))}
+              />
+            </li>
+          )
+        })}
         <li className={is('camera') ? 'on' : ''}>
           <button type="button" className="gear-row" aria-pressed={is('camera')} onClick={() => select({ kind: 'camera' })}>
             <i className="swatch cam" /><span className="gear-name">Camera</span><span className="gear-read quiet">{Math.round(c.focal)} mm</span>

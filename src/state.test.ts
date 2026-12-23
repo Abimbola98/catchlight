@@ -1,7 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { CITIES, isScene, reopen, useApp } from './state.ts'
-import { buildRecipe, personBeside } from './engine/presets.ts'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { changes, mainChange } from './engine/boards.ts'
+import { buildEmitter } from './engine/emitter.ts'
+import { readSet } from './engine/meter.ts'
+import { outdoorLight } from './engine/outdoors.ts'
+import { buildRecipe, panelAround, personBeside } from './engine/presets.ts'
 import { FRAMINGS, frameSubject, middle, withSecond, without } from './engine/scene.ts'
+import { CITIES, isScene, reopen, useApp } from './state.ts'
 import { localDate } from './engine/sun.ts'
 
 const NOW = Date.UTC(2026, 11, 22, 12)
@@ -31,6 +35,11 @@ describe('starting cities', () => {
     expect(Math.abs(lon)).toBeLessThan(180)
   })
 })
+
+const app = useApp.getState
+// Keeping sets is the browser's job, so it does nothing here
+beforeAll(() => { vi.stubGlobal('window', { setTimeout: () => 0 }) })
+afterAll(() => { vi.unstubAllGlobals() })
 
 describe('opening a kept set', () => {
   // As it was written to storage before there could be two people
@@ -66,10 +75,6 @@ describe('opening a kept set', () => {
 })
 
 describe('adding and removing a person', () => {
-  const app = () => useApp.getState()
-  // Nothing to write to here
-  beforeAll(() => { vi.stubGlobal('window', { setTimeout: () => 0 }) })
-  afterAll(() => { vi.unstubAllGlobals() })
   it('adds one more at most, and takes it back in one step', () => {
     app().load(buildRecipe('rembrandt'))
     const before = app().scene
@@ -97,5 +102,72 @@ describe('adding and removing a person', () => {
     app().select({ kind: 'subject' })
     app().removeSelected()
     expect(app().scene.subject).toEqual(stays)
+  })
+})
+
+describe('boards for two people', () => {
+  const two = () => {
+    app().load(buildRecipe('rembrandt'))
+    app().addPerson()
+  }
+  const last = () => app().scene.panels[app().scene.panels.length - 1]
+  it('looks after both, or after the other one when it is mirrored', () => {
+    two()
+    app().addPanel('round-white')
+    expect(last()).toMatchObject({ aim: 'light', onto: 'both' })
+    app().duplicate()
+    expect(last().onto).toBe('both')
+    app().edit((s) => ({ ...s, panels: s.panels.map((p) => ({ ...p, onto: 'second' as const })) }))
+    app().duplicate()
+    expect(last().onto).toBe('subject')
+  })
+  it('follows the face of whoever stays', () => {
+    two()
+    app().addPanel('round-white')
+    app().removePerson('subject')
+    expect('onto' in last()).toBe(false)
+    expect(isScene(JSON.parse(JSON.stringify(app().scene)))).toBe(true)
+  })
+  it('is never put where somebody stands, even when there is nothing for it to do', () => {
+    two()
+    app().edit((s) => ({ ...s, subject: { ...s.subject, x: -0.75 }, second: { ...s.second!, x: 0.75, z: 0 }, lights: s.lights.map((l) => ({ ...l, on: false })) }))
+    for (const kind of ['flag', 'round-silver', 'vflat-black', 'vflat-white']) {
+      app().addPanel(kind)
+      const p = last()
+      for (const s of [app().scene.subject, app().scene.second!]) expect(Math.hypot(p.x - s.x, p.z - s.z), kind).toBeGreaterThan(0.7)
+    }
+  })
+})
+
+describe('reflectors and flags', () => {
+  const does = () => {
+    const { scene, plan } = app()
+    const ambient = scene.where === 'outdoor' ? outdoorLight(plan, scene.camera).ambient : null
+    const p = scene.panels[scene.panels.length - 1]
+    return mainChange(p, changes(scene, ambient, scene.lights.map((l) => buildEmitter(l, scene, scene.camera))).get(p.id))
+  }
+  beforeEach(() => app().load(buildRecipe('rembrandt')))
+
+  it.each([['round-silver', 'shadow', 1], ['vflat-white', 'shadow', 1], ['flag', 'backdrop', -1], ['vflat-black', 'backdrop', -1]])('a new %s does something straight away', (kind, part, way) => {
+    app().addPanel(kind)
+    expect(app().selected).toEqual({ kind: 'panel', id: app().scene.panels[0].id })
+    expect(does()?.part).toBe(part)
+    expect(does()!.stops * way).toBeGreaterThan(0.8)
+    app().undo()
+    expect(app().scene.panels).toEqual([])
+  })
+  it('works outdoors with no lights, too', () => {
+    app().setPlan({ ...plan, sky: 'clear', date: '2027-06-22', minutes: 1080, heading: 275 } as never)
+    app().edit((s) => ({ ...s, where: 'outdoor', lights: [] }))
+    app().addPanel('round-white')
+    expect(does()!.stops).toBeGreaterThan(0.8)
+  })
+  it('opens sets from before boards could follow the light or be switched off, just as they were', () => {
+    const old = { ...buildRecipe('rembrandt'), panels: [panelAround('round-silver', 62, 0.8, 1.35), panelAround('flag', 86, 0.8, 1.35)] }
+    for (const p of old.panels) expect(Object.keys(p)).not.toContain('aim')
+    const file = JSON.parse(JSON.stringify(old))
+    expect(isScene(file)).toBe(true)
+    expect(readSet(file).boards).toEqual(old.panels)
+    expect(readSet(file).panels).toHaveLength(2)
   })
 })

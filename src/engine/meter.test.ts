@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Ambient, crosses, metered, powerFor, readSet, throughBody } from './meter.ts'
+import { type Ambient, crosses, metered, paper, powerFor, readSet, throughBody } from './meter.ts'
 import { RECIPES, buildRecipe, lightAround, panelAround } from './presets.ts'
 import { type LightItem, type PanelItem, type SetScene, headPoint } from './scene.ts'
 import { direction } from './vec.ts'
@@ -26,6 +26,23 @@ describe('meter', () => {
     expect(named(92, 1.7)).toBe('Split')
     expect(named(150, 1.7)).toBe('Rim light')
   })
+  it('says so when the shadows a pattern is named after are filled', () => {
+    const lit = (...lights: [angle: number, power: number][]) =>
+      readSet({ ...s, panels: [], lights: lights.map(([angle, power]) => ({ ...lightAround('ad200proii', 'octa-85', angle, 1.3, 2.1), power })) })
+    expect(lit([-48, -2]).pattern?.detail).not.toMatch(/filled/)
+    const filled = lit([-48, -2], [48, -2.3])
+    expect(filled.ratio).toBeLessThan(0.5)
+    expect(filled.pattern).toEqual({ name: 'Rembrandt', detail: expect.stringMatching(/triangle .* filled/) })
+    // Both sides always match under a light straight in front, so there it says nothing about the shadows
+    const central = lit([0, -2])
+    expect(central.ratio).toBeLessThan(0.5)
+    expect(central.pattern?.detail).not.toMatch(/filled/)
+  })
+  it('still meters the backdrop when a wide lens leaves the paper as a strip in the middle', () => {
+    const wide = { ...s, camera: { ...s.camera, focal: 16, portrait: false } }
+    expect(paper(wide)).toEqual([])
+    expect(readSet(wide).background! / readSet(s).background!).toBeGreaterThan(0.7)
+  })
   it('halving the power takes one stop off', () => {
     const at = (power: number) => readSet({ ...s, lights: [{ ...s.lights[0], power }] }).lights[0].lux
     expect(at(-3) / at(-2)).toBeCloseTo(0.5, 5)
@@ -44,7 +61,7 @@ describe('meter', () => {
   })
   it('a white board fills more than a black one, and a silver one aimed well fills most', () => {
     const lights = [lightAround('ad200proii', 'octa-85', -60, 1.2, 1.9)]
-    const fill = (kind: string) => readSet({ ...s, lights, panels: [panelAround(kind, 60, 0.8, 1.5)] }).panels[0].lux
+    const fill = (kind: string) => readSet({ ...s, lights, panels: [panelAround(kind, 60, 0.8, 1.5, { aim: 'light' })] }).panels[0].lux
     expect(fill('round-white')).toBeGreaterThan(fill('vflat-black') * 8)
     expect(fill('round-silver')).toBeGreaterThan(fill('round-white'))
   })
@@ -84,6 +101,21 @@ describe('sun and gear together', () => {
     const flag: PanelItem = { ...panelAround('flag', 0, 1), x: at[0] + d[0], height: at[1] + d[1], z: at[2] + d[2], yaw: 135, pitch: -14, w: 0.9, h: 0.9 }
     expect(readSet(outside([], [flag]), sun(-45, 14)).sun).toBe(0)
   })
+  it('counts the sun that the ground sends back, and not a sun hidden by their own head', () => {
+    const lux = (yaw: number, ground: number) => readSet(outside([]), { ...sun(yaw, 28), ground }).ambient
+    // Half of what a face sees is ground. Pale paving in full sun is worth more to it than the whole sky.
+    expect(lux(180, 0)).toBeCloseTo(60 / 2, -1)
+    expect(lux(180, 0.4) - lux(180, 0)).toBeGreaterThan(30)
+    expect(lux(0, 0) - lux(180, 0)).toBeGreaterThan(300)
+  })
+  it('sees less sky past a board, and a brighter sky where it is brighter', () => {
+    const grey: Ambient = { sunDir: [0, 1, 0], sun: 0, sky: 60 }
+    const open = readSet(outside([]), grey).ambient
+    const board: PanelItem = { ...panelAround('vflat-black', 30, 0.6) }
+    expect(readSet(outside([], [board]), grey).ambient).toBeLessThan(open * 0.9)
+    // All of it low in front of them, as after sunset
+    expect(readSet(outside([]), { ...grey, glow: (d) => (d[2] > 0 ? 2 : 0) }).ambient).toBeGreaterThan(open * 1.5)
+  })
   it('names the sun as the main light when it is the strongest', () => {
     const r = readSet(outside([]), sun(-48, 30))
     expect(r.key?.id).toBe('sun')
@@ -99,8 +131,8 @@ describe('two people', () => {
   const one = buildRecipe('rembrandt')
   const beside = (x: number, z = 0): SetScene => ({ ...one, second: { ...one.subject, x, z } })
   it('leaves the first reading alone when the second is out of the way', () => {
-    const { second, gap, background, ...first } = readSet(beside(30))
-    const { second: none, gap: noGap, background: _, ...alone } = readSet(one)
+    const { second, gap, background, everyone: _, ...first } = readSet(beside(30))
+    const { second: none, gap: noGap, background: __, everyone: ___, ...alone } = readSet(one)
     expect(first).toEqual(alone)
     expect([none, noGap]).toEqual([null, null])
     expect(second!.total).toBeLessThan(first.total)
@@ -143,15 +175,20 @@ describe('two people', () => {
     expect(both[0]).toBeLessThan(-0.5)
   })
   it('leaves a face in the shadow of the other the sky and what comes off the ground', () => {
-    const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 9 }
+    const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 0.2 }
     const outside = { ...beside(-0.32, 0.4), where: 'outdoor' as const, lights: [], panels: [] }
     const shut = readSet(outside, low)
     expect(shut.sunClear).toBeLessThan(0.01)
-    expect(shut.total).toBeGreaterThan(60 * 0.62 + 8.9)
-    expect(shut.total).toBeLessThan(60 * 0.62 + 9 + 400 * 0.01)
+    // The sun is off the face, but still on the ground in front of them
+    const dull = readSet(outside, { ...low, sun: 0 })
+    expect(shut.total).toBeGreaterThan(dull.total + 4)
+    expect(shut.total).toBeLessThan(dull.total + 400 * 0.2 * direction(-45, 10)[1])
+    // The one in front also hides a little of the sky
+    const alone = readSet({ ...outside, second: undefined }, { ...low, sun: 0 })
+    expect(dull.total / alone.total).toBeGreaterThan(0.8)
+    expect(dull.total / alone.total).toBeLessThan(0.97)
+    // Their own face reads as if they were by themselves
     expect(shut.second!.sunClear).toBe(1)
-    // With the sun on the face the ground is left out, as it is for one person
-    const alone = { ...outside, subject: outside.second!, second: undefined }
-    expect(shut.second!.total).toBe(readSet(alone, { ...low, ground: 0 }).total)
+    expect(shut.second!.total / readSet({ ...outside, subject: outside.second!, second: undefined }, low).total).toBeCloseTo(1, 2)
   })
 })

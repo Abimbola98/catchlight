@@ -136,11 +136,12 @@ export interface LightAt {
   distance: number
 }
 
-/** Light from one emitter arriving at a point, averaged over its whole face. */
-export function lightAt(e: Emitter, p: Vec3, samples = 16, blocked?: (from: Vec3, to: Vec3) => boolean): LightAt {
+/** Light from one emitter arriving at a point, averaged over its whole face. With `n`, on a surface that faces that way. */
+export function lightAt(e: Emitter, p: Vec3, samples = 16, blocked?: (from: Vec3, to: Vec3) => boolean, n?: Vec3): LightAt {
   const to: Vec3 = [e.pos[0] - p[0], e.pos[1] - p[1], e.pos[2] - p[2]]
   const distance = Math.hypot(...to)
   const dir: Vec3 = [to[0] / distance, to[1] / distance, to[2] / distance]
+  const f = n ?? dir
   let sum = 0
   if (e.i0 > 0) {
     for (let i = 0; i < samples; i++) {
@@ -157,7 +158,7 @@ export function lightAt(e: Emitter, p: Vec3, samples = 16, blocked?: (from: Vec3
       if (blocked?.(p, [x, y, z])) continue
       const w = spreadAt(e, [dx / d, dy / d, dz / d]) * faceWeight(e, sx, sy)
       // A broad source close up strikes the meter at a slant; count what actually lands on it.
-      const facing = Math.max(0, -(dx * dir[0] + dy * dir[1] + dz * dir[2]) / d)
+      const facing = Math.max(0, -(dx * f[0] + dy * f[1] + dz * f[2]) / d)
       sum += (w / d2) * facing
     }
     sum /= samples

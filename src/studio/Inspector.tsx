@@ -1,17 +1,18 @@
 import { useState } from 'react'
 import { SKIN } from '../render/assemble.ts'
+import { type Change, type Job, VISIBLE, jobsFor, mainChange, partName, partPlace, placeFor } from '../engine/boards.ts'
 import { type Modifier, GELS, MODIFIERS, allLights, flashDuration, lightSpec, modifierFor } from '../engine/gear.ts'
-import { faceOn, faces, leads, metered, powerFor } from '../engine/meter.ts'
+import { type Face, faceOn, faces, glance, leads, metered, powerFor } from '../engine/meter.ts'
 import { GROUNDS } from '../engine/outdoors.ts'
-import { formatAperture, formatPower } from '../engine/photometry.ts'
-import { type LightItem, NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, bouncePose, headPoint, standpoint, withPerson } from '../engine/scene.ts'
-import { DEG, add, scale, sub, wrap180, yawOf } from '../engine/vec.ts'
+import { formatAperture, formatPower, formatStops } from '../engine/photometry.ts'
+import { type LightItem, NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, boardAim, isUp, standpoint, standsAlone, withPerson } from '../engine/scene.ts'
+import { DEG, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
-import { overUnder, seconds, stopsOf } from '../ui/format.ts'
+import { formatChange, overUnder, seconds, stopsOf } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
-import { inTheWay, tagColor, useNow } from './reading.ts'
+import { inTheWay, tagColor, useChanges, useNow } from './reading.ts'
 
 const byGroup = <T,>(list: T[], key: (t: T) => string) => {
   const m = new Map<string, T[]>()
@@ -163,38 +164,129 @@ function LightPanel({ l }: { l: LightItem }) {
   )
 }
 
+const DARKEN: Record<Exclude<Job, 'fill'>, string> = { backdrop: 'Backdrop', clothes: 'Clothes', shadow: 'Shadow side', face: 'Face' }
+
+/** Why a board stayed where it was. */
+function noPlace({ job, who }: { job: Job; who: Who | 'both' }, p: PanelItem, scene: SetScene, everyone: Face[]): string {
+  const name = scene.second && who !== 'both' ? NAMES[who] : null
+  if (job === 'fill') {
+    if (!glance({ ...p, aim: 'light', onto: who }, scene, everyone)) return name ? `No light reaches ${name}, so there is nothing for it to catch.` : 'There is no light on the set for it to catch.'
+    return scene.second && who === 'both' ? 'Nowhere out of the picture helps both of them. Try it for one.' : 'There is no clear space for it out of the picture.'
+  }
+  const what = job === 'backdrop' || !name ? `the ${partName({ part: job })}` : partName({ part: job, who: who as Who })
+  if (job !== 'shadow') return `Nowhere out of the picture keeps light off ${what}.`
+  return `Nowhere out of the picture makes ${what} darker.${scene.where === 'studio' ? ' A black board helps most in a small, pale room, where light comes back off the walls.' : ''}`
+}
+
 function PanelPanel({ p }: { p: PanelItem }) {
   const { scene, reading, emitters, outdoors } = useNow()
+  const does = useChanges().get(p.id)
   const { edit, duplicate, removeSelected } = useApp()
-  const set = (q: Partial<PanelItem>, key?: string) => edit((s) => ({ ...s, panels: s.panels.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }), key && `${key}:${p.id}`)
+  const two = !!scene.second
+  /** The job that nowhere does, and for whom. */
+  const [stuck, setStuck] = useState<{ job: Job; who: Who | 'both' } | null>(null)
+  const set = (q: Partial<PanelItem>, key?: string) => {
+    setStuck(null)
+    edit((s) => ({ ...s, panels: s.panels.map((x) => (x.id === p.id ? { ...x, ...q } : x)) }), key && `${key}:${p.id}`)
+  }
+  const black = p.surface === 'black'
+  const aim = boardAim(p, scene)
+  const follows = aim !== 'free'
+  const ambient = outdoors?.ambient ?? null
+  const jobs = jobsFor(scene, ambient)
+  const move = (job: Job, who: Who | 'both') => {
+    const to = placeFor(job, p, scene, ambient, emitters, who)
+    if (to) set({ x: to.x, z: to.z, height: to.height, yaw: to.yaw, pitch: to.pitch, aim: to.aim, ...(to.onto && { onto: to.onto }), on: true })
+    else setStuck({ job, who })
+  }
+  const up = isUp(p)
+  const most = mainChange(p, does)
   const each = faces(reading).map((f) => ({ lux: f.panels.find((x) => x.id === p.id)?.lux ?? 0, key: f.key }))
-  const key = reading.key ?? reading.second?.key
-  const from = key?.id === 'sun' && outdoors
-    ? add([p.x, p.height, p.z], scale(outdoors.sunDir, 1000))
-    : emitters.find((e) => e.id === key?.id)?.pos
-  const c = scene.camera
+  const rows = (list: Change[]) => list.map((c) => (
+    <div key={c.part} className={Math.abs(c.stops) < VISIBLE ? 'same' : undefined}><dt>{partName({ part: c.part })}</dt><dd>{Math.abs(c.stops) < 0.05 ? '0' : formatStops(c.stops)}</dd></div>
+  ))
   return (
     <>
-      <header className="insp-head"><i className={`swatch ${p.surface}`} /><h3>{p.name}</h3></header>
-      {p.surface !== 'black' && (
-        <div className="verdict">
-          <p>
-            {each.some((f) => f.lux > 0.01) ? each.map(({ lux, key }, i) => (
-              <span key={WHO[i]} className="line"><strong>{lux > 0.01 ? formatAperture(metered(lux, c)) : 'None'}</strong> of bounce {scene.second ? `on ${NAMES[WHO[i]]}` : 'at the face'}{lux > 0.01 && key && `, ${Math.log2(key.lux / lux).toFixed(1)} stops under the key`}</span>
-            )) : `No light is bouncing to ${scene.second ? 'either face' : 'the face'} from here.`}
-          </p>
-          {from && <button type="button" className="btn small" onClick={() => set(bouncePose([p.x, p.height, p.z], from, aimPoint('both', scene) ?? headPoint(scene.subject)))}>Aim the bounce</button>}
+      <header className="insp-head">
+        <i className={`swatch ${p.surface}`} /><h3>{p.name}</h3>
+        <Toggle label={up ? 'On' : 'Off'} on={up} onChange={(on) => set({ on })} title="Turn it off and on to compare" />
+      </header>
+      <div className="verdict">
+        <p>{!up ? 'It is off the set. Turn it on to compare.' : most ? <><strong>{formatChange(most.stops)}</strong> {partPlace(most)}</> : does && 'It changes nothing you could see from here.'}</p>
+        {!black && <button type="button" className="btn small" onClick={() => move('fill', (two && p.onto) || 'subject')} title="Finds a place out of the picture where it opens the shadows">Best spot</button>}
+      </div>
+      {black && (
+        <div className="field">
+          <span className="label">Move it to darken</span>
+          {two ? (
+            <>
+              {jobs.includes('backdrop') && <div className="jobs"><button type="button" className="btn small" onClick={() => move('backdrop', 'both')}>{DARKEN.backdrop}</button></div>}
+              {WHO.map((who) => (
+                <div key={who} className="jobs" role="group" aria-label={NAMES[who]}>
+                  <h4>{NAMES[who]}</h4>
+                  {jobs.filter((job) => job !== 'backdrop').map((job) => <button key={job} type="button" className="btn small" onClick={() => move(job, who)}>{DARKEN[job as Exclude<Job, 'fill'>]}</button>)}
+                </div>
+              ))}
+            </>
+          ) : <div className="jobs">{jobs.map((job) => <button key={job} type="button" className="btn small" onClick={() => move(job, 'subject')}>{DARKEN[job as Exclude<Job, 'fill'>]}</button>)}</div>}
         </div>
       )}
-      {p.surface === 'black' && <p className="hint">Soaks up bounce and blocks light. Put it between a light and whatever should stay dark.</p>}
-      <Position item={p} scene={scene} onChange={set} />
+      {stuck && <p className="hint warn" role="status">{noPlace(stuck, p, scene, reading.everyone)}</p>}
+      {up && does && (
+        <div className="field">
+          <span className="label">What it changes, in stops</span>
+          {two ? (
+            <div className="does-two">
+              {WHO.map((who) => <div key={who}><h4>{NAMES[who]}</h4><dl className="does">{rows(does.filter((c) => c.who === who))}</dl></div>)}
+              {does.some((c) => !c.who) && <dl className="does">{rows(does.filter((c) => !c.who))}</dl>}
+            </div>
+          ) : <dl className="does">{rows(does)}</dl>}
+        </div>
+      )}
+      <Position item={p} scene={scene} follows={aim} onChange={set} />
+      {!black && (two ? (
+        <div className="aim">
+          <span className="label">Throws light on</span>
+          <Segmented<LightItem['aim']>
+            label="Throws light on" value={aim}
+            options={[{ id: 'subject', name: NAMES.subject }, { id: 'both', name: 'Both', title: 'Halfway between the two faces' }, { id: 'second', name: NAMES.second }, { id: 'free', name: 'Fixed', title: 'Stays as it is when they or the lights move' }]}
+            onChange={(onto) => set(onto === 'free' ? { aim: 'free', yaw: p.yaw, pitch: p.pitch } : { aim: 'light', onto })}
+          />
+        </div>
+      ) : (
+        // A fixed aim starts from wherever it points now
+        <Segmented
+          label="Aim" value={follows ? 'light' : 'free'} options={[{ id: 'light', name: 'Follow the light', title: 'Keeps it turned so that the main light glances on to the face' }, { id: 'free', name: 'Fixed aim' }]}
+          onChange={(aim) => set(aim === 'free' ? { aim, yaw: p.yaw, pitch: p.pitch } : { aim })}
+        />
+      ))}
       <div className="fields two">
-        <Angle label="Turn" value={p.yaw} min={-180} max={180} onChange={(yaw) => set({ yaw }, 'yaw')} />
-        <Angle label="Tilt" value={p.pitch} min={-90} max={90} onChange={(pitch) => set({ pitch }, 'pitch')} />
+        {!follows && <Angle label="Turn" hint="0 faces the camera; positive turns to camera right" value={p.yaw} min={-180} max={180} onChange={(yaw) => set({ yaw }, 'yaw')} />}
+        {!follows && (!standsAlone(p) || p.pitch !== 0) && <Angle label="Tilt" hint="Above or below level" value={p.pitch} min={-90} max={90} onChange={(pitch) => set({ pitch }, 'pitch')} />}
         <Length label="Width" value={p.w} min={0.1} max={6} onChange={(w) => set(p.round ? { w, h: w } : { w }, 'w')} />
         {!p.round && <Length label="Tall" value={p.h} min={0.1} max={4} onChange={(h) => set({ h }, 'h')} />}
       </div>
-      <Segmented label="Surface" value={p.surface} options={[{ id: 'white', name: 'White' }, { id: 'silver', name: 'Silver' }, { id: 'gold', name: 'Gold' }, { id: 'black', name: 'Black' }]} onChange={(surface) => set({ surface, name: p.name.replace(/white|silver|gold|black/i, surface) })} />
+      <Segmented
+        label="Surface" value={p.surface} options={[{ id: 'white', name: 'White' }, { id: 'silver', name: 'Silver' }, { id: 'gold', name: 'Gold' }, { id: 'black', name: 'Black' }]}
+        onChange={(surface) => set({
+          surface, name: p.name.replace(/white|silver|gold|black/i, surface),
+          // Black has nothing to throw, so it stays as it stands. Turned back to a reflecting side, it looks for the light.
+          ...(surface === 'black' ? { aim: 'free', yaw: p.yaw, pitch: p.pitch } : black ? { aim: 'light', ...(two && !p.onto && { onto: 'both' }) } : {}),
+        })}
+      />
+      {up && !black && each.some((f) => f.lux > 0.01) && (
+        <dl className="facts">
+          <dt>Its bounce alone, metered at {two ? 'each face' : 'the face'}</dt>
+          {each.map(({ lux, key }, i) => {
+            const under = key ? Math.log2(lux / key.lux) : 0
+            return (
+              <dd key={WHO[i]}>
+                {two && `${NAMES[WHO[i]]}: `}{lux > 0.01 ? formatAperture(metered(lux, scene.camera)) : 'none'}{lux > 0.01 && key && (Math.abs(under) < 0.15 ? ', level with the main light' : `, ${overUnder(under)} the main light`)}
+              </dd>
+            )
+          })}
+        </dl>
+      )}
       <footer className="insp-foot">
         <button type="button" className="btn small" onClick={duplicate}>Mirror a copy</button>
         <button type="button" className="btn small" onClick={removeSelected}>Remove</button>

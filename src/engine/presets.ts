@@ -1,8 +1,8 @@
 /** Starting set-ups. Positions and ratios are given; power settings are worked out by the meter. */
 
 import { powerFor } from './meter.ts'
-import { type CameraRig, type Framing, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, bouncePose, frameSubject } from './scene.ts'
-import { DEG, wrap180 } from './vec.ts'
+import { type CameraRig, type Framing, type LightItem, type PanelItem, type PanelSurface, type SetScene, type Subject, EYE, frameSubject, isUp } from './scene.ts'
+import { DEG, clamp, direction, wrap180 } from './vec.ts'
 
 let n = 0
 export const newId = () => `${Date.now().toString(36)}${(n++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
@@ -64,7 +64,13 @@ export function panelAround(kind: string, angle: number, away: number, height?: 
 export function personBeside({ subject: s, camera: c, lights, panels }: SetScene): Subject {
   const lens = Math.atan2(c.x - s.x, c.z - s.z)
   const at = (side: number) => ({ x: Math.round((s.x + side * Math.cos(lens)) * 100) / 100, z: Math.round((s.z - side * Math.sin(lens)) * 100) / 100 })
-  const room = (p: { x: number; z: number }) => Math.min(1, ...[...lights, ...panels].map((o) => Math.hypot(o.x - p.x, o.z - p.z)))
+  // Boards can be wide, so what counts is the nearest part of one
+  const things = [...lights.map((l) => ({ ...l, w: 0 })), ...panels.filter(isUp)]
+  const room = (p: { x: number; z: number }) => Math.min(1, ...things.map((o) => {
+    const [ux, , uz] = direction(o.yaw + 90)
+    const along = clamp((p.x - o.x) * ux + (p.z - o.z) * uz, -o.w / 2, o.w / 2)
+    return Math.hypot(p.x - o.x - ux * along, p.z - o.z - uz * along)
+  }))
   const [right, left] = [at(0.62), at(-0.62)]
   return {
     ...s, ...(room(left) > room(right) + 0.1 ? left : right), tall: s.tall > 1.7 ? 1.65 : 1.78,
@@ -97,7 +103,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: 'loop', name: 'Loop and white fill', heads: 1, note: 'One octa, one V-flat to open the shadows.',
-    build: () => ({ lights: [[lightAround(A, 'octa-95', -32, 1.3, 2.1), 0]], panels: [panelAround('vflat-white', 62, 0.95)], backdrop: { color: '#b9b6ae' } }),
+    build: () => ({ lights: [[lightAround(A, 'octa-95', -32, 1.3, 2.1), 0]], panels: [panelAround('vflat-white', 62, 0.95, undefined, { aim: 'light' })], backdrop: { color: '#b9b6ae' } }),
   },
   {
     id: 'clamshell', name: 'Clamshell beauty', heads: 2, note: 'Beauty dish above the lens, soft box below at a stop and a half under.',
@@ -110,7 +116,7 @@ export const RECIPES: Recipe[] = [
     id: 'butterfly', name: 'Butterfly and silver', heads: 1, note: 'Dish straight above the lens with a silver reflector under the chin.',
     build: () => ({
       lights: [[lightAround(A, 'dish-55', 0, 1, 2.35), 0]],
-      panels: [panelAround('round-silver', 0, 0.62, 0.98, bouncePose([0, 0.98, 0.62], [0, 2.35, 1], [0, 1.58, 0.08]))],
+      panels: [panelAround('round-silver', 0, 0.62, 0.98, { aim: 'light' })],
       framing: 'head', backdrop: { color: '#6d6a68' }, camera: { focal: 100 },
     }),
   },
@@ -134,7 +140,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     id: 'window', name: 'Big window look', heads: 1, note: 'A 150 cm octa close and side on, with a white V-flat opposite.',
-    build: () => ({ lights: [[lightAround(A, 'octa-150', -70, 1.25, 1.85), 0.5]], panels: [panelAround('vflat-white', 80, 1.1)], framing: 'half', backdrop: { color: '#c9c3b8' }, camera: { aperture: 4 } }),
+    build: () => ({ lights: [[lightAround(A, 'octa-150', -70, 1.25, 1.85), 0.5]], panels: [panelAround('vflat-white', 80, 1.1, undefined, { aim: 'light' })], framing: 'half', backdrop: { color: '#c9c3b8' }, camera: { aperture: 4 } }),
   },
   {
     id: 'both-heads', name: 'Both heads, one box', heads: 2, note: 'Two AD200s on an AD-B2 bracket in one 120 cm octa: 400 Ws from one soft source.',

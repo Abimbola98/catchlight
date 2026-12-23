@@ -4,14 +4,14 @@ import { modifierFor, lightSpec } from '../engine/gear.ts'
 import { faces, metered, panelCard } from '../engine/meter.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatAperture, formatPower } from '../engine/photometry.ts'
-import { type CameraRig, aimPoint, cameraFrame, frameTangents, middle, people, standpoint } from '../engine/scene.ts'
+import { type CameraRig, aimPoint, cameraFrame, frameTangents, isUp, middle, people, standpoint } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
 import { type Building, PAPER, type Shape, metreAt, paintPlan, toMercator, traceShadows } from '../location/buildings.ts'
 import { clock } from '../location/spot.ts'
 import type { Units } from '../state.ts'
 import { type Now, readLight, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
+import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
 import type { CardItem, CardText, Cell } from './facts.ts'
 
@@ -202,16 +202,10 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   }
   line(g, eye, them, '#0004', 1.5)
 
-  for (const p of s.panels) {
-    const c = panelCard(p)
-    const n = p.round ? 24 : 4
-    const rim = Array.from({ length: n }, (_, i): P2 => {
-      const a = (i / n) * 2 * Math.PI
-      const [u, t] = p.round ? [Math.cos(a), Math.sin(a)] : [[-1, -1], [1, -1], [1, 1], [-1, 1]][i]
-      return [X(c.pos[0] + c.right[0] * u * c.hw + c.up[0] * t * c.hh), Y(c.pos[2] + c.right[2] * u * c.hw + c.up[2] * t * c.hh)]
-    })
-    shape(g, hull(rim), '#222', '#222', 9)
-    shape(g, hull(rim), { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
+  for (const p of s.panels.filter(isUp)) {
+    const outline = boardOutline(panelCard(p), P)
+    shape(g, outline, '#222', '#222', 9)
+    shape(g, outline, { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], { white: '#fff', silver: '#b9bec4', gold: '#d6a548', black: '#222' }[p.surface], 5)
   }
 
   const solid = (d: Path2D, fill: string) => { g.fillStyle = fill; g.fill(d); g.stroke(d) }
@@ -254,7 +248,7 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
     const at = P(e.pos)
     return [at[0] + Math.sin(out) * back, at[1] + Math.cos(out) * back]
   })
-  const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
+  const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.filter(isUp).map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
   const pair = s.second ? people(s).map((p): P2 => [X(p.x), Y(p.z)]) : []
   const named = pair.map((q, i) => labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28))
   lit.forEach(({ l, e, r }, i) => {

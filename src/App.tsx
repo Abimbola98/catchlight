@@ -28,7 +28,7 @@ function SetStage() {
       <div className="stage-view">{stage === 'plan' ? <PlanView /> : stage === 'side' ? <SideView /> : <SetView />}</div>
       <div className="stage-bar">
         <Segmented label="View of the set" value={stage} options={[{ id: 'plan', name: 'Plan' }, { id: 'side', name: 'Side' }, { id: 'set', name: '3D set' }]} onChange={setStage} />
-        <span className="hint">{HINTS[stage]}{outside && stage === 'plan' ? ' The lines measure your lights only, not daylight.' : ''}</span>
+        <span className="hint">{HINTS[stage]}{outside && stage === 'plan' ? ' The lines leave out direct sun and sky.' : ''}</span>
       </div>
     </section>
   )

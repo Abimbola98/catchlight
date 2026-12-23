@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { standNew } from '../engine/boards.ts'
 import { buildEmitter, lightAt } from '../engine/emitter.ts'
-import { panelCard } from '../engine/meter.ts'
+import { bounceAt, bounces, panelCard, standing } from '../engine/meter.ts'
 import { buildRecipe, lightAround, panelAround } from '../engine/presets.ts'
 import { headPoint } from '../engine/scene.ts'
 import { contour, lightField } from './field.ts'
@@ -30,8 +31,34 @@ describe('light map', () => {
     const open = lightField([e], [], [base.subject], headPoint(base.subject)[1], fine)
     expect(at(open, 0, -0.5)).toBe(0)
     expect(at(open, 0, 0.5)).toBeGreaterThan(0)
+    // And behind each of two people
+    const two = lightField([e], [], [base.subject, { ...base.subject, x: 0.5, z: 0.2 }], headPoint(base.subject)[1], fine)
+    expect([at(two, 0, -0.5), at(two, 0.7, -0.45), at(two, 0.25, -0.5) > 0]).toEqual([0, 0, true])
     const flag = panelCard(panelAround('flag', 0, 1, 1.6))
     expect(at(lightField([e], [flag], [base.subject], 1.6, fine), 0, 0.5)).toBe(0)
+  })
+  it.each(['round-white', 'round-silver', 'round-gold', 'vflat-white'])('spreads what a %s throws back as the meter reads it', (kind) => {
+    const lamps = base.lights.map((l) => buildEmitter(l, base, base.camera))
+    const set = standing({ ...base, panels: [standNew(panelAround(kind, 70, 1), base, null, lamps)] }, null, lamps)
+    const y = headPoint(base.subject)[1]
+    const f = lightField([], set.walls.map((w) => w.card), [base.subject], y, { x0: -1.5, z0: -1.5, step: 0.05, nx: 61, nz: 61 }, 5, bounces(set))
+    // Round the face and across from the board. Right up against it neither is exact.
+    for (const [x, z] of [[0, 0.1], [0.1, 0.1], [0, 0.3], [-0.4, 0.3], [-1, 0.5]]) {
+      const want = bounceAt(set, set.boards[0], [x, y, z], null)
+      const got = f.lux[Math.round((z + 1.5) / 0.05) * 61 + Math.round((x + 1.5) / 0.05)]
+      expect(want, `${x}, ${z}`).toBeGreaterThan(1)
+      expect(Math.abs(Math.log2(got / want)), `${x}, ${z}`).toBeLessThan(0.4)
+    }
+  })
+  it('leaves out what a reflector throws at the far side of a second person', () => {
+    const lamps = base.lights.map((l) => buildEmitter(l, base, base.camera))
+    const set = standing({ ...base, panels: [standNew(panelAround('round-white', 70, 1), base, null, lamps)] }, null, lamps)
+    const { x, z } = set.boards[0]
+    const y = headPoint(base.subject)[1]
+    const by = (who: (typeof base.subject)[]) => lightField([], set.walls.map((w) => w.card), who, y, { x0: -1.5, z0: -1.5, step: 0.05, nx: 61, nz: 61 }, 5, bounces(set)).lux
+    // Halfway from the board to the first person, and just past them on the same line
+    const spot = Math.round((-0.3 * z + 1.5) / 0.05) * 61 + Math.round((-0.3 * x + 1.5) / 0.05)
+    expect(by([{ ...base.subject, x: 50 }, { ...base.subject, x: x / 2, z: z / 2 }])[spot] / by([{ ...base.subject, x: 50 }])[spot]).toBeLessThan(0.75)
   })
   it('draws the contour where the level is', () => {
     const l = lightAround('ad200proii', 'bare', 0, 0, 1.6)

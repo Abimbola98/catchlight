@@ -1,10 +1,12 @@
 /** Everything the app remembers: the set, undo history, saved set-ups, the user's kit and the outdoor plan. */
 
 import { type StateCreator, create } from 'zustand'
+import { standNew } from './engine/boards.ts'
+import { buildEmitter } from './engine/emitter.ts'
 import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
-import { type OutdoorPlan } from './engine/outdoors.ts'
+import { type OutdoorPlan, outdoorLight } from './engine/outdoors.ts'
 import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround, personBeside } from './engine/presets.ts'
-import { type LightItem, type PanelItem, type SetScene, type Subject, type Who, middle, withSecond, without } from './engine/scene.ts'
+import { type LightItem, type PanelItem, type SetScene, type Subject, type Who, middle, people, withSecond, without } from './engine/scene.ts'
 import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
 import { wrap180 } from './engine/vec.ts'
 import { type Entries, LONG_AGO, type Stamps, stamped, toEntries } from './sync/entries.ts'
@@ -272,14 +274,17 @@ export const useApp = create<AppState>()(dated((set, get) => ({
     set({ selected: { kind: 'light', id: l.id } })
   },
   addPanel: (kind) => {
-    const { scene, edit } = get()
+    const { scene, plan, edit } = get()
     if (scene.panels.length >= 8) return
-    const at = middle(scene)
     const key = scene.lights.find((l) => l.on)
-    const side = key ? -Math.sign(key.x - at.x || -1) : 1
-    const p = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
-    p.x += at.x
-    p.z += at.z
+    const side = key ? -Math.sign(key.x - middle(scene).x || -1) : 1
+    // Beside whoever is nearer that side, in case there is nowhere better
+    const at = people(scene).reduce((a, b) => (side * (b.x - a.x) > 0 ? b : a))
+    const beside = panelAround(kind, side * (62 + 24 * scene.panels.length), kind.startsWith('vflat') ? 1 : 0.8, kind.startsWith('vflat') ? undefined : 1.35)
+    beside.x += at.x
+    beside.z += at.z
+    const ambient = scene.where === 'outdoor' ? outdoorLight(plan, scene.camera).ambient : null
+    const p = standNew(beside, scene, ambient, scene.lights.map((l) => buildEmitter(l, scene, scene.camera)))
     edit((s) => ({ ...s, panels: [...s.panels, p] }))
     set({ selected: { kind: 'panel', id: p.id } })
   },
@@ -311,6 +316,8 @@ export const useApp = create<AppState>()(dated((set, get) => ({
       const p = scene.panels.find((x) => x.id === selected.id)
       if (!p || scene.panels.length >= 8) return
       const copy: PanelItem = { ...p, id: newId(), x: over(p.x), yaw: wrap180(-p.yaw) }
+      // So does a mirrored reflector
+      if (scene.second && p.aim === 'light' && p.onto !== 'both') copy.onto = p.onto === 'second' ? 'subject' : 'second'
       if (Math.abs(copy.x - p.x) < 0.2) copy.x += 0.6
       edit((s) => ({ ...s, panels: [...s.panels, copy] }))
       set({ selected: { kind: 'panel', id: copy.id } })

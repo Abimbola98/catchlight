@@ -2,7 +2,7 @@
 
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { type FaceReading, faces, leads, metered } from '../engine/meter.ts'
-import { NAMES, WHO, aimPoint, middle, people } from '../engine/scene.ts'
+import { NAMES, WHO, aimPoint, boardAim, isUp, middle, people, standpoint } from '../engine/scene.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
@@ -59,7 +59,6 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
   const { scene, reading, outdoors } = now
   const { camera: c, second } = scene
   const mid = middle(scene)
-  const lens = yawOf(sub([c.x, 0, c.z], [mid.x, 0, mid.z]))
   /** One reading for one person, or one for each of two. */
   const at = (label: string, each: number[], say: (lux: number) => string): Cell[] => (second ? each.map((lux, i) => [`On ${NAMES[WHO[i]]}`, say(lux)]) : [[label, say(each[0])]])
   const flash = scene.lights.some((l) => l.on && lightSpec(l.specId).kind === 'flash')
@@ -87,14 +86,18 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
       ],
     })
   }
-  for (const p of scene.panels) {
+  for (const p of scene.panels.filter(isUp)) {
+    const aim = boardAim(p, scene)
+    const from = standpoint(aim, scene)
+    const whom = aim === 'subject' || aim === 'second' ? NAMES[aim] : 'the middle'
     items.push({
-      tag: '', color: BOARDS[p.surface], name: p.name, detail: `Turned ${Math.round(p.yaw)}°, tilted ${Math.round(p.pitch)}°`,
+      tag: '', color: BOARDS[p.surface], name: p.name,
+      detail: `Turned ${Math.round(p.yaw)}°, tilted ${Math.round(p.pitch)}°${second && aim !== 'free' ? `, throws light ${aim === 'both' ? 'on both' : `on ${whom}`}` : ''}`,
       cells: [
         ['Power', ''],
         ...at('Bounces', faces(reading).map((f) => f.panels.find((x) => x.id === p.id)?.lux ?? 0), (lux) => (p.surface === 'black' || lux < 0.01 ? '–' : formatAperture(metered(lux, c)))),
-        [second ? 'To the middle' : 'To the face', formatLength(len(sub([p.x, p.height, p.z], aimPoint('both', scene)!)), units)],
-        ['From the lens', aside(wrap180(Math.atan2(p.x - mid.x, p.z - mid.z) * DEG - lens))], ['Height', formatLength(p.height, units)],
+        [second ? `To ${whom}` : 'To the face', formatLength(len(sub([p.x, p.height, p.z], aimPoint(aim === 'free' ? 'both' : aim, scene)!)), units)],
+        ['From the lens', aside(wrap180(Math.atan2(p.x - from.x, p.z - from.z) * DEG - yawOf(sub([c.x, 0, c.z], [from.x, 0, from.z]))))], ['Height', formatLength(p.height, units)],
       ],
     })
   }

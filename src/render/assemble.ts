@@ -5,7 +5,7 @@ import { type RGB, hexToLinear, xyToRgb } from '../engine/color.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type Shape, lightSpec, modifierFor, solidAngle } from '../engine/gear.ts'
 import { exposureScale } from '../engine/photometry.ts'
-import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, middle, people } from '../engine/scene.ts'
+import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people, standsAlone } from '../engine/scene.ts'
 import { type Vec3, basis, direction, dot, sub } from '../engine/vec.ts'
 import { MeshBuilder, addCamera, addLight, addPanelStand } from './gearMesh.ts'
 import type { Soup } from './bvh.ts'
@@ -37,7 +37,8 @@ export interface View {
 export interface RenderScene {
   emitters: Emitter[]
   chance: number[]
-  panels: { pos: Vec3; right: Vec3; up: Vec3; hw: number; hh: number; mat: number; round: boolean }[]
+  /** `stand` is the way the stand behind it faces, null for a board that stands by itself */
+  panels: { pos: Vec3; right: Vec3; up: Vec3; hw: number; hh: number; mat: number; round: boolean; stand: Vec3 | null }[]
   back: [number, number, number, number]
   backRun: number
   room: [number, number, number, number]
@@ -104,10 +105,10 @@ export function assemble(s: SetScene, out: OutdoorLight | null): RenderScene {
   return {
     emitters,
     chance: flux.map((f) => (f > 0 ? 0.15 / emitters.length + 0.85 * (f / total) : 0)).map((v, _, a) => v / (a.reduce((x, y) => x + y, 0) || 1)),
-    panels: s.panels.slice(0, MAX_PANELS).map((p) => {
+    panels: s.panels.filter(isUp).slice(0, MAX_PANELS).map((p) => {
       const f = direction(p.yaw, p.pitch)
       const b = basis(f)
-      return { pos: [p.x, p.height, p.z], right: b.right, up: b.up, hw: p.w / 2, hh: p.h / 2, mat: BOARD[p.surface], round: p.round }
+      return { pos: [p.x, p.height, p.z], right: b.right, up: b.up, hw: p.w / 2, hh: p.h / 2, mat: BOARD[p.surface], round: p.round, stand: standsAlone(p) ? null : direction(p.yaw) }
     }),
     back: back ? [0, -s.backdrop.distance, s.backdrop.width / 2, 2.75] : [0, 0, 0, 0],
     backRun: s.backdrop.distance + 1.3,
@@ -157,9 +158,7 @@ export function buildProps(s: SetScene, r: RenderScene, withCamera: boolean): So
     const spec = lightSpec(l.specId)
     addLight(b, r.emitters[i], modifierFor(spec, l.modifierId), spec.kind, spec.power <= 200 && spec.kind === 'flash', boomBase(s, r.emitters[i]))
   })
-  for (const [i, p] of r.panels.entries()) {
-    if (!s.panels[i].kind.startsWith('vflat')) addPanelStand(b, p.pos, direction(s.panels[i].yaw, 0), p.pos[1] - p.hh)
-  }
+  for (const p of r.panels) if (p.stand) addPanelStand(b, p.pos, p.stand, p.pos[1] - p.hh)
   if (withCamera) {
     const f = cameraFrame(s.camera, middle(s))
     addCamera(b, f.pos, f.fwd, s.camera.focal)

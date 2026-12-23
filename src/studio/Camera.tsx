@@ -91,12 +91,12 @@ export function Exposure() {
           </>
         ) : (
           <div>
-            <dt title="Brighter cheek against darker cheek">Ratio</dt>
+            <dt title="Lit side of the face against the shadow side, with the light that comes back off boards, walls and ground">Ratio</dt>
             <dd>{ratio === null || reading.ratio === null ? '–' : <>{reading.ratio < 0.15 ? 'even' : reading.ratio > 6 ? 'over 64:1' : `${ratio.toFixed(ratio < 3 ? 1 : 0)}:1`}<small>{reading.ratio.toFixed(1)} stops</small></>}</dd>
           </div>
         )}
         <div>
-          <dt title={`Light falling on the backdrop behind ${second ? 'them' : 'the head'}, against the camera setting`}>Backdrop</dt>
+          <dt title="Light falling on the backdrop in the picture, against the camera setting">Backdrop</dt>
           <dd>{bg === null ? '–' : <>{bg >= 0 ? '+' : '−'}{Math.abs(bg).toFixed(1)}<small>stops</small></>}</dd>
         </div>
       </dl>

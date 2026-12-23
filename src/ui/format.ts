@@ -1,3 +1,4 @@
+import { formatStops } from '../engine/photometry.ts'
 import type { Units } from '../state.ts'
 
 /** Lengths as people say them on set: 1.35 m, or 4′ 5″. */
@@ -42,5 +43,8 @@ export function overUnder(stops: number): string {
   if (Math.abs(r) < 0.15) return 'spot on'
   return `${stopsOf(r)} ${r > 0 ? 'over' : 'under'}`
 }
+
+/** How far something went up or down: "+1.4 stops". */
+export const formatChange = (stops: number) => `${formatStops(stops)} ${Math.abs(stops) >= 0.95 && Math.abs(stops) < 1.05 ? 'stop' : 'stops'}`
 
 export const seconds = (s: number) => (s >= 0.95 ? `${s.toFixed(1)} s` : s >= 0.095 ? `${s.toFixed(1)} s` : `1/${Math.round(1 / s / (1 / s > 1000 ? 100 : 10)) * (1 / s > 1000 ? 100 : 10)} s`)

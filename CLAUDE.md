@@ -15,7 +15,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 
 ## Where things are
 
-- `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, the shape of a person that shades the other (`body.ts`), exposure, sun and sky.
+- `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, the shape of a person that shades the other (`body.ts`), exposure, sun and sky. `boards.ts` finds places for reflectors and flags, and works out what each one changes.
 - `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
 - `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
@@ -27,7 +27,8 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 ## Rules that keep it honest
 
-- Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together.
+- Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together. The plan's light map (`src/studio/field.ts`) does them too. Outdoors the meter uses the shader's own sky and ground, through `Ambient` in `outdoors.ts`.
+- Readings are light falling on a surface, as a meter gives it. A rim light's shine on the skin shows in the photo only, so compare the two with the rim light off.
 - `body.ts` is fitted to the person in the photo, and `body.test.ts` holds the two together. Fit it again if `figure.bin` changes.
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
 - Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
@@ -39,13 +40,14 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 ## Traps
 
+- A reflector that follows the light keeps an old turn and tilt in the saved set. Read boards from `useNow().scene`, or `readSet().boards`, which have them as they stand. Boards that are switched off stay in the list: leave them out with `isUp`.
 - Shaders have to work in Safari as well as Chrome. Safari painted a black band over the mouth because `pow` was given a negative number. Never swap `smoothstep`'s edges, and square by multiplying. `shaders.test.ts` catches the usual cases.
 - A graphics chip has only so much room per pixel for all the images drawn into at once: 256 bits up to the A10, which means older iPads and Apple's iPhone simulator whichever phone it shows, and 512 from the A11. Past that it refuses the drawing without a word and leaves black. The photo wants 384, so `LAYERS` in `pathtracer.ts` keeps a smaller set that fills the 256 exactly. Look in the simulator before adding an image or a channel.
 - That simulator also cannot compare depths, which real chips can from the A9, so in the 3D place it puts everything near the pin in shade. Judge shade in the Mac's own Safari.
 - `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
 - The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
-- `scene.subject` is only the first of two people. Go through `people`, `middle` and `faces`, which count the second when there is one.
+- `scene.subject` is only the first of two people. Go through `people`, `middle` and `faces`, which count the second when there is one. Whose face a light or a reflector is for comes from `aim` and `boardAim`.
 - Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 - The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
