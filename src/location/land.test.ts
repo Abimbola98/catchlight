@@ -10,8 +10,10 @@ const DEG = 180 / Math.PI
 /** Terrain tiles of a made-up country, from its height at so many metres east and north of the pin. */
 const country = (height: (e: number, n: number) => number, surveyed = true) => async (zoom: number, tx: number, ty: number) => {
   if (zoom > 12 && !surveyed) return null
-  const across = 2 ** zoom
-  return Float32Array.from({ length: 512 * 512 }, (_, i) => height(((tx + ((i % 512) + 0.5) / 512) / across - X) / M, (Y - (ty + (Math.floor(i / 512) + 0.5) / 512) / across) / M))
+  const across = 2 ** zoom * 512
+  const out = new Float32Array(512 * 512)
+  for (let i = 0; i < out.length; i++) out[i] = height(((tx * 512 + (i & 511) + 0.5) / across - X) / M, (Y - (ty * 512 + (i >> 9) + 0.5) / across) / M)
+  return out
 }
 /** A ridge running north, 700 m high, with the near edge of its flat top 4.6 km to the west. */
 const ridge = (e: number) => Math.max(0, Math.min(700, 900 - Math.abs(e + 5000) / 2))
