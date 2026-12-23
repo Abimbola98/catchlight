@@ -60,6 +60,9 @@ export const standsAlone = (p: PanelItem) => p.kind.startsWith('vflat')
 /** What a board follows: whose face it throws light on, or 'free' when it stays as it is. */
 export const boardAim = (p: PanelItem, { second }: People): LightItem['aim'] => (p.aim !== 'light' || p.surface === 'black' ? 'free' : (second && p.onto) || 'subject')
 
+/** What holds a board just as it stands now. One that follows the light may have turned and moved since it was put there. */
+export const asItStands = ({ x, z, height, yaw, pitch }: Pick<PanelItem, 'x' | 'z' | 'height' | 'yaw' | 'pitch'>) => ({ aim: 'free' as const, x, z, height, yaw, pitch })
+
 /** The two places for a person on set. The first is always filled. */
 export type Who = 'subject' | 'second'
 

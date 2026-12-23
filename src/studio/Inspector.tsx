@@ -5,11 +5,12 @@ import { type Modifier, GELS, MODIFIERS, allLights, flashDuration, lightSpec, mo
 import { type Face, faceOn, faces, glance, leads, metered, powerFor } from '../engine/meter.ts'
 import { GROUNDS } from '../engine/outdoors.ts'
 import { formatAperture, formatPower, formatStops } from '../engine/photometry.ts'
-import { type LightItem, NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, boardAim, isUp, standpoint, standsAlone, withPerson } from '../engine/scene.ts'
+import { type LightItem, NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, asItStands, boardAim, isUp, standpoint, standsAlone, withPerson } from '../engine/scene.ts'
+import { shows, viewOf } from '../engine/space.ts'
 import { DEG, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
-import { formatChange, overUnder, seconds, stopsOf } from '../ui/format.ts'
+import { formatChange, formatLength, overUnder, seconds, stopsOf } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
 import { inTheWay, mainOn, patternOf, tagColor, useChanges, useNow } from './reading.ts'
@@ -27,15 +28,17 @@ const POWER_TICKS = (min: number): Tick[] =>
     return { at: Math.round(s * 10) / 10, size: whole ? 2 : i % 5 === 0 ? 1 : 0, label: whole ? `1/${2 ** -Math.round(s)}` : undefined }
   })
 
-/** Where something stands, measured from the subject, or with two from the one it `follows`: how far, how far round from the lens, how high. */
-function Position<T extends { x: number; z: number; height: number }>({ item, scene, onChange, follows = 'both', low = 0.1 }: { item: T; scene: SetScene; onChange: (p: Partial<T>, key: string) => void; follows?: LightItem['aim']; low?: number }) {
+/**
+ * Where something stands, measured from the subject, or with two from the one it `follows`: how far, how far round from
+ * the lens, how high. `home` is where it was put, if it has moved since: changing one number keeps the others from there.
+ */
+function Position<T extends { x: number; z: number; height: number }>({ item, home = item, scene, onChange, follows = 'both', low = 0.1 }: { item: T; home?: T; scene: SetScene; onChange: (p: Partial<T>, key: string) => void; follows?: LightItem['aim']; low?: number }) {
   const { camera, second } = scene
   const from = standpoint(follows, scene)
-  const dx = item.x - from.x
-  const dz = item.z - from.z
-  const away = Math.hypot(dx, dz)
   const lens = yawOf(sub([camera.x, 0, camera.z], [from.x, 0, from.z]))
-  const round = wrap180(Math.atan2(dx, dz) * DEG - lens)
+  const place = (o: T) => ({ away: Math.hypot(o.x - from.x, o.z - from.z), round: wrap180(Math.atan2(o.x - from.x, o.z - from.z) * DEG - lens) })
+  const now = place(item)
+  const kept = place(home)
   const put = (a: number, r: number) => {
     const t = ((r + lens) * Math.PI) / 180
     return { x: from.x + Math.sin(t) * a, z: from.z + Math.cos(t) * a } as Partial<T>
@@ -43,9 +46,9 @@ function Position<T extends { x: number; z: number; height: number }>({ item, sc
   const whom = !second ? 'the subject' : follows === 'subject' || follows === 'second' ? NAMES[follows] : 'halfway between them'
   return (
     <div className="fields three">
-      <Length label="Distance" hint={`Along the floor, from ${whom}. Drag sideways to change.`} value={away} min={0.15} max={15} onChange={(v) => onChange(put(v, round), 'away')} />
+      <Length label="Distance" hint={`Along the floor, from ${whom}. Drag sideways to change.`} value={now.away} min={0.15} max={15} onChange={(v) => onChange(put(v, kept.round), 'away')} />
       <Length label="Height" value={item.height} min={low} max={6} onChange={(v) => onChange({ height: v } as Partial<T>, 'height')} />
-      <Angle label="Angle" hint="Degrees round from the lens. Minus is camera left." value={round} min={-180} max={180} onChange={(v) => onChange(put(away, v), 'round')} />
+      <Angle label="Angle" hint="Degrees round from the lens. Minus is camera left." value={now.round} min={-180} max={180} onChange={(v) => onChange(put(kept.away, v), 'round')} />
       {second && <p className="hint whole">Measured from {whom}.</p>}
     </div>
   )
@@ -181,8 +184,10 @@ function noPlace({ job, who }: { job: Job; who: Who | 'both' }, p: PanelItem, sc
 function PanelPanel({ p }: { p: PanelItem }) {
   const { scene, reading, emitters, outdoors } = useNow()
   const does = useChanges().get(p.id)
-  const { edit, duplicate, removeSelected } = useApp()
+  const { scene: saved, units, edit, duplicate, removeSelected } = useApp()
   const two = !!scene.second
+  const home = saved.panels.find((x) => x.id === p.id) ?? p
+  const moved = Math.hypot(p.x - home.x, p.z - home.z, p.height - home.height)
   /** The job that nowhere does, and for whom. */
   const [stuck, setStuck] = useState<{ job: Job; who: Who | 'both' } | null>(null)
   const set = (q: Partial<PanelItem>, key?: string) => {
@@ -243,21 +248,23 @@ function PanelPanel({ p }: { p: PanelItem }) {
           ) : <dl className="does">{rows(does)}</dl>}
         </div>
       )}
-      <Position item={p} scene={scene} follows={aim} onChange={set} />
+      <Position item={p} home={home} scene={scene} follows={aim} onChange={set} />
+      {moved > 0.005 && <p className="hint">It has moved {formatLength(moved, units)} to stay out of the picture.</p>}
+      {up && shows(viewOf(scene), p) && <p className="hint warn">Part of it is in the picture{follows ? ', and there is no room to move it out' : ''}.</p>}
       {!black && (two ? (
         <div className="aim">
           <span className="label">Throws light on</span>
           <Segmented<LightItem['aim']>
             label="Throws light on" value={aim}
             options={[{ id: 'subject', name: NAMES.subject }, { id: 'both', name: 'Both', title: 'Halfway between the two faces' }, { id: 'second', name: NAMES.second }, { id: 'free', name: 'Fixed', title: 'Stays as it is when they or the lights move' }]}
-            onChange={(onto) => set(onto === 'free' ? { aim: 'free', yaw: p.yaw, pitch: p.pitch } : { aim: 'light', onto })}
+            onChange={(onto) => set(onto === 'free' ? asItStands(p) : { aim: 'light', onto })}
           />
         </div>
       ) : (
-        // A fixed aim starts from wherever it points now
+        // A fixed aim starts from wherever it stands now
         <Segmented
-          label="Aim" value={follows ? 'light' : 'free'} options={[{ id: 'light', name: 'Follow the light', title: 'Keeps it turned so that the main light glances on to the face' }, { id: 'free', name: 'Fixed aim' }]}
-          onChange={(aim) => set(aim === 'free' ? { aim, yaw: p.yaw, pitch: p.pitch } : { aim })}
+          label="Aim" value={follows ? 'light' : 'free'} options={[{ id: 'light', name: 'Follow the light', title: 'Keeps it turned so that the main light glances on to the face, and out of the picture' }, { id: 'free', name: 'Fixed aim' }]}
+          onChange={(aim) => set(aim === 'free' ? asItStands(p) : { aim })}
         />
       ))}
       <div className="fields two">
@@ -271,7 +278,7 @@ function PanelPanel({ p }: { p: PanelItem }) {
         onChange={(surface) => set({
           surface, name: p.name.replace(/white|silver|gold|black/i, surface),
           // Black has nothing to throw, so it stays as it stands. Turned back to a reflecting side, it looks for the light.
-          ...(surface === 'black' ? { aim: 'free', yaw: p.yaw, pitch: p.pitch } : black ? { aim: 'light', ...(two && !p.onto && { onto: 'both' }) } : {}),
+          ...(surface === 'black' ? asItStands(p) : black ? { aim: 'light', ...(two && !p.onto && { onto: 'both' }) } : {}),
         })}
       />
       {up && !black && each.some((f) => f.lux > 0.01) && (

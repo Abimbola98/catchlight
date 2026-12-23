@@ -1,11 +1,11 @@
 /** What reflectors and flags do: how far each one changes the light, and where to stand one so that it works. */
 
 import { type Emitter, faceWeight, samplePoint, spreadAt } from './emitter.ts'
-import { lightSpec, modifierFor } from './gear.ts'
 import type { Blocks } from './body.ts'
-import { type Ambient, type Card, type Face, type Standing, bounceAt, cardOf, crosses, everyone, facePatch, glance, halfFace, lightOn, outlook, panelCard, paper, standing, throughBody } from './meter.ts'
+import { type Ambient, type Card, type Face, type Standing, bounceAt, bumps, crosses, cuts, everyone, facePatch, facing, glance, halfFace, lightOn, outlook, panelCard, paper, rim, standing } from './meter.ts'
 import { luxSecondsFor } from './photometry.ts'
-import { NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, bouncePose, cameraFrame, frameTangents, headPoint, isUp, middle, people, standsAlone } from './scene.ts'
+import { NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, cameraFrame, cameraPos, frameTangents, headPoint, isUp, middle, people, standsAlone } from './scene.ts'
+import { SPARE, inRoom, shows, viewOf } from './space.ts'
 import { type Vec3, add, basis, direction, dot, len, norm, pitchOf, scale, sub, wrap180, yawOf } from './vec.ts'
 
 export type Part = 'shadow' | 'lit' | 'face' | 'chin' | 'clothes' | 'backdrop'
@@ -108,56 +108,25 @@ export function mainChange(p: PanelItem, list: Change[] = []): Change | null {
 
 /* ---- Finding a place ---- */
 
-const rim = (c: Card): Vec3[] =>
-  [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]].map(([x, y]) => {
-    const r = c.round && x && y ? Math.SQRT1_2 : 1
-    return add(add(c.pos, scale(c.right, x * r * c.hw)), scale(c.up, y * r * c.hh))
-  })
-
-const cuts = (edge: Vec3[], c: Card) => [0, 1, 2, 3].some((i) => crosses(c, edge[i], edge[i + 4]))
-
 /** Tells whether a board could really stand there: in the room, clear of people and gear, and out of the picture. */
 function room(s: SetScene, emitters: Emitter[]) {
-  const { camera, backdrop, room: r } = s
   const all = people(s).map((q) => ({ q, k: q.tall / 1.75 }))
-  const studio = s.where === 'studio'
-  const wall = -Math.max(r.d * 0.45, backdrop.on ? backdrop.distance + 0.12 : 0)
-  const { pos, fwd, right, up } = cameraFrame(camera, middle(s))
-  const tan = frameTangents(camera).map((t) => t * 1.06)
-  const inFrame = (p: Vec3) => {
-    const d = sub(p, pos)
-    const z = dot(d, fwd)
-    return z > 0.05 && Math.abs(dot(d, right)) < z * tan[0] && Math.abs(dot(d, up)) < z * tan[1]
-  }
-  const sight = [-1, -0.6, -0.2, 0.2, 0.6, 1].flatMap((y) => [-1, -0.5, 0, 0.5, 1].map((x) => add(pos, scale(add(add(fwd, scale(right, x * tan[0])), scale(up, y * tan[1])), 12))))
-  const gear = emitters.map((e, i) => {
-    const tail = add(e.pos, scale(e.fwd, -modifierFor(lightSpec(s.lights[i].specId), s.lights[i].modifierId).depth - 0.25))
-    const edge = rim(cardOf({ ...e, hw: Math.max(e.hw, 0.06) * 1.06, hh: Math.max(e.hh, 0.06) * 1.06 }))
-    const lines: [Vec3, Vec3][] = [[add(e.pos, scale(e.fwd, 0.04)), tail], [tail, [tail[0], 0, tail[2]]], ...edge.flatMap((q): [Vec3, Vec3][] => [[e.pos, q], [q, tail]])]
-    return { face: cardOf(e), lines }
-  })
+  const inside = inRoom(s)
+  const view = viewOf(s, SPARE)
+  const lens = cameraPos(s.camera)
+  /** Within the walls, and not too close to anyone or to the camera. */
+  const free = (p: Vec3) =>
+    inside(p) && len(sub(p, lens)) >= 0.25 && all.every(({ q, k }) => Math.hypot(p[0] - q.x, p[2] - q.z) >= (p[1] < 1.5 * k ? 0.36 : p[1] < 1.85 * k ? 0.26 : 0) * k)
+  const hits = bumps(s, emitters)
   const others = s.panels.filter(isUp).map((p) => ({ card: panelCard(p), edge: rim(panelCard(p)) }))
   return (b: PanelItem): boolean => {
     const c = panelCard(b)
     const edge = rim(c)
-    for (const [x, y, z] of [c.pos, ...edge]) {
-      if (y < -1e-3) return false
-      if (studio && r.on && (Math.abs(x) > r.w / 2 - 0.05 || z < wall + 0.05 || z > wall + r.d - 0.05 || y > r.h - 0.02)) return false
-      if (studio && backdrop.on && Math.abs(x) < backdrop.width / 2 + 0.05 && z < 0.08 - backdrop.distance) return false
-      if (all.some(({ q, k }) => Math.hypot(x - q.x, z - q.z) < (y < 1.5 * k ? 0.36 : y < 1.85 * k ? 0.26 : 0) * k)) return false
-      if (len(sub([x, y, z], pos)) < 0.25 || inFrame([x, y, z])) return false
-    }
-    if (all.some(({ q }) => [0, 1, 2, 3].some((i) => throughBody(q, edge[i], edge[i + 4])))) return false
-    if (crosses(c, [pos[0], pos[1] + 0.1, pos[2]], [pos[0], 0, pos[2]]) || sight.some((far) => crosses(c, pos, far))) return false
-    if (gear.some((g) => g.lines.some(([p, q]) => crosses(c, p, q)) || cuts(edge, g.face))) return false
+    if (![c.pos, ...edge].every(free) || shows(view, b)) return false
+    if (hits(b).length) return false
     if (others.some((o) => cuts(o.edge, c) || cuts(edge, o.card))) return false
-    if (!standsAlone(b) && c.pos[1] - c.hh > 0.12) {
-      // Its stand goes straight down to three feet
-      for (let y = 0; y < c.pos[1]; y += 0.12) if (inFrame([b.x, y, b.z])) return false
-      if ([0, 90, 180, 270].some((a) => inFrame(add([b.x, 0, b.z], scale(direction(a), 0.35))))) return false
-      if (all.some(({ q, k }) => Math.hypot(b.x - q.x, b.z - q.z) < 0.36 * k)) return false
-    }
-    return true
+    // Its stand goes straight down
+    return standsAlone(b) || c.pos[1] - c.hh <= 0.12 || free([b.x, 0, b.z])
   }
 }
 
@@ -246,12 +215,8 @@ function fill(s: SetScene, ambient: Ambient | null, emitters: Emitter[], b: Pane
     const goal = on || ahead ? Math.max(0.6 * Math.max(wanted(s), on ? halfFace(k, f, on) : lightOn(k, ...facePatch(f.s, 0), f)), have * Math.SQRT2) : Infinity
     return { f, on, spots, have, goal, lost: hides(k, f, spots), nose: f.s.yaw + f.s.headYaw }
   })
-  const pose = (p: PanelItem): PanelItem => {
-    const to = bouncePose([p.x, p.height, p.z], way.from.at, way.to)
-    return { ...p, yaw: to.yaw, pitch: standsAlone(p) ? 0 : to.pitch }
-  }
   const at = onto === 'both' ? middle(s) : theirs[0].f.s
-  return around(at, board, heightsFor(mean(theirs.map(({ f }) => f.s.tall)), b), pose, (p) => {
+  return around(at, board, heightsFor(mean(theirs.map(({ f }) => f.s.tall)), b), facing(way), (p) => {
     const c = panelCard(p)
     // On the lit side it would light that side more
     if (theirs.some(({ f, on, nose }) => on * wrap180(yawOf([p.x - f.s.x, 0, p.z - f.s.z]) - nose) > 15) || !fits(p) || !spares(c)) return null
