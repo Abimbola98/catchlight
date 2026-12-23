@@ -19,8 +19,10 @@ export const OPEN: Shade = { by: null, sun: 1, sky: 1 }
 /** Walls that hide the sun hide some of the sky as well. */
 export const WALL: Shade = { by: 'building', sun: 0, sky: 0.6 }
 
+/** With less than this share of a light left, three stops down, they are in shade. */
+export const SHADE_AT = 0.12
 /** How sunlight reads once part of it is lost: as sun until it is three quarters of a stop down, as shade from three stops. */
-export const sunKind = (share: number) => (share >= 0.6 ? 'full' : share >= 0.12 ? 'thin' : 'none')
+export const sunKind = (share: number) => (share >= 0.6 ? 'full' : share >= SHADE_AT ? 'thin' : 'none')
 
 export interface OutdoorPlan extends Place {
   name: string
