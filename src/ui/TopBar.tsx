@@ -3,27 +3,42 @@ import { type CustomLight, customSpec, lightSpec } from '../engine/gear.ts'
 import { MY_LIGHT, RECIPES, buildRecipe } from '../engine/presets.ts'
 import { isScene, useApp } from '../state.ts'
 import { useSync } from '../sync/client.ts'
+import { PLACE } from '../sync/place.ts'
 import { Popover, Segmented } from './bits.tsx'
 
+const LIVE = 'https://catchlight-studio.vercel.app'
+
+/** What the other copies say of themselves: the mark beside the name, and a note in the menu. The live site has neither. */
+const APART =
+  PLACE === 'test' ? { mark: 'Test link', note: 'This is a test link. Set-ups saved here do not reach the live site.' }
+  : PLACE === 'here' ? { mark: 'On this computer', note: 'This copy runs on this computer. Set-ups saved here stay on it and do not reach the live site.' }
+  : null
+
+const others = PLACE === 'test' ? 'the other test links' : 'your other devices'
 const SHARING = {
-  asking: 'Checking your other devices…',
-  sending: 'Sharing with your other devices…',
-  same: 'Your set-ups are shared with your other devices.',
-  offline: 'No connection. Your set-ups are kept here, and shared with your other devices when it is back.',
-  'signed-out': 'You are signed out. Your set-ups are kept here, and shared with your other devices once you sign in.',
-  failing: 'The online copy is not answering. Your set-ups are kept here, and shared with your other devices when it does.',
+  asking: `Checking ${others}…`,
+  sending: `Sharing with ${others}…`,
+  same: `Your set-ups are shared with ${others}.`,
+  offline: `No connection. Your set-ups are kept here, and shared with ${others} when it is back.`,
+  'signed-out': `You are signed out. Your set-ups are kept here, and shared with ${others} once you sign in.`,
+  failing: `The online copy is not answering. Your set-ups are kept here, and shared with ${others} when it does.`,
   off: 'Your set-ups are kept in this browser only.',
 }
 
-/** Whether what they save reaches their other devices. */
-function Sharing() {
+/** Whether what they save reaches their other devices. From the other copies of the app it never reaches the live site, so those say that first. */
+export function Sharing() {
   const state = useSync((s) => s.state)
   return (
-    <div className="sharing">
-      <p className="hint" role="status">{SHARING[state]}</p>
-      {/* Vercel's sign-in only answers a whole page, and brings them back here */}
-      {state === 'signed-out' && <button type="button" className="btn small" onClick={() => location.reload()}>Sign in</button>}
-    </div>
+    <>
+      {APART && <p className="hint warn apart">{APART.note} <a href={LIVE}>Open the live site</a></p>}
+      {PLACE !== 'here' && (
+        <div className="sharing">
+          <p className="hint" role="status">{SHARING[state]}</p>
+          {/* Vercel's sign-in only answers a whole page, and brings them back here */}
+          {state === 'signed-out' && <button type="button" className="btn small" onClick={() => location.reload()}>Sign in</button>}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -110,7 +125,7 @@ export function TopBar({ onCard }: { onCard: () => void }) {
           <circle cx="12" cy="12" r="5" fill="#0b0b0b" />
           <path d="M6.2 5.1l2.3-.9 2.2.9.9 2.2-.9 2.2-2.2.9-2.3-.9-.8-2.2z" fill="#fff" />
         </svg>
-        Catchlight
+        Catchlight{APART && <> <span className="top-mark">{APART.mark}</span></>}
       </h1>
       <Segmented label="Where you are planning" value={mode} options={[{ id: 'studio', name: 'Set' }, { id: 'location', name: 'Location' }]} onChange={setMode} />
       <Popover label={<><span className="setup-name">{scene.name || 'Untitled'}</span><i className="caret" /></>} title="Set-ups" className="btn setups-btn">{(close) => <Setups close={close} />}</Popover>

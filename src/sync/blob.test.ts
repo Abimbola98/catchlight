@@ -71,6 +71,15 @@ describe('the private store', () => {
     expect(asked.slice(1).every((a) => a.includes('test'))).toBe(true)
   })
 
+  it.each([LIVE, TEST])('picks the file that goes with what the page says it is ($VERCEL_ENV)', async (env) => {
+    const { files } = service()
+    vi.stubEnv('VERCEL_ENV', env.VERCEL_ENV)
+    vi.resetModules()
+    const { PLACE } = await import('./place.ts')
+    await connected(env).write('x', null)
+    expect([...files.keys()]).toEqual([`${PLACE}/kept.json`])
+  })
+
   it.each([false, true])('writes only over what it last read (squashed all the same: %s)', async (squash) => {
     service().state.squash = squash
     const store = connected(LIVE)

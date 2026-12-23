@@ -9,7 +9,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - One improvement per chat, on its own branch from `main`, finished with a pull request. Merging updates the live site, so merge only when the owner asks.
 - A new worktree needs `npm ci` first.
 - Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
-- Look at the result in a browser, on both Set and Location, and at phone width (390 px).
+- Look at the result in a browser, on both Set and Location, and at phone width (390 px). A copy on this computer has a mark in the top bar that the live site does not. `VERCEL_ENV=production npm run dev` shows the bar as the live site has it, and `VERCEL_ENV=preview npm run dev` as a test link does.
 - The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks. That sign-in is also all that guards their saved sets, at `/api/sync`.
 - Write for a photographer in plain words. The subject is "they".
 
@@ -20,7 +20,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
 - `src/location`: the outdoor side. Map, buildings and their shade, day strip, 3D place, Google's city.
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
-- `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory.
+- `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory. `place.ts` tells the live site from a test link and a copy on this computer, for the mark in the top bar.
 - `src/offline/sw.js`: keeps a finished build in the browser so it opens with no signal.
 
 Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
@@ -33,7 +33,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
 - Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
 - Everything that syncs carries the date it last changed, and the later change wins. A deletion is a dated change to nothing. Something merely missing is never a deletion. Change `saved`, `kit`, `custom` and `plan` through the store's own actions, which date them. What arrives goes through `receive`, which checks it with `isScene` and `reopen`.
-- Test links share one file in the store, apart from the live one. Never let them reach the live one.
+- Test links share one file in the store, apart from the live one. Never let them reach the live one. The mark in the top bar goes by the same word from Vercel that picks the file, so keep the two together. The live site must never have a mark.
 - The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
 - Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
 
