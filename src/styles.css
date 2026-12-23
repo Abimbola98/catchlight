@@ -243,8 +243,12 @@ summary:hover { color: var(--text); }
 .map .maplibregl-ctrl-scale { background: #111c; color: #eee; border-color: #eee; font: 500 12px var(--narrow); }
 .map .maplibregl-ctrl.maplibregl-ctrl-attrib { background: #111c; color: #ddd; font: 400 11.5px var(--sans); }
 .map .maplibregl-ctrl-attrib a { color: #eee; }
-/* On a phone the credits fill the bottom line, so the scale stands above them */
-@media (max-width: 680px) { .map .maplibregl-ctrl.maplibregl-ctrl-attrib { font-size: 11px; } .map .maplibregl-ctrl-bottom-left { bottom: 22px; } }
+/* The scale and the credits share the foot of the map. Where they do not fit on one line the scale stands above the credits, however many lines those take. 120px is the scale at its longest, with its margin, so zooming does not move it up and down. */
+.map .maplibregl-control-container { position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-content: flex-end; align-items: flex-end; pointer-events: none; }
+.map .maplibregl-ctrl-bottom-left { position: static; min-width: 120px; }
+.map .maplibregl-ctrl-bottom-right { position: static; margin-left: auto; }
+/* On a phone it always stands above them, 8px clear */
+@media (max-width: 680px) { .map .maplibregl-ctrl.maplibregl-ctrl-attrib { font-size: 11px; } .map .maplibregl-ctrl-bottom-left { width: 100%; margin-bottom: -2px; } }
 .pinpoint { pointer-events: none; }
 .pinpoint svg { display: block; overflow: visible; }
 .dial { fill: #1118; fill-opacity: .16; stroke: #111; stroke-width: 1.5; stroke-opacity: .75; }
@@ -398,9 +402,10 @@ canvas:has(+ .photo-wait) { visibility: hidden; }
 .card-sheet img { display: block; width: 100%; border-radius: 4px; }
 
 /* ---- Gear and settings ---- */
-.gear { padding: 12px; display: grid; gap: 10px; }
+/* The list can be narrower than a name in it, so a long one typed in for a light is cut with "…". Under the list and in Add light the name is given whole, and may break inside a word. */
+.gear { padding: 12px; display: grid; gap: 10px; overflow-wrap: anywhere; }
 .gear-add { display: flex; gap: 6px; flex-wrap: wrap; }
-.gear-list { display: grid; gap: 2px; }
+.gear-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .gear-list li { display: flex; align-items: center; border-radius: var(--round); }
 .gear-list li:hover { background: var(--ink-2); }
 .gear-list li.on { background: var(--ink-3); }
