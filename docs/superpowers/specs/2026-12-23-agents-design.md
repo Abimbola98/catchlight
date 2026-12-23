@@ -1,6 +1,6 @@
 # Eleven agents for Catchlight
 
-Design, 23 December 2026. Waiting for approval. Nothing here is built yet.
+Design, approved by the owner on 23 December 2026. It gets built in three pieces, listed under "What gets built".
 
 ## What this is and why
 
