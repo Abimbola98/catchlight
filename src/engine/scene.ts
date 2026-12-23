@@ -244,12 +244,16 @@ export function frameSubject(c: CameraRig, p: People, id: Framing['id']): Camera
   }
 }
 
-/** The framing a camera is closest to now. */
+/**
+ * The framing a camera is closest to now. Two people who have moved since they were framed can look like a close-up that
+ * nobody asked for, so then it is head and shoulders at the tightest.
+ */
 function framingNow(c: CameraRig, p: People): Framing['id'] {
   const at = middle(p)
   const away = (q: CameraRig) => Math.log(Math.hypot(q.x - at.x, q.z - at.z))
   const miss = (f: Framing) => Math.abs(away(frameSubject(c, p, f.id)) - away(c))
-  return FRAMINGS.reduce((a, b) => (miss(b) < miss(a) ? b : a)).id
+  const f = FRAMINGS.reduce((a, b) => (miss(b) < miss(a) ? b : a))
+  return p.second && f === FRAMINGS[0] && miss(f) > 1e-6 ? FRAMINGS[1].id : f.id
 }
 
 /** Slide the camera across with the middle of the picture, then frame the new company as the old one was framed. */

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CITIES, isScene, reopen, useApp } from './state.ts'
 import { buildRecipe, personBeside } from './engine/presets.ts'
-import { withSecond, without } from './engine/scene.ts'
+import { FRAMINGS, frameSubject, middle, withSecond, without } from './engine/scene.ts'
 import { localDate } from './engine/sun.ts'
 
 const NOW = Date.UTC(2026, 11, 22, 12)
@@ -50,6 +50,18 @@ describe('opening a kept set', () => {
     expect(back.lights).toEqual(old.lights)
     expect(back.camera.x).toBeCloseTo(old.camera.x, 6)
     expect(back.camera.z).toBeCloseTo(old.camera.z, 6)
+  })
+  it('leaves a sensible picture when they moved before they went', () => {
+    const away = (s: typeof old) => Math.hypot(s.camera.x - middle(s).x, s.camera.z - middle(s).z)
+    const pair = withSecond(old, personBeside(old))
+    for (const [x, z] of [[-0.1, 0.7], [0.4, -0.6], [0.6, 0.1], [1.2, 0]]) {
+      const back = without({ ...pair, second: { ...pair.second!, x, z } }, 'second')
+      expect(away(back) / away(old)).toBeGreaterThan(0.99)
+      expect(away(back) / away(old)).toBeLessThan(2.5)
+    }
+    // A close-up they did ask for comes back as one
+    const close = { ...old, camera: frameSubject(old.camera, old, FRAMINGS[0].id) }
+    expect(away(without(withSecond(close, personBeside(close)), 'second'))).toBeCloseTo(away(close), 6)
   })
 })
 
