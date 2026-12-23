@@ -1,6 +1,6 @@
 /** The light meter: what each light gives at each face, how they compare, and what the pattern is called. */
 
-import { type Blocks, bodyOf } from './body.ts'
+import { type Blocks, bodyOf, faceOf } from './body.ts'
 import { type Emitter, buildEmitter, domeResponse, faceWeight, lightAt, samplePoint, spreadAt } from './emitter.ts'
 import { lightSpec, modifierFor } from './gear.ts'
 import { apertureFor, luxSecondsFor } from './photometry.ts'
@@ -14,6 +14,8 @@ export interface Ambient {
   sun: number
   /** lux-seconds from the whole sky on level ground */
   sky: number
+  /** lux-seconds of sunlight that the ground throws back up at a face */
+  ground?: number
 }
 
 export type Role = 'key' | 'fill' | 'rim' | 'background' | 'off'
@@ -186,16 +188,13 @@ function patternFor(key: Reading, s: Subject, c: CameraRig) {
   return { name, detail }
 }
 
-/** Places across the face, in metres sideways and up, on a sheet facing the light. */
-function facePlaces(who: Subject, towards: Vec3, at: [number, number][]): Vec3[] {
+/** Five places on the side of the head that faces the light: its middle, and one each way. */
+function lightSide(who: Subject, towards: Vec3): Vec3[] {
   const k = who.tall / 1.75
   const { right, up } = basis(towards)
   const middle = add(headPoint(who), scale(towards, 0.1 * k))
-  return at.map(([x, y]) => add(add(middle, scale(right, x * k)), scale(up, y * k)))
+  return [[0, 0], [0, 0.07], [0, -0.07], [0.05, 0], [-0.05, 0]].map(([x, y]) => add(add(middle, scale(right, x * k)), scale(up, y * k)))
 }
-const FIVE: [number, number][] = [[0, 0], [0, 0.07], [0, -0.07], [0.05, 0], [-0.05, 0]]
-/** Closer together, because the edge of a shadow across a face is what makes one of two people darker. */
-const FINE = [-0.08, -0.04, 0, 0.04, 0.08].flatMap((y) => [-0.06, -0.03, 0, 0.03, 0.06].map((x): [number, number] => [x, y])).filter(([x, y]) => Math.abs(x) + Math.abs(y) < 0.13)
 
 /** How much of the sun gets past the gear to the face, 0 to 1. */
 export function sunOnFace(s: SetScene, emitters: Emitter[], sunDir: Vec3, who = s.subject): number {
@@ -210,27 +209,62 @@ export function sunOnFace(s: SetScene, emitters: Emitter[], sunDir: Vec3, who = 
     blocks.push({ pos: mid, n: e.right, right: e.fwd, up: e.up, hw: depth * 0.35, hh: e.hh * 0.7, round: false })
     blocks.push({ pos: mid, n: e.up, right: e.fwd, up: e.right, hw: depth * 0.35, hh: e.hw * 0.7, round: false })
   })
-  const open = facePlaces(who, sunDir, FIVE).filter((p) => {
+  const open = lightSide(who, sunDir).filter((p) => {
     const far = add(p, scale(sunDir, FAR))
     return !blocks.some((c) => crosses(c, p, far))
   })
-  return open.length / FIVE.length
+  return open.length / 5
+}
+
+interface Spot {
+  at: Vec3
+  n: Vec3
+  /** how much it counts */
+  w: number
+}
+
+/**
+ * Where to look for the other person's shadow: on the face as the lens sees it, so that the number drops when
+ * the face in the photo does. The side of the head facing the light counts for next to nothing, except with a
+ * light from behind, which hardly touches the face.
+ */
+function shadeSpots(who: Subject, lens: Vec3, towards: Vec3): Spot[] {
+  const face = faceOf(who).map(({ at, n, area }): Spot => ({ at, n, w: area * Math.max(0, dot(n, norm(sub(lens, at)))) }))
+  const all = face.reduce((sum, f) => sum + f.w, 0)
+  return [...face, ...lightSide(who, towards).map((at): Spot => ({ at, n: towards, w: (all || 1) * 0.002 }))]
 }
 
 /** How much of the sun gets past the other person to the face, 0 to 1. */
-function sunPast(who: Subject, sunDir: Vec3, inWay: Blocks): number {
-  const open = facePlaces(who, sunDir, FINE).filter((p) => !inWay(p, add(p, scale(sunDir, FAR))))
-  return open.length / FINE.length
+function sunPast(who: Subject, lens: Vec3, sunDir: Vec3, inWay: Blocks): number {
+  let all = 0
+  let got = 0
+  for (const { at, n, w } of shadeSpots(who, lens, sunDir)) {
+    const lit = w * Math.max(0, dot(n, sunDir))
+    all += lit
+    if (lit && !inWay(at, add(at, scale(sunDir, FAR)))) got += lit
+  }
+  return all > 0 ? got / all : 1
 }
 
 /** How much of a light gets past the other person to the face, 0 to 1. */
-function lightPast(e: Emitter, who: Subject, inWay: Blocks): number {
+function lightPast(e: Emitter, who: Subject, lens: Vec3, inWay: Blocks): number {
+  const N = 8
   let all = 0
   let got = 0
-  for (const p of facePlaces(who, norm(sub(e.pos, headPoint(who))), FINE)) {
-    all += lightAt(e, p, 8).direct
-    got += lightAt(e, p, 8, inWay).direct
-  }
+  shadeSpots(who, lens, norm(sub(e.pos, headPoint(who)))).forEach(({ at, n, w }, i) => {
+    if (!w) return
+    for (let s = 0; s < N; s++) {
+      // Each spot looks at its own places on the light, so few are needed
+      const [sx, sy] = samplePoint(e.shape, (0.5 + (i * N + s) * 0.7548776662) % 1, (0.5 + (i * N + s) * 0.569840291) % 1)
+      const from = add(add(e.pos, scale(e.right, sx * e.hw)), scale(e.up, sy * e.hh))
+      const to = sub(from, at)
+      const d = Math.max(len(to), 0.01)
+      const dir = scale(to, 1 / d)
+      const lit = (w * Math.max(0, dot(n, dir)) * spreadAt(e, scale(dir, -1)) * faceWeight(e, sx, sy)) / (d * d)
+      all += lit
+      if (lit && !inWay(at, from)) got += lit
+    }
+  })
   return all > 0 ? got / all : 1
 }
 
@@ -246,7 +280,7 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
     const p = meterPoint(who, e.pos)
     const others = [...cards, ...emitters.filter((o) => o !== e && o.shape !== 'globe').map(cardOf)]
     const { direct } = lightAt(e, p, 24, (a, b) => others.some((c) => crosses(c, a, b)))
-    const clear = inWay && direct > 0 ? lightPast(e, who, inWay) : 1
+    const clear = inWay && direct > 0 ? lightPast(e, who, cameraPos(s.camera), inWay) : 1
     const lux = direct * clear
     const to = sub(e.pos, head)
     const yaw = yawOf(to)
@@ -256,9 +290,11 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
     }
   })
   const sunny = ambient && ambient.sun > 0
-  const sunClear = sunny && inWay ? sunPast(who, ambient.sunDir, inWay) : 1
+  const sunClear = sunny && inWay ? sunPast(who, cameraPos(s.camera), ambient.sunDir, inWay) : 1
   const sun = sunny ? sunOnFace(s, emitters, ambient.sunDir, who) * sunClear : 1
   const sunLux = ambient ? ambient.sun * sun : 0
+  // Too little to count beside the sun itself, but much of what a face in someone's shadow has left
+  const ground = (ambient?.ground ?? 0) * (1 - sunClear)
   const strongest = Math.max(0, ...lights.map((l) => l.lux))
   for (const l of lights) {
     if (l.role === 'off') continue
@@ -282,7 +318,7 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
   let total = 0
   lights.forEach((l, i) => (total += l.lux * dome(norm(sub(emitters[i].pos, head)))))
   s.panels.forEach((p, i) => (total += panels[i].lux * dome(norm(sub([p.x, p.height, p.z], head)))))
-  const amb = ambient ? sunLux * dome(ambient.sunDir) + ambient.sky * 0.62 : 0
+  const amb = ambient ? sunLux * dome(ambient.sunDir) + ambient.sky * 0.62 + ground : 0
   total += amb
 
   let ratio: number | null = null
@@ -294,7 +330,7 @@ function readFace(s: SetScene, who: Subject, inWay: Blocks | null, ambient: Ambi
       let v = 0
       lights.forEach((l, i) => (v += l.lux * Math.max(0, dot(n, norm(sub(emitters[i].pos, head))))))
       s.panels.forEach((p, i) => (v += panels[i].lux * Math.max(0, dot(n, norm(sub([p.x, p.height, p.z], head))))))
-      if (ambient) v += sunLux * Math.max(0, dot(n, ambient.sunDir)) + ambient.sky * 0.55
+      if (ambient) v += sunLux * Math.max(0, dot(n, ambient.sunDir)) + ambient.sky * 0.55 + ground
       if (s.where === 'studio' && s.room.on) v += total * 0.04
       return v
     }

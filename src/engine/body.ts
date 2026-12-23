@@ -1,12 +1,13 @@
 /**
  * A person simple enough to do sums with, for the shadow one of them casts on the other.
  *
- * Every limb is a line with a thickness. The sizes are fitted to the outline of the figure in the photo, so
- * a shadow falls in the same place in the numbers as in the picture. `body.test.ts` holds the two together.
+ * Every limb is a line with a thickness, and the face is the front of an egg. The sizes are fitted to the figure
+ * in the photo, so a shadow falls in the same place in the numbers as in the picture. `body.test.ts` holds the
+ * two together.
  */
 
 import type { Subject } from './scene.ts'
-import { type Vec3, RAD, clamp } from './vec.ts'
+import { type Vec3, RAD, clamp, norm } from './vec.ts'
 
 /** Is something between these two points? */
 export type Blocks = (a: Vec3, b: Vec3) => boolean
@@ -34,34 +35,65 @@ const BODY: Limb[] = [
   [10.5, 45, 0, 11, 9, -1.5, 7, 5.5], // shins
 ]
 
-/** This person as something that stands in the way of light. */
-export function bodyOf(s: Subject): Blocks {
+/** The egg: its middle and how far it reaches sideways, up and forwards. */
+const EGG = { y: 162.3, z: -3.2, rx: 8, ry: 15.4, rz: 14.8 }
+
+/** A spot on the face, looking straight at it: chin to forehead, cheek to cheek. */
+const SPOTS = Array.from({ length: 30 }, (_, i): { p: Vec3; n: Vec3; area: number } => {
+  const x = ((i % 5) - 2) * 2.6
+  const y = 155.5 + Math.floor(i / 5) * 2.42
+  const z = EGG.z + EGG.rz * Math.sqrt(1 - (x / EGG.rx) ** 2 - ((y - EGG.y) / EGG.ry) ** 2)
+  const n = norm([x / EGG.rx ** 2, (y - EGG.y) / EGG.ry ** 2, (z - EGG.z) / EGG.rz ** 2])
+  // Skin that slopes away covers more than it seems to from the front
+  return { p: [x, y, z], n, area: 1 / n[2] }
+})
+
+/** Centimetres on the upright figure to metres on set, for its body and for its head. */
+function poseOf(s: Subject) {
   const k = s.tall / 175
   const cos = (a: number) => Math.cos(a * RAD)
   const sin = (a: number) => Math.sin(a * RAD)
   /** Nod, then turn, as the figure does */
-  const onHead = ([x, y, z]: Vec3): Vec3 => {
-    const u = y - NECK
-    const out = z * cos(s.headPitch) - u * sin(s.headPitch)
-    return [x * cos(s.headYaw) + out * sin(s.headYaw), NECK + u * cos(s.headPitch) + z * sin(s.headPitch), out * cos(s.headYaw) - x * sin(s.headYaw)]
+  const nod = ([x, y, z]: Vec3): Vec3 => {
+    const out = z * cos(s.headPitch) - y * sin(s.headPitch)
+    return [x * cos(s.headYaw) + out * sin(s.headYaw), y * cos(s.headPitch) + z * sin(s.headPitch), out * cos(s.headYaw) - x * sin(s.headYaw)]
   }
-  const onSet = ([x, y, z]: Vec3): Vec3 => [s.x + (x * cos(s.yaw) + z * sin(s.yaw)) * k, y * k, s.z + (z * cos(s.yaw) - x * sin(s.yaw)) * k]
+  const face = ([x, y, z]: Vec3): Vec3 => [x * cos(s.yaw) + z * sin(s.yaw), y, z * cos(s.yaw) - x * sin(s.yaw)]
+  const onSet = (p: Vec3): Vec3 => {
+    const [x, y, z] = face(p)
+    return [s.x + x * k, y * k, s.z + z * k]
+  }
+  const onHead = ([x, y, z]: Vec3): Vec3 => {
+    const q = nod([x, y - NECK, z])
+    return onSet([q[0], q[1] + NECK, q[2]])
+  }
+  return { k, onSet, onHead, headWay: (n: Vec3) => face(nod(n)) }
+}
 
+/** Spots of skin spread over this person's face: where each is, which way it faces and how much skin it stands for. */
+export function faceOf(s: Subject): { at: Vec3; n: Vec3; area: number }[] {
+  const { onHead, headWay } = poseOf(s)
+  return SPOTS.map(({ p, n, area }) => ({ at: onHead(p), n: headWay(n), area }))
+}
+
+/** This person as something that stands in the way of light. */
+export function bodyOf(s: Subject): Blocks {
+  const { k, onSet, onHead } = poseOf(s)
   /** start, run, run squared, thickness at the start, change in thickness */
   const limbs: number[][] = []
   /** how far any of it is from the middle, seen from above */
   let reach = 0
   const put = ([x1, y1, z1, x2, y2, z2, r1, r2]: Limb, pose: (p: Vec3) => Vec3) => {
     for (const side of x1 || x2 ? [1, -1] : [1]) {
-      const a = onSet(pose([x1 * side, y1, z1]))
-      const b = onSet(pose([x2 * side, y2, z2]))
+      const a = pose([x1 * side, y1, z1])
+      const b = pose([x2 * side, y2, z2])
       const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
       limbs.push([...a, ...d, d[0] * d[0] + d[1] * d[1] + d[2] * d[2], r1 * k, (r2 - r1) * k])
       reach = Math.max(reach, Math.hypot(a[0] - s.x, a[2] - s.z) + r1 * k, Math.hypot(b[0] - s.x, b[2] - s.z) + r2 * k)
     }
   }
   for (const l of HEAD[s.hair] ?? HEAD.short) put(l, onHead)
-  for (const l of BODY) put(l, (p) => p)
+  for (const l of BODY) put(l, onSet)
 
   return (from, to) => {
     const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2]

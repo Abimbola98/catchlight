@@ -115,4 +115,24 @@ describe('two people', () => {
     const open = readSet({ ...beside(0, -0.7), lights: side })
     expect([open.lights[0].clear, open.second!.lights[0].clear]).toEqual([1, 1])
   })
+  it('gives the difference between the two faces in stops', () => {
+    const [left, right] = [-0.4, 0.4].map((x) => ({ ...one.subject, x }))
+    const pair = (angle: number): SetScene => ({ ...one, subject: left, second: right, lights: [lightAround('ad200proii', 'octa-85', angle, 1.8, 2, { aim: 'both' })] })
+    expect(readSet(pair(0)).gap).toBeCloseTo(0, 2)
+    // Nearer the second person
+    const r = readSet(pair(60))
+    expect(r.gap).toBeCloseTo(Math.log2(r.total / r.second!.total), 9)
+    expect(r.gap).toBeLessThan(-0.5)
+    expect(readSet({ ...pair(60), subject: right, second: left }).gap).toBeCloseTo(-r.gap!, 9)
+  })
+  it('leaves a face in the shadow of the other the sky and what comes off the ground', () => {
+    const low: Ambient = { sunDir: direction(-45, 10), sun: 400, sky: 60, ground: 9 }
+    const shut = readSet({ ...beside(-0.32, 0.4), where: 'outdoor', lights: [], panels: [] }, low)
+    expect(shut.sunClear).toBeLessThan(0.01)
+    expect(shut.total).toBeGreaterThan(60 * 0.62 + 8.9)
+    expect(shut.total).toBeLessThan(60 * 0.62 + 9 + 400 * 0.01)
+    expect(shut.second!.sunClear).toBe(1)
+    // With the sun on the face the ground is left out, as it is for one person
+    expect(shut.second!.total).toBe(readSet({ ...one, where: 'outdoor', lights: [], panels: [] }, { ...low, ground: 0 }).total)
+  })
 })

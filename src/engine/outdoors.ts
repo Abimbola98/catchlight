@@ -1,6 +1,7 @@
 /** Daylight at a place and time, turned into light on set. */
 
 import { type SkyKind, daylight, describeLight, skyModel } from './atmosphere.ts'
+import { hexToLinear, luminance } from './color.ts'
 import type { Ambient } from './meter.ts'
 import type { CameraRig } from './scene.ts'
 import { type Place, sunPosition, zonedTime } from './sun.ts'
@@ -43,16 +44,20 @@ export function outdoorLight(p: OutdoorPlan, c: CameraRig) {
   const light = daylight(sun.altitude, p.sky)
   const shaded = p.shade === 'shade' || (p.shade === 'auto' && p.mapShade === true)
   const sunDir = direction(bearingToYaw(sun.azimuth, p.heading), sun.altitude)
+  const ground = (GROUNDS.find((g) => g.id === p.ground) ?? GROUNDS[0]).hex
+  const sunLux = shaded ? 0 : light.sunLux * c.shutter
   const ambient: Ambient = {
     sunDir,
-    sun: shaded ? 0 : light.sunLux * c.shutter,
+    sun: sunLux,
     // Walls that hide the sun hide some of the sky as well
     sky: light.skyLux * c.shutter * (shaded ? 0.6 : 1),
+    // The ground fills the lower half of what a face looks out on
+    ground: (sunLux * Math.max(0, sunDir[1]) * luminance(hexToLinear(ground))) / 2,
   }
   return {
     sunDir, altitude: sun.altitude, azimuth: sun.azimuth, hazy: p.sky === 'hazy', light, shaded,
     sky: skyModel(sun.altitude, p.sky, light, c.wb),
-    ground: (GROUNDS.find((g) => g.id === p.ground) ?? GROUNDS[0]).hex,
+    ground,
     ambient,
     words: shaded && sun.altitude > 0 && p.sky !== 'overcast'
       ? { name: 'Open shade', detail: 'Soft, cool skylight with the sun behind a building.' }
