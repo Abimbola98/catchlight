@@ -104,15 +104,15 @@ summary:hover { color: var(--text); }
 .app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .top { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--ink-1); border-bottom: 1px solid #000; min-width: 0; }
 .top h1 { font: 600 17px/1 var(--sans); display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
-/* The mark on a test link or a copy on this computer. The live site has none, and nothing here may move what is on it. At tablet width a long set-up name gives way to the mark. */
+/* The mark on a test link or a copy on this computer. The live site has none, and nothing here may move what is on it. */
 .top-mark { font: 600 12.5px/18px var(--narrow); letter-spacing: 0; color: var(--warn); border: 1px solid; border-radius: 6px; padding: 0 6px; white-space: nowrap; }
-@media (min-width: 681px) and (max-width: 1079px) { .top:has(.top-mark) .setups-btn { max-width: min(260px, 100%); } }
 @media (max-width: 680px) { .top-mark { margin-left: 8px; } }
 /* On a phone held upright the bar takes two lines or more, which leaves a corner empty under the eye. With the mark there, a test link is laid out just as the live site will be. */
 @media (max-width: 460px) { .top-mark { position: absolute; left: 14px; bottom: 15px; margin: 0; } }
 .top-end { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .top-end .seg { margin: 0 6px; }
-.setups-btn { display: flex; align-items: center; gap: 8px; max-width: 260px; }
+/* No wider than its place in the bar, so where room is short a long name is cut instead of covering Undo */
+.setups-btn { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 260px; }
 .setup-name { overflow: hidden; text-overflow: ellipsis; }
 .caret { width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); flex: none; }
 .setups .row { display: flex; gap: 6px; margin-top: 4px; }
@@ -430,7 +430,8 @@ li:hover > .count, .count:focus-within { opacity: 1; }
 .custom label { display: grid; gap: 3px; font-size: 13px; color: var(--text-2); }
 .custom .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
-.inspector { padding: 12px; border-top: 1px solid #000; display: grid; gap: 13px; }
+/* The column can be narrower than what is in it. Otherwise the power ring, drawn as wide as it last was, holds the panel open when the window changes. */
+.inspector { padding: 12px; border-top: 1px solid #000; display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .insp-head { display: flex; align-items: center; gap: 10px; }
 .insp-head h3 { font-size: 15.5px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .insp-foot { display: flex; gap: 6px; }
