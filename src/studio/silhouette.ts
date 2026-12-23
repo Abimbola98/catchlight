@@ -62,6 +62,29 @@ export function labelSpot(at: P2, other: P2, busy: P2[], wide: number, deep: num
   return best
 }
 
+/**
+ * Where to write the distance from `a` to `b`: the share `t` along the line. If something `busy` is there, further up the
+ * line or beside it, whichever leaves it more nearly `clear`.
+ */
+export function noteSpot(a: P2, b: P2, t: number, busy: P2[], clear: number): P2 {
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+  const step = clear / (Math.hypot(dx, dy) || 1)
+  let best = a
+  let most = -Infinity
+  for (const side of [0, 1, -1]) {
+    for (const on of [t, t + 0.14, t - 0.14]) {
+      const q: P2 = [a[0] + dx * on - dy * step * side, a[1] + dy * on + dx * step * side]
+      const room = Math.min(clear, ...busy.map(([x, y]) => Math.hypot(q[0] - x, (q[1] - y) * 1.8)))
+      const score = room - clear * ((side ? 0.12 : 0) + (on === t ? 0 : 0.06))
+      if (score > most + 1e-6) {
+        most = score
+        best = q
+      }
+    }
+  }
+  return best
+}
+
 /** Smallest outline that contains all the points. */
 export function hull(points: P2[]): P2[] {
   const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])

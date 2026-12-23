@@ -43,7 +43,7 @@ export function Caption() {
       <div>
         <h2>{head}</h2>
         <p>{detail}</p>
-        {inTheWay(now).map((w) => <p key={w.words} className="warn">{w.words}</p>)}
+        {inTheWay(now).map((w) => <p key={w.words} className="hint warn">{w.words}</p>)}
         {(gear(reading) || (two && gear(two))) && <p className="warn">Your gear is standing between {!two ? 'them' : !gear(two) ? NAMES.subject : !gear(reading) ? NAMES.second : 'them'} and the sun.</p>}
       </div>
       {Math.abs(off) > 0.25 && f > 0.95 && f < 34 && (

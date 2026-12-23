@@ -11,7 +11,7 @@ import { type Building, PAPER, type Shape, metreAt, paintPlan, toMercator, trace
 import { clock } from '../location/spot.ts'
 import type { Units } from '../state.ts'
 import { type Now, readLight, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, gearPoints, hull, labelSpot } from '../studio/silhouette.ts'
+import { NOSE, type P2, SHOULDERS, around, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
 import type { CardItem, CardText, Cell } from './facts.ts'
 
@@ -254,20 +254,19 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
     const at = P(e.pos)
     return [at[0] + Math.sin(out) * back, at[1] + Math.cos(out) * back]
   })
+  const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
+  const pair = s.second ? people(s).map((p): P2 => [X(p.x), Y(p.z)]) : []
+  const named = pair.map((q, i) => labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28))
   lit.forEach(({ l, e, r }, i) => {
     const at = P(e.pos)
     const goal = P(r.from)
-    if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) > 100) pill(g, formatLength(r.distance, units), ...along(goal, at, 0.56), b)
+    if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) > 100) pill(g, formatLength(r.distance, units), ...noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45), b)
     pill(g, formatPower(l.power), ...tags[i], b, { tag: l.tag, color: tagColor(l.tag) })
   })
-  if (s.second) {
-    const spots = people(s).map((p): P2 => [X(p.x), Y(p.z)])
-    const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
-    spots.forEach((q, i) => {
-      const { total } = faces(reading)[i]
-      pill(g, total > 0 ? formatAperture(metered(total, camera)) : 'no light', ...labelSpot(q, spots[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28), b, { tag: `${i + 1}`, color: '#dcdcd7' })
-    })
-  }
+  named.forEach((q, i) => {
+    const { total } = faces(reading)[i]
+    pill(g, total > 0 ? formatAperture(metered(total, camera)) : 'no light', ...q, b, { tag: `${i + 1}`, color: '#dcdcd7' })
+  })
   say(g, 'Each square is 1 m', b.x + 16, b.y + b.h - 16, text(20), SOFT)
 }
 

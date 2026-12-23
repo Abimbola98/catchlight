@@ -8,7 +8,7 @@ import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
 import { type Line, contour, lightField } from './field.ts'
 import { readLight, tagColor, useNow } from './reading.ts'
-import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, labelSpot, path } from './silhouette.ts'
+import { NOSE, type P2, type PlanFrame, SHOULDERS, around, gearPoints, hull, labelSpot, noteSpot, path } from './silhouette.ts'
 
 const tone = (v: number) => {
   const x = 0.2 * (v / 0.18) ** 1.18
@@ -60,16 +60,15 @@ export function PlanView() {
     const back = (0.3 + modifierFor(lightSpec(l.specId), l.modifierId).depth) * v.k
     return [clamp(X(l.x) + Math.sin(away) * back, 46, w - 46), clamp(Y(l.z) + Math.cos(away) * back, 16, h - 16)]
   }), [scene, v, w, h, X, Y])
-  /** Where each of two people has theirs. One person needs none. */
+  /** Where two people stand on the screen. One person needs no labels, so none then. */
+  const pair = useMemo(() => (scene.second ? people(scene).map((s): P2 => [X(s.x), Y(s.z)]) : []), [scene, X, Y])
   const tags = useMemo(() => {
-    if (!scene.second) return []
-    const at = people(scene).map((s): P2 => [X(s.x), Y(s.z)])
     const busy: P2[] = [...lightTags, ...[...scene.lights, ...scene.panels, scene.camera].map((o): P2 => [X(o.x), Y(o.z)])]
-    return at.map((q, i): P2 => {
-      const [x, y] = labelSpot(q, at[1 - i], busy, 0.27 * v.k + 38, 0.2 * v.k + 16)
+    return pair.map((q, i): P2 => {
+      const [x, y] = labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 38, 0.2 * v.k + 16)
       return [clamp(x, 40, w - 40), clamp(y, 16, h - 16)]
     })
-  }, [scene, lightTags, v, w, h, X, Y])
+  }, [scene, pair, lightTags, v, w, h, X, Y])
 
   // The light on the floor plan, at the height of the face
   const quick = !!held
@@ -361,7 +360,7 @@ export function PlanView() {
               <title>{`${l.tag}: ${spec.short}, ${mod.short}`}</title>
               {on && l.aim === 'free' && turnHandle({ kind: 'light', id: l.id }, l.x, l.z, l.yaw, 54)}
               {on && target && (() => {
-                const mx = (lx + sx) / 2, my = (ly + sy) / 2
+                const [mx, my] = noteSpot([lx, ly], [sx, sy], 0.5, [...pair, ...tags], 0.27 * v.k + 24)
                 return Math.hypot(lx - sx, ly - sy) > 70 && (
                   <g transform={`translate(${mx} ${my})`} className="note">
                     <text textAnchor="middle" y={-3}>{formatLength(r.distance, units)}</text>

@@ -66,7 +66,7 @@ export function DaylightCaption({ now }: { now: Now }) {
       <div>
         <h2>{o.words.name}{o.altitude > 0 && !o.shaded && o.light.sunLux > 500 ? `, ${sunSide(o.azimuth, heading)}` : ''}</h2>
         <p>{o.words.detail} Natural light only.{now.scene.second && ` ${evenness(now.reading)}.`}</p>
-        {inTheWay(now).map((w) => <p key={w.words} className="warn">{w.words}</p>)}
+        {inTheWay(now).map((w) => <p key={w.words} className="hint warn">{w.words}</p>)}
       </div>
       <button type="button" className="btn primary" title="Opens the set outdoors in this light, with daylight a stop under your lights and the two together on exposure." onClick={bringLights}>Add my lights</button>
     </div>

@@ -5,7 +5,7 @@ import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
 import { buildRecipe, lightAround } from '../engine/presets.ts'
 import { type SetScene, headPoint } from '../engine/scene.ts'
 import { type Now, evenness, inTheWay, readLight } from './reading.ts'
-import { labelSpot } from './silhouette.ts'
+import { labelSpot, noteSpot } from './silhouette.ts'
 
 const one = buildRecipe('hard')
 const bare = (angle: number) => lightAround('ad200proii', 'fresnel', angle, 2, 1.65, { tag: 'A' })
@@ -52,5 +52,12 @@ describe('labels on the plan', () => {
     const [x, y] = labelSpot([100, 100], [160, 100], [[45, 105]], 60, 30)
     expect(Math.hypot(x - 45, y - 105)).toBeGreaterThan(25)
     expect(Math.hypot(x - 160, y - 100)).toBeGreaterThan(40)
+  })
+  it('write a distance on its line, unless someone stands there', () => {
+    expect(noteSpot([0, 0], [300, 0], 0.56, [], 50)).toEqual([300 * 0.56, 0])
+    expect(noteSpot([0, 0], [300, 0], 0.56, [[0, 0], [250, 0]], 50)).toEqual([300 * 0.56, 0])
+    const [x, y] = noteSpot([0, 0], [300, 0], 0.56, [[0, 0], [160, 0]], 50)
+    expect(Math.hypot(x - 160, (y - 0) * 1.8)).toBeGreaterThan(45)
+    expect(Math.abs(x - 168)).toBeLessThan(50)
   })
 })
