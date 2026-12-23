@@ -44,6 +44,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
 - Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
+- The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
 
 ## Known limits
 

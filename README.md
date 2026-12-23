@@ -14,8 +14,8 @@ Each browser keeps its own copy as well. Once you have opened the app in a brows
 
 Sharing needs a private store on your Vercel project, which you add once:
 
-1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Storage**, **Blob**, **Continue**.
-2. Choose **Private**, a name, and a region near you, such as London, then **Create**. You cannot make it private or move it later.
+1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Database**, **Blob**, **Continue**.
+2. Set **Region** to London, where the app's own function runs, and leave **Access** on **Private**. Neither can be changed later. Then **Create**.
 3. Under **Deployments**, open the **⋯** menu of the newest one marked **Production** and choose **Redeploy**, so the website learns about the store.
 
 The set-up menu then says "Your set-ups are shared with your other devices." If it still says "in this browser only", check that **Enable access to System Environment Variables** is ticked under **Environment Variables**, then redeploy. Until there is a store, each browser keeps its own sets, and **Save to a file** and **Open a file** move them.
