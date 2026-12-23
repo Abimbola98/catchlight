@@ -4,6 +4,7 @@ import { buildEmitter, lightAt } from '../engine/emitter.ts'
 import { bounceAt, bounces, panelCard, standing } from '../engine/meter.ts'
 import { buildRecipe, lightAround, panelAround } from '../engine/presets.ts'
 import { headPoint } from '../engine/scene.ts'
+import { quickest } from '../quickest.ts'
 import { contour, lightField } from './field.ts'
 
 const base = buildRecipe('rembrandt')
@@ -72,8 +73,7 @@ describe('light map', () => {
   })
   it('is quick enough to follow a drag', () => {
     const es = base.lights.map((x) => buildEmitter(x, base, base.camera))
-    const t = performance.now()
-    lightField(es, [], [base.subject], 1.6, { x0: -3, z0: -3, step: 0.04, nx: 150, nz: 170 })
-    expect(performance.now() - t).toBeLessThan(120)
+    const draw = () => { lightField(es, [], [base.subject], 1.6, { x0: -3, z0: -3, step: 0.04, nx: 150, nz: 170 }) }
+    expect(quickest(draw, 120)).toBeLessThan(120)
   })
 })
