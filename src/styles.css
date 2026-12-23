@@ -333,6 +333,8 @@ summary:hover { color: var(--text); }
 .photo-wait { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 20px; color: var(--text-2); pointer-events: none; }
 .photo-wait.on-paper { color: #33332f; }
 .photo-wait .btn { justify-self: center; margin-top: 12px; pointer-events: auto; color: var(--text); }
+/* Some browsers turn a picture white when they stop drawing it, and the words over it could not be read */
+canvas:has(+ .photo-wait) { visibility: hidden; }
 .photo-progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: #fff; transform-origin: left; transform: scaleX(0); transition: opacity .6s; opacity: .8; }
 .photo-bar { display: flex; align-items: center; gap: 4px 10px; padding: 8px 12px; flex-wrap: wrap; }
 .photo-data { font: 500 14px var(--narrow); color: var(--text-2); margin-right: auto; white-space: nowrap; }
@@ -428,4 +430,6 @@ li:hover > .count, .count:focus-within { opacity: 1; }
 .papers button, .tones button { width: 26px; height: 26px; border-radius: 6px; border: 1px solid #fff3; padding: 0; }
 .papers button[aria-pressed=true], .tones button[aria-checked=true] { outline: 2px solid var(--text); outline-offset: 2px; }
 .papers input[type=color] { width: 40px; height: 26px; }
+/* A phone zooms the whole page in when you tap a box whose words are smaller than 16px */
+@media (pointer: coarse) { :root input:not([type=range], [type=color]), :root select { font-size: 16px; padding-block: 3px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
