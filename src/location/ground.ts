@@ -10,7 +10,7 @@ export interface Trouble {
 /** A city to stand in: world axes x west, y up, z north, metres, with the pin at the origin. */
 export interface Ground {
   readonly group: Object3D
-  /** metres at which distance haze starts and ends */
+  /** metres at which distance haze starts and ends; may change with what is drawn */
   readonly haze: [near: number, far: number]
   /** nothing in it can be stood under, so a pin on a building is on its roof */
   readonly solid: boolean
@@ -21,6 +21,8 @@ export interface Ground {
   goTo: (lat: number, lon: number) => void
   /** lowers the city so that this height becomes zero */
   raise: (by: number) => void
+  /** whether trees that drop their leaves stand bare */
+  season?: (bare: boolean) => void
   /** load whatever this camera can see */
   watch: (camera: Camera, w: number, h: number) => void
   unwatch: (camera: Camera) => void

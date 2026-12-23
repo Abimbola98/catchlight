@@ -6,7 +6,7 @@ import { type OutdoorPlan, planMoment, sunKind } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
-import { type DayLine, SKY_NAMES, clock, sunSide } from '../location/spot.ts'
+import { type DayLine, SKY_NAMES, spells, sunSide } from '../location/spot.ts'
 import type { Units } from '../state.ts'
 import { type Now, tagColor } from '../studio/reading.ts'
 import { aside, formatLength } from '../ui/format.ts'
@@ -113,9 +113,8 @@ function place({ outdoors }: Now, plan: OutdoorPlan, day: DayLine, mapped: boole
   const facts: Cell[] = [['Sun', sun.altitude > -0.27 ? `${Math.round(sun.altitude)}° up in the ${compass(sun.azimuth)}` : 'below the horizon'], ['Sky', SKY_NAMES[plan.sky]]]
   if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunKind(outdoors.shade.sun) === 'thin' ? 'through trees, ' : ''}${sunSide(sun.azimuth, plan.heading)}`])
   facts.push(['Camera looks', `${compass(plan.heading)}, ${Math.round(plan.heading)}°`])
-  const times = (list: DayLine['lit']) => list.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ')
-  if (mapped) facts.push(['Sun on the spot', times(day.lit) || 'not that day'])
-  if (mapped && day.thin.length) facts.push(['Through trees', times(day.thin)])
+  if (mapped) facts.push(['Sun on the spot', spells(day.lit) || 'not that day'])
+  if (mapped && day.thin.length) facts.push(['Through trees', spells(day.thin)])
   if (day.sun.golden.length) facts.push(['Golden hour', day.sun.golden.map(span).join(', ')])
   if (day.sun.sunset !== null) facts.push(['Sunset', at(day.sun.sunset)])
   facts.push(['Position', `${plan.lat.toFixed(5)}, ${plan.lon.toFixed(5)}`])

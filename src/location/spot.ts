@@ -48,10 +48,13 @@ export const useSpot = create<Spot>()(() => ({ ...BLANK, at: '' }))
 
 export const keyOf = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`
 
+/** The land itself hides the sun, whatever else does. */
+export const landHides = (r: Round, sun: SunPosition) => !!r.ridge && sun.altitude < skylineAt(r.ridge, sun.azimuth)
+
 /** What the sun is behind, and the share of its light that still reaches the spot. */
 function between(r: Round, sun: SunPosition, bare: boolean, glade = r.stand && along(r.stand, sun.azimuth)): [Shade['by'], share: number] {
   if (r.line && sun.altitude < skylineAt(r.line, sun.azimuth)) return ['building', 0]
-  if (r.ridge && sun.altitude < skylineAt(r.ridge, sun.azimuth)) return ['hill', 0]
+  if (landHides(r, sun)) return ['hill', 0]
   const share = glade ? through(glade, sun.altitude, bare) : 1
   return share > 0.99 ? [null, 1] : ['tree', share]
 }
@@ -149,6 +152,12 @@ export interface DayLine {
   lit: Span[]
   /** and spans when it only comes through trees */
   thin: Span[]
+}
+
+/** The longest three spells in words, in the order they come. */
+export function spells(list: Span[]): string {
+  const long = [...list].sort((a, b) => b[1] - b[0] - (a[1] - a[0])).slice(0, 3).sort((a, b) => a[0] - b[0])
+  return long.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(', ') + (list.length > 3 ? ', and shorter spells' : '')
 }
 
 export function dayLine(p: { lat: number; lon: number; date: string; zone: string }, r: Round | null): DayLine {

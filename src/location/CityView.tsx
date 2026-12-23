@@ -7,7 +7,7 @@ import { Length, Num, Popover, Segmented } from '../ui/bits.tsx'
 import { type City, type CityMode, type CityState, theCity } from './city.ts'
 import { KeyForm, keepKey, readKey } from './GoogleKey.tsx'
 import { PlainCity } from './plain.ts'
-import { type DayLine, useSpot } from './spot.ts'
+import { type DayLine, landHides, useSpot } from './spot.ts'
 import { finder } from './stance.ts'
 
 type Kind = 'plain' | 'google'
@@ -37,6 +37,7 @@ export default function CityView({ day }: { day: DayLine }) {
   kept.mode = mode
   kept.kind = kind
   const sun = useMemo(() => sunPosition(planMoment(plan), plan), [plan])
+  const hill = useSpot((s) => landHides(s, sun))
   const asking = kind === 'google' && !key
 
   useLayoutEffect(() => {
@@ -75,8 +76,8 @@ export default function CityView({ day }: { day: DayLine }) {
 
   useEffect(() => setChoice(null), [plan.lat, plan.lon])
   useEffect(() => {
-    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, subject, mode, onTop })
-  }, [plan, sun, day, camera, subject, mode, onTop])
+    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, subject, mode, onTop, bare: day.bare, hill })
+  }, [plan, sun, day, camera, subject, mode, onTop, hill])
 
   const drag = useRef<{ x: number; heading: number } | null>(null)
   const swing = (e: PointerEvent) => {

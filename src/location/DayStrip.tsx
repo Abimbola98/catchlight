@@ -6,14 +6,13 @@ import { planMoment, sunKind } from '../engine/outdoors.ts'
 import { clamp } from '../engine/vec.ts'
 import { useApp } from '../state.ts'
 import { counted } from './counted.ts'
-import { type DayLine, clock, clockMinutes, useSpot } from './spot.ts'
+import { type DayLine, clock, clockMinutes, spells, useSpot } from './spot.ts'
 import { through } from './trees.ts'
 
 const TALL = 74
 
-/** The longest three spells, in the order they come. */
-const longest = (list: DayLine['lit']) => [...list].sort((a, b) => b[1] - b[0] - (a[1] - a[0])).slice(0, 3).sort((a, b) => a[0] - b[0])
-const Times = ({ list }: { list: DayLine['lit'] }) => <>{longest(list).map(([a, b], i) => <Fragment key={a}>{i > 0 && ', '}<span>{clock(a)}–{clock(b)}</span></Fragment>)}{list.length > 3 && ' and shorter spells'}</>
+/** Times that only break between one spell and the next. */
+const Times = ({ list }: { list: DayLine['lit'] }) => spells(list).split(', ').map((t, i) => <Fragment key={t}>{i > 0 && ', '}<span>{t}</span></Fragment>)
 
 /** Sky from top to bottom of the strip at one moment, as it feels rather than as a meter reads it. */
 function skyAt(altitude: number, sky: 'clear' | 'hazy' | 'overcast'): [string, string] {

@@ -7,7 +7,7 @@ import { useApp } from '../state.ts'
 import { Angle, Segmented, Select } from '../ui/bits.tsx'
 import { formatLength } from '../ui/format.ts'
 import { counted } from './counted.ts'
-import { type DayLine, SKY_NAMES, clockMinutes, sunSide, survey, useSpot, standAt } from './spot.ts'
+import { type DayLine, SKY_NAMES, clockMinutes, landHides, sunSide, survey, useSpot, standAt } from './spot.ts'
 import { GROUNDS } from '../engine/outdoors.ts'
 
 interface Found { place_id: number; display_name: string; name: string; lat: string; lon: string }
@@ -76,11 +76,12 @@ async function cloudAt(lat: number, lon: number, date: string, minutes: number):
   return j.hourly?.cloud_cover?.[Math.min(23, Math.round(minutes / 60))] ?? null
 }
 
-/** What the sun is doing at the pin right now. */
-function sunHere({ by, sun }: NonNullable<OutdoorPlan['mapShade']>): string {
+/** What the sun is doing at the pin right now. `hill` is what to call the land when it hides the sun, too. */
+function sunHere({ by, sun }: NonNullable<OutdoorPlan['mapShade']>, hill: string): string {
   const kind = sunKind(sun)
   if (!by || kind === 'full') return 'The sun reaches this spot right now.'
-  if (kind === 'none') return `${{ building: 'A building hides', hill: 'A hill hides', tree: 'Trees hide' }[by]} the sun here right now.`
+  if (by === 'hill') return `${hill.replace('a', 'A')} hides the sun here right now.`
+  if (kind === 'none') return `${by === 'building' ? 'A building hides' : 'Trees hide'} the sun here right now${hill && `, and so does ${hill} behind`}.`
   const down = Math.round(-2 * Math.log2(sun)) / 2
   return `The sun comes through trees here right now, about ${down} stop${down === 1 ? '' : 's'} down.`
 }
@@ -121,7 +122,7 @@ export function PlacePanel({ day }: { day: DayLine }) {
   const shade = sun.altitude > 0 && plan.sky !== 'overcast'
   const here = !shade ? null : plan.mapShade === null
     ? (spot.state === 'failed' ? 'The building data could not load, so choose sun or shade yourself.' : 'Checking the buildings…')
-    : sunHere(plan.mapShade)
+    : sunHere(plan.mapShade, !landHides(spot, sun) ? '' : spot.land?.bare ? 'a hill' : 'a hill or something tall far off')
   const turnTo = (offset: number) => setPlan({ heading: Math.round((sun.azimuth + offset + 720) % 360) })
   const light = daylight(sun.altitude, plan.sky)
   return (
