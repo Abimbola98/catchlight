@@ -53,6 +53,7 @@ export interface FaceReading {
   sun: number
   /** share of the sun that gets past the other person alone */
   sunClear: number
+  /** the strongest light on the face, however little of it there is. Words go by `mainOn` and `patternOf` in `studio/reading.ts` */
   key: Reading | null
   /** stops between the lit side and the shadow side of the face */
   ratio: number | null

@@ -12,7 +12,7 @@ import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
 import { formatChange, overUnder, seconds, stopsOf } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
-import { inTheWay, patternOf, tagColor, useChanges, useNow } from './reading.ts'
+import { inTheWay, mainOn, patternOf, tagColor, useChanges, useNow } from './reading.ts'
 
 const byGroup = <T,>(list: T[], key: (t: T) => string) => {
   const m = new Map<string, T[]>()
@@ -201,7 +201,7 @@ function PanelPanel({ p }: { p: PanelItem }) {
   }
   const up = isUp(p)
   const most = mainChange(p, does)
-  const each = faces(reading).map((f) => ({ lux: f.panels.find((x) => x.id === p.id)?.lux ?? 0, key: f.key }))
+  const each = faces(reading).map((f) => ({ lux: f.panels.find((x) => x.id === p.id)?.lux ?? 0, key: mainOn(f, outdoors) }))
   const rows = (list: Change[]) => list.map((c) => (
     <div key={c.part} className={Math.abs(c.stops) < VISIBLE ? 'same' : undefined}><dt>{partName({ part: c.part })}</dt><dd>{Math.abs(c.stops) < 0.05 ? '0' : formatStops(c.stops)}</dd></div>
   ))

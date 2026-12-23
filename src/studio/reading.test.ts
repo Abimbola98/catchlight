@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { buildEmitter } from '../engine/emitter.ts'
-import { readSet } from '../engine/meter.ts'
+import { faces, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
-import { buildRecipe, lightAround } from '../engine/presets.ts'
+import { buildRecipe, lightAround, personBeside } from '../engine/presets.ts'
 import { type SetScene, headPoint } from '../engine/scene.ts'
-import { type Now, evenness, inTheWay, readLight } from './reading.ts'
+import { type Now, evenness, inTheWay, patternOf, readLight } from './reading.ts'
 import { labelSpot, noteSpot } from './silhouette.ts'
 
 const one = buildRecipe('hard')
@@ -33,6 +33,42 @@ describe('what the app says about two people', () => {
     expect(under(0.45)).toEqual(['Person 2 hides the sun from Person 1.'])
     // Leaves have taken it from both already
     expect(under(0.03)).toEqual([])
+  })
+  describe('gives nobody a pattern from a light once the other person has taken three stops of it', () => {
+    /** Goes by the words: who has lost some of a light, and how much of it. */
+    const check = (sets: Now[]) => {
+      const seen = { kept: 0, lost: 0 }
+      for (const now of sets) {
+        for (const { words } of inTheWay(now)) {
+          const f = faces(now.reading)[Number(words.match(/(?:from|so) Person (\d)/)![1]) - 1]
+          // With nothing of it left, the meter finds no main light either
+          if (!f.key) continue
+          const stops = Number(words.match(/(\d+\.\d) stop/)?.[1])
+          if (/blocks|hides the/.test(words) || stops > 3.1) {
+            expect(patternOf(f, now.outdoors), words).toBeNull()
+            seen.lost++
+          } else if (/hides part/.test(words) || stops < 3) {
+            expect(patternOf(f, now.outdoors), words).toBe(f.pattern)
+            seen.kept++
+          }
+        }
+      }
+      return seen
+    }
+    const spots = [0.45, 0.6, 0.8].flatMap((x) => [-0.3, 0, 0.3].map((z) => [x, z]))
+    it('a flash', () => {
+      const angles = Array.from({ length: 69 }, (_, i) => i * 5 - 170)
+      const { kept, lost } = check(angles.flatMap((a) => spots.map(([x, z]) => nowOf(pair(x, z, a)))))
+      expect(kept).toBeGreaterThan(20)
+      expect(lost).toBeGreaterThan(20)
+    })
+    it('the sun', () => {
+      const plan: OutdoorPlan = { name: 'Here', lat: 51.5055, lon: -0.1605, zone: 'Europe/London', date: '2026-12-23', minutes: 630, heading: 0, sky: 'clear', ground: 'grass', shade: 'open', mapShade: null }
+      const headings = Array.from({ length: 240 }, (_, i) => i * 1.5)
+      const { kept, lost } = check(headings.flatMap((heading) => spots.map(([x, z]) => nowOf({ ...one, where: 'outdoor', lights: [], second: { ...personBeside(one), x, z } }, { ...plan, heading }))))
+      expect(kept).toBeGreaterThan(20)
+      expect(lost).toBeGreaterThan(0)
+    })
   })
   it('says how even the two faces are', () => {
     expect(evenness(nowOf(pair(-0.6, 0, -90)).reading)).toBe('No light on Person 1')

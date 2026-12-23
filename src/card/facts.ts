@@ -3,7 +3,7 @@
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { type FaceReading, faces, leads, metered } from '../engine/meter.ts'
 import { NAMES, WHO, aimPoint, boardAim, isUp, middle, people, standpoint } from '../engine/scene.ts'
-import { type OutdoorPlan, type Outdoors, planMoment, sunKind } from '../engine/outdoors.ts'
+import { type OutdoorPlan, type Outdoors, SHADE_AT, planMoment, sunKind } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
 import { compass, formatClock, sunPosition } from '../engine/sun.ts'
 import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
@@ -134,13 +134,20 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
   return { title: scene.name || 'Lighting set-up', summary: summary(now), camera, people: each, items, place: where }
 }
 
-function place({ outdoors }: Now, plan: OutdoorPlan, day: DayLine, mapped: boolean): NonNullable<CardText['place']> {
+function place({ outdoors, reading }: Now, plan: OutdoorPlan, day: DayLine, mapped: boolean): NonNullable<CardText['place']> {
   const t = planMoment(plan)
   const sun = sunPosition(t, plan)
   const at = (ms: number) => formatClock(ms, plan.zone)
   const span = ([a, b]: [number, number]) => `${at(a)}–${at(b)}`
   const facts: Cell[] = [['Sun', sun.altitude > -0.27 ? `${Math.round(sun.altitude)}° up in the ${compass(sun.azimuth)}` : 'below the horizon'], ['Sky', SKY_NAMES[plan.sky]]]
-  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') facts.push(['On them', outdoors.shaded ? 'in shade' : `sun ${sunKind(outdoors.shade.sun) === 'thin' ? 'through trees, ' : ''}${sunSide(sun.azimuth, plan.heading)}`])
+  if (outdoors && outdoors.altitude > 0 && plan.sky !== 'overcast') {
+    const { shade } = outdoors
+    const lit = `sun ${sunKind(shade.sun) === 'thin' ? 'through trees, ' : ''}${sunSide(sun.azimuth, plan.heading)}`
+    const each = faces(reading).map((f) => (shade.sun * f.sunClear < SHADE_AT ? 'in shade' : lit))
+    // One of two people can stand in the shadow of the other
+    if (each.every((v) => v === each[0])) facts.push(['On them', each[0]])
+    else each.forEach((v, i) => facts.push([`On ${NAMES[WHO[i]]}`, v]))
+  }
   facts.push(['Camera looks', `${compass(plan.heading)}, ${Math.round(plan.heading)}°`])
   if (mapped) facts.push(['Sun on the spot', spells(day.lit) || 'not that day'])
   if (mapped && day.thin.length) facts.push(['Through trees', spells(day.thin)])

@@ -99,6 +99,16 @@ describe('the shot card', () => {
       expect(named[0]!.name).toBe('Rembrandt')
     })
   })
+  it('says who the sun is on when one of two people stands in the shadow of the other', () => {
+    const pair = withSecond({ ...scene, where: 'outdoor' }, personBeside(scene))
+    const on = (heading: number) => {
+      const p: OutdoorPlan = { ...plan, date: '2026-12-23', minutes: 630, heading }
+      const now = naturalNow(pair, p)
+      return cardText(now, p, day, true, 'm').place!.facts.filter(([l]) => l.startsWith('On ')).map((c) => c.join(': '))
+    }
+    expect(on(245)).toEqual(['On Person 1: sun from the left', 'On Person 2: in shade'])
+    expect(on(300)).toEqual(['On them: sun from the front left'])
+  })
   it('is named after the place when only daylight is used', () => {
     const t = cardText(naturalNow(scene, plan), plan, day, true, 'm')
     expect(t.title).toBe('Tower Wharf')
