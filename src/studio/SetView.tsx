@@ -160,14 +160,16 @@ export function SetView() {
         )
       })}
       {state.phase === 'ready' && scene.second && people(scene).map((s, i) => {
-        const at = project([s.x, s.tall + 0.1, s.z])
-        if (!at || at[0] < 0 || at[1] < 0 || at[0] > w || at[1] > h) return null
+        // At their feet: above their heads it would sit on the labels of the boards, and a board can hide a head
+        const feet = project([s.x, 0, s.z])
+        const head = project([s.x, s.tall, s.z])
+        if (!feet || !head || feet[0] < 0 || feet[0] > w || feet[1] < 0 || head[1] > h) return null
         const { total } = faces(reading)[i]
         return (
           <button
-            key={WHO[i]} type="button" className={`pin${selected?.kind === WHO[i] ? ' on' : ''}`} style={{ left: at[0], top: at[1] }}
+            key={WHO[i]} type="button" className={`pin feet${selected?.kind === WHO[i] ? ' on' : ''}`} style={{ left: feet[0], top: Math.min(feet[1], h - 32) }}
             title={`${NAMES[WHO[i]]}. Drag to move.`}
-            onPointerDown={pick({ kind: WHO[i] }, [s.x, s.tall, s.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
+            onPointerDown={pick({ kind: WHO[i] }, [s.x, 0, s.z])} onPointerMove={shift} onPointerUp={drop} onPointerCancel={drop}
           ><b style={{ background: 'var(--text)' }}>{i + 1}</b>{total > 0 ? formatAperture(metered(total, scene.camera)) : 'no light'}</button>
         )
       })}

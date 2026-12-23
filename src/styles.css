@@ -219,6 +219,7 @@ summary:hover { color: var(--text); }
 .pin { position: absolute; transform: translate(-50%, -100%); display: flex; align-items: center; gap: 5px; background: #141414e6; border: 1px solid #fff3; border-radius: 11px; padding: 1px 9px 1px 3px; font: 600 12.5px var(--narrow); cursor: move; touch-action: none; }
 .pin b { color: #111; border-radius: 50%; width: 16px; height: 16px; display: grid; place-items: center; font-size: 11px; }
 .pin.on { border-color: #fff; }
+.pin.feet { transform: translate(-50%, 6px); }
 .pin.plain { padding: 1px 9px; color: var(--text-2); font-weight: 500; }
 .pin.plain strong { color: var(--text); font-weight: 600; }
 

@@ -92,10 +92,14 @@ const TELLING: Part[] = ['shadow', 'face', 'lit', 'backdrop', 'chin', 'clothes']
 
 /** The change to put first. Null when nothing shows. */
 export function mainChange(p: PanelItem, list: Change[] = []): Change | null {
+  const peak = (l: Change[]) => Math.max(0, ...l.map((c) => Math.abs(c.stops)))
+  const onFace = list.filter((c) => p.surface !== 'black' && c.part !== 'backdrop' && c.part !== 'clothes')
   // A reflector is there for the face, so the good it does there comes before what it does elsewhere
-  const good = list.filter((c) => p.surface !== 'black' && c.stops >= VISIBLE && c.part !== 'backdrop' && c.part !== 'clothes')
-  const from = good.length ? good : list
-  const most = Math.max(0, ...from.map((c) => Math.abs(c.stops)))
+  const good = onFace.filter((c) => c.stops >= VISIBLE)
+  // But one that helps one person can stand in the other's light, and if that is the bigger change it matters more
+  const harm = onFace.filter((c) => c.who && c.stops <= -VISIBLE)
+  const from = peak(harm) > peak(good) ? harm : good.length ? good : list
+  const most = peak(from)
   if (most < VISIBLE) return null
   // A black board is there for one thing, so what it changes most says it best. Of two people, the one it does more for.
   return from.filter((c) => Math.abs(c.stops) > most * (p.surface === 'black' ? 0.8 : 0.55))

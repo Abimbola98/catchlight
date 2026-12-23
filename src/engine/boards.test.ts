@@ -278,6 +278,17 @@ describe('with two people', () => {
     expect(partPlace({ part: 'shadow' })).toBe('on the shadow side')
     expect(partPlace({ part: 'chin' })).toBe('under the chin')
   })
+  it('says so first when a reflector stands in the light of the other one', () => {
+    const s = pair('rembrandt')
+    const p = put(s, 'round-silver')
+    expect(mainChange(p, does(s, p))!.stops).toBeGreaterThan(1)
+    // Person 2 steps behind it, where the light no longer gets to them
+    const behind = { ...s, second: { ...s.second!, x: 1.3, z: 0.45 } }
+    const list = does(behind, p)
+    expect(list.some((c) => c.who === 'subject' && c.part === 'shadow' && c.stops > 0.2)).toBe(true)
+    expect(mainChange(p, list)).toMatchObject({ who: 'second', part: 'lit' })
+    expect(mainChange(p, list)!.stops).toBeLessThan(-2)
+  })
   it('darkens the clothes of whoever it is asked to', () => {
     const s = pair('hard', { x: -0.45 }, { x: 0.45, z: 0 })
     for (const who of WHO) {
