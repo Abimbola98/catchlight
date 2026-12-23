@@ -32,7 +32,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Shade comes from OpenStreetMap buildings. Google's city is only looked at: its terms do not allow working things out from it.
 - Saved sets must keep opening. After changing the scene's shape, teach `reopen` and `isScene` in `src/state.ts` about the old one, and test it.
 - Everything that syncs carries the date it last changed, and the later change wins. A deletion is a dated change to nothing. Something merely missing is never a deletion. Change `saved`, `kit`, `custom` and `plan` through the store's own actions, which date them. What arrives goes through `receive`, which checks it with `isScene` and `reopen`.
-- Test links have their own file in the store. Never let them reach the live one.
+- Test links share one file in the store, apart from the live one. Never let them reach the live one.
 - The Google key stays in the visitor's browser. Never log it, send it anywhere but Google, or commit it.
 - Place search runs only when they press Enter. Nominatim forbids searching as you type, and allows one request a second.
 
@@ -45,6 +45,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 - The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
+- The live site and every test link share one store and its 2,000 free writes a month. Going over closes it for 30 days. Keep the pauses in `src/sync/client.ts`, and never save to a test link in a loop.
 
 ## Known limits
 
@@ -52,4 +53,4 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Shade ignores trees, hills and awnings.
 - Google's city has only been tested against a stand-in server, never with a real key.
 - The set being worked on and the units stay on each device. The outdoor plan syncs as one thing, so the later change replaces all of it.
-- Syncing has only been tested against an imitation of Vercel's Blob service, until the owner connects a real store.
+- Opening with no signal has been tried in Chrome and the iPhone simulator, not yet on a real phone.

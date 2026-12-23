@@ -12,13 +12,15 @@ Your saved sets, kit, the lights you typed in and your outdoor plan are the same
 
 Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. The map, and shade from buildings, need a connection. Safari clears its copy after a week without use, so open the app once before you leave.
 
-Sharing needs a private store on your Vercel project, which you add once:
+They are kept in a private store on your Vercel project, `catchlight-studio-blob`, in London. The free plan allows 2,000 saves a month, and an hour of changing the outdoor plan uses about 60 at most. Going over closes the store for 30 days. The app then carries on with each browser's own copy.
 
-1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Database**, **Blob**, **Continue**.
-2. Set **Region** to London, where the app's own function runs, and leave **Access** on **Private**. Neither can be changed later. Then **Create**.
-3. Under **Deployments**, open the **⋯** menu of the newest one marked **Production** and choose **Redeploy**, so the website learns about the store.
+The set-up menu says "Your set-ups are shared with your other devices." If it ever says "in this browser only", the website cannot find the store. On [vercel.com](https://vercel.com), open the `catchlight-studio` project and check these:
 
-The set-up menu then says "Your set-ups are shared with your other devices." If it still says "in this browser only", check that **Enable access to System Environment Variables** is ticked under **Environment Variables**, then redeploy. Until there is a store, each browser keeps its own sets, and **Save to a file** and **Open a file** move them.
+1. Under **Storage**, the store is there, and its **Projects** page lists `catchlight-studio` with **Production, Preview**. To make a new store, choose **Create Database**, **Blob**, **Continue**, set **Region** to London, leave **Access** on **Private**, then **Create**.
+2. Under **Environment Variables**, **Enable access to System Environment Variables** is ticked.
+3. Under **Deployments**, open the **⋯** menu of the newest one marked **Production** and choose **Redeploy**, so the website picks up the change.
+
+Until then, **Save to a file** and **Open a file** move sets between devices.
 
 ## Set
 
