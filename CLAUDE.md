@@ -16,7 +16,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 ## Where things are
 
 - `src/engine`: pure sums with no browser in them. Scene data, lights and modifiers (`gear.ts`), the meter, the shape of a person that shades the other (`body.ts`), exposure, sun and sky. `boards.ts` finds places for reflectors and flags, and works out what each one changes. `space.ts` knows what the picture takes in, and moves a reflector out of it.
-- `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`).
+- `src/render`: the picture. A path tracer in WebGL2 shaders, and the person (`figure.bin`, gzipped, made by `npm run figure`). `inShot.ts` tells which lights are in the picture and moves one out of it, going by the very shapes that the photo draws.
 - `src/studio`: the Set side. Plan, side and 3D views, the gear list, camera dials.
 - `src/location`: the outdoor side. Map, day strip, 3D place, Google's city. What hides the sun is in `buildings.ts`, `land.ts` and `trees.ts`, put together for the pin in `spot.ts`. `counted.ts` says in words what was counted.
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
@@ -29,6 +29,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 - Every reading comes from `src/engine/meter.ts`. The shaders do the same sums from the same `emitter.ts` data, so the photo and the numbers must agree. Change both together. The plan's light map (`src/studio/field.ts`) does them too. Outdoors the meter uses the shader's own sky and ground, through `Ambient` in `outdoors.ts`.
 - Readings are light falling on a surface, as a meter gives it. A rim light's shine on the skin shows in the photo only, so compare the two with the rim light off.
+- A light only moves when they press a button for it. Where it stands is their choice and sets its exposure, and it may be in the picture on purpose, so the app says so and leaves it there.
 - `body.ts` is fitted to the person in the photo, and `body.test.ts` holds the two together. Fit it again if `figure.bin` changes.
 - A figure for a real light needs a source, named in that light's `basis` in `gear.ts`. Without one, say there that it is estimated.
 - Shade comes from OpenStreetMap buildings, trees and woods, and from Mapterhorn's land heights. Google's city is only looked at: its terms do not allow working things out from it.

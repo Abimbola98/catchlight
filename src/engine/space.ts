@@ -36,8 +36,8 @@ export const onStand = (b: PanelItem) => !standsAlone(b) && b.height - b.h / 2 >
 /** Straight out of the picture across the floor, on the side where a board is. Its stand has one foot that way, so that the others hardly reach in. */
 export const wayOut = (v: View, b: PanelItem): Vec3 => scale(v.right, dot(sub([b.x, b.height, b.z], v.from), v.right) < 0 ? -1 : 1)
 
-/** The board and the stand under it, as flat shapes and straight lines. */
-function parts(v: View, b: PanelItem): Vec3[][] {
+/** A board and the stand under it, as flat shapes and straight lines. */
+export function parts(v: View, b: PanelItem): Vec3[][] {
   if (!onStand(b)) return [outline(b)]
   const { hub, reach } = legs(b.height)
   const out = yawOf(wayOut(v, b))
@@ -53,16 +53,35 @@ const cut = (shape: Vec3[], n: Vec3): Vec3[] => shape.flatMap((p, i) => {
   return a > 0 ? [p, ...edge] : edge
 })
 
-/** Is any of the board, or of its stand, in the picture? */
-export function shows(v: View, b: PanelItem): boolean {
+/** Does one thing hide all of these spots from the lens? What a flat thing hides has no gaps, so that goes for everything between them too. */
+export type Hides = (lens: Vec3, spots: Vec3[]) => boolean
+
+/** Does the lens see any of this triangle past what hides it? It looks every couple of centimetres. */
+function peeks(a: Vec3, b: Vec3, c: Vec3, hides: (spots: Vec3[]) => boolean): boolean {
+  const [ab, bc, ca] = [len(sub(b, a)), len(sub(c, b)), len(sub(a, c))]
+  // Turned so that the longest side comes first, because that is the one to halve
+  if (bc > ab || ca > ab) return bc >= ca ? peeks(b, c, a, hides) : peeks(c, a, b, hides)
+  if (hides([a, b, c])) return false
+  if (!hides([scale(add(add(a, b), c), 1 / 3)])) return true
+  if (!(ab > 0.02)) return false
+  const half = scale(add(a, b), 0.5)
+  return peeks(a, half, c, hides) || peeks(half, b, c, hides)
+}
+
+/** Is any of these flat shapes in the picture? What the lens cannot see past other things does not count, if told what `hides` it. */
+export function takesIn(v: View, shapes: Vec3[][], hides?: Hides): boolean {
   const planes = [v.ahead, ...Object.values(v.sides)]
-  return parts(v, b).some((part) => {
-    let shape = part.map((p) => sub(p, v.from))
+  return shapes.some((flat) => {
+    let shape = flat.map((p) => sub(p, v.from))
     if (planes.some((n) => shape.every((p) => dot(p, n) <= 0))) return false
     for (const n of planes) shape = cut(shape, n)
-    return shape.length > 0
+    if (!hides) return shape.length > 0
+    return shape.some((p, i) => i > 1 && peeks(shape[0], shape[i - 1], p, (spots) => hides(v.from, spots.map((q) => add(v.from, q)))))
   })
 }
+
+/** Is any of the board, or of its stand, in the picture? */
+export const shows = (v: View, b: PanelItem): boolean => takesIn(v, parts(v, b))
 
 /** Tells whether a point is in the room: above the floor, within the walls and in front of the backdrop. */
 export function inRoom({ where, backdrop, room: r }: SetScene): (p: Vec3) => boolean {
@@ -76,7 +95,8 @@ export function inRoom({ where, backdrop, room: r }: SetScene): (p: Vec3) => boo
   }
 }
 
-const cm = (v: number) => Math.round(v * 100) / 100
+/** To the nearest centimetre. */
+export const cm = (v: number) => Math.round(v * 100) / 100
 
 /**
  * A board turned by `pose`, and moved just far enough to be out of the picture if that puts it there. It leaves by the

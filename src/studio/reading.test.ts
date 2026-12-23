@@ -3,8 +3,10 @@ import { buildEmitter } from '../engine/emitter.ts'
 import { faces, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, outdoorLight } from '../engine/outdoors.ts'
 import { buildRecipe, lightAround, personBeside } from '../engine/presets.ts'
-import { type SetScene, headPoint } from '../engine/scene.ts'
-import { type Now, evenness, inTheWay, patternOf, readLight } from './reading.ts'
+import { type Framing, type LightItem, type SetScene, frameSubject, headPoint, withSecond } from '../engine/scene.ts'
+import { outOfShot } from '../render/inShot.ts'
+import type { Units } from '../state.ts'
+import { type Now, evenness, inTheWay, lightsShown, movedOut, patternOf, readLight } from './reading.ts'
 import { labelSpot, noteSpot } from './silhouette.ts'
 
 const one = buildRecipe('hard')
@@ -83,6 +85,52 @@ describe('what the app says about two people', () => {
     expect(to('subject')).toEqual(headPoint(scene.subject))
     expect(to('second')).toEqual(headPoint(scene.second!))
     expect(to('both')[0]).toBeCloseTo(0.4, 9)
+  })
+})
+
+describe('what the app says about lights in the picture', () => {
+  const both = (s: SetScene) => withSecond(s, personBeside(s))
+  const framed = (s: SetScene, id: Framing['id']): SetScene => ({ ...s, camera: frameSubject(s.camera, s, id) })
+  const lit = (s: SetScene, tag: string) => s.lights.find((l) => l.tag === tag)!
+  /** This set with a light changed. */
+  const having = (s: SetScene, tag: string, p: Partial<LightItem>): SetScene => ({ ...s, lights: s.lights.map((l) => (l.tag === tag ? { ...l, ...p } : l)) })
+
+  it('names them', () => {
+    const s = both(buildRecipe('rembrandt'))
+    const more = (tags: string) => ({ ...s, lights: [...s.lights, ...[...tags].map((tag, i) => ({ ...lit(s, 'B'), id: tag, tag, x: 0.6 - i * 0.2 }))] })
+    expect(lightsShown(nowOf(buildRecipe('rembrandt')))).toBeNull()
+    expect(lightsShown(nowOf(s))).toBe('Light B is in the picture.')
+    expect(lightsShown(nowOf(more('C')))).toBe('Lights B and C are in the picture.')
+    expect(lightsShown(nowOf(more('CD')))).toBe('Lights B, C and D are in the picture.')
+  })
+
+  describe('says what moving one out has done', () => {
+    /** The words after pressing the button. */
+    const said = (s: SetScene, tag: string, units: Units = 'm') => movedOut(nowOf(s), nowOf(having(s, tag, outOfShot(s, lit(s, tag).id)!)), lit(s, tag).id, units)
+
+    it('to the person it lights', () => {
+      expect(said(framed(buildRecipe('clamshell'), 'half'), 'B')).toBe('It has moved 0.06 m down, so they get 0.1 stops less of it.')
+      expect(said(framed(buildRecipe('clamshell'), 'full'), 'B')).toBe('It has moved 0.97 m to camera right, so they get 0.9 stops less of it.')
+    })
+    it('to each of two people, if they would notice', () => {
+      // Person 2 gets a twenty-fifth of a stop more, which nobody would see
+      expect(said(both(buildRecipe('double-rim')), 'B')).toBe('It has moved 0.17 m to camera right, so Person 1 gets 0.2 stops less of it.')
+      expect(said(framed(both(buildRecipe('clamshell')), 'full'), 'B')).toBe('It has moved 0.72 m to camera left, so Person 1 gets 0.6 stops less of it and Person 2 gets 1.0 stop less.')
+    })
+    it('when they get more', () => {
+      const s = buildRecipe('hard')
+      const { x, z } = lit(s, 'A')
+      // Half as far away is two stops more
+      expect(movedOut(nowOf(s), nowOf({ ...s, lights: [{ ...lit(s, 'A'), height: 1.62, x: x / 2, z: z / 2 }] }), lit(s, 'A').id, 'm')).toMatch(/, so they get [12]\.\d stops more of it\.$/)
+    })
+    it('in feet and inches', () => {
+      expect(said(both(buildRecipe('double-rim')), 'B', 'ft')).toMatch(/^It has moved 0′ 7″ to camera right, /)
+    })
+    it('and no more than that when next to none of its light is on them', () => {
+      const s = both(buildRecipe('rembrandt'))
+      for (const p of [{ on: false }, { power: -8 }]) expect(said(having(s, 'B', p), 'B')).toBe('It has moved 0.25 m to camera right.')
+      expect(said(having(s, 'B', { aim: 'free', yaw: 180, pitch: 0 }), 'B')).toMatch(/^It has moved 0\.\d\d m to camera right\.$/)
+    })
   })
 })
 

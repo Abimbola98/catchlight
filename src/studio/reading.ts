@@ -3,10 +3,12 @@ import { type Change, changes } from '../engine/boards.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type FaceReading, type Reading, type SetReading, faceOn, faces, leads, readSet } from '../engine/meter.ts'
 import { type OutdoorPlan, type Outdoors, SHADE_AT, outdoorLight } from '../engine/outdoors.ts'
-import { NAMES, type PanelItem, type SetScene, aimPoint, cameraPos } from '../engine/scene.ts'
-import { DEG, type Vec3, len, sub, wrap180, yawOf } from '../engine/vec.ts'
-import { useApp } from '../state.ts'
-import { stopsOf } from '../ui/format.ts'
+import { type LightItem, NAMES, type PanelItem, type SetScene, WHO, aimPoint, cameraPos } from '../engine/scene.ts'
+import { viewOf } from '../engine/space.ts'
+import { DEG, type Vec3, dot, len, sub, wrap180, yawOf } from '../engine/vec.ts'
+import { inShot } from '../render/inShot.ts'
+import { type Units, useApp } from '../state.ts'
+import { formatLength, stopsOf } from '../ui/format.ts'
 
 export interface Now {
   /** the set as it stands, with boards that follow the light turned to it and out of the picture */
@@ -102,6 +104,38 @@ export function inTheWay({ scene, reading, outdoors }: Pick<Now, 'scene' | 'read
     if (outdoors?.ambient.sun && !outdoors.shaded && f.sunClear < 0.87) out.push({ id: 'sun', words: `${other} hides ${f.sunClear < SHADE_AT ? '' : 'part of '}the sun from ${them}.` })
     return out
   })
+}
+
+const pictured = new WeakMap<Now, LightItem[]>()
+
+/** The lights that the photo shows any of. Two panels ask, so the answer is kept. */
+export function inPicture(now: Now): LightItem[] {
+  let list = pictured.get(now)
+  if (!list) pictured.set(now, (list = inShot(now.scene, now.emitters)))
+  return list
+}
+
+/** Those lights in words. One may be there on purpose, so it is only a note. */
+export function lightsShown(now: Now): string | null {
+  const tags = inPicture(now).map((l) => l.tag)
+  const last = tags.pop()
+  return !last ? null : tags.length ? `Lights ${tags.join(', ')} and ${last} are in the picture.` : `Light ${last} is in the picture.`
+}
+
+/** What moving a light out of the picture has done, in words: how far it went, and what that changed for the people it lights. */
+export function movedOut(before: Now, after: Now, id: string, units: Units): string {
+  const [from, to] = [before, after].map(({ scene }) => scene.lights.find((l) => l.id === id)!)
+  const d: Vec3 = [to.x - from.x, to.height - from.height, to.z - from.z]
+  const way = d[1] ? (d[1] > 0 ? 'up' : 'down') : `to camera ${dot(d, viewOf(before.scene).right) > 0 ? 'right' : 'left'}`
+  const then = faces(after.reading)
+  const gets = faces(before.reading).flatMap((f, i) => {
+    const [was, is] = [f, then[i]].map((r) => r.lights.find((l) => l.id === id)!)
+    const stops = Math.log2(is.lux / was.lux)
+    // Nobody sees a twentieth of a stop, or any change in the little that a light for the background spills on them
+    if (!Number.isFinite(stops) || Math.abs(stops) < 0.05 || was.role === 'background') return []
+    return [`${then.length > 1 ? `${NAMES[WHO[i]]} gets` : 'they get'} ${stopsOf(stops)} ${stops > 0 ? 'more' : 'less'}`]
+  })
+  return `It has moved ${formatLength(len(d), units)} ${way}${gets.length ? `, so ${[`${gets[0]} of it`, ...gets.slice(1)].join(' and ')}` : ''}.`
 }
 
 export const TAG_COLORS: Record<string, string> = {

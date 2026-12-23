@@ -101,8 +101,8 @@ function stand(b: MeshBuilder, top: Vec3, towards: Vec3) {
   }
 }
 
-/** `boom`: where on the floor the stand goes when it cannot be right under the light. */
-export function addLight(b: MeshBuilder, e: Emitter, mod: Modifier, kind: 'flash' | 'led', pocket: boolean, boom: [number, number] | null = null) {
+/** `boom`: where on the floor the stand goes when it cannot be right under the light. `under`: what to build the stand in, if it is wanted apart. */
+export function addLight(b: MeshBuilder, e: Emitter, mod: Modifier, kind: 'flash' | 'led', pocket: boolean, boom: [number, number] | null = null, under = b) {
   const { pos, right, up, fwd, hw, hh } = e
   const at = (f: number, r = 0, u = 0): Vec3 => add(add(add(pos, scale(fwd, f)), scale(right, r)), scale(up, u))
   let head = -mod.depth
@@ -161,10 +161,10 @@ export function addLight(b: MeshBuilder, e: Emitter, mod: Modifier, kind: 'flash
   if (boom) {
     const top: Vec3 = [boom[0], Math.max(1.2, grip[1] - 0.12), boom[1]]
     const arm = sub(top, grip)
-    b.tube(grip, add(top, scale(arm, 0.32)), 0.009, 0.013, M.metal, 8)
-    b.box(add(top, scale(arm, 0.32)), [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.055, 0.085, 0.04, M.nylon)
-    stand(b, top, arm)
-  } else if (grip[1] > 0.1) stand(b, grip, fwd)
+    under.tube(grip, add(top, scale(arm, 0.32)), 0.009, 0.013, M.metal, 8)
+    under.box(add(top, scale(arm, 0.32)), [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.055, 0.085, 0.04, M.nylon)
+    stand(under, top, arm)
+  } else if (grip[1] > 0.1) stand(under, grip, fwd)
 }
 
 export function addPanelStand(b: MeshBuilder, at: Vec3, faces: Vec3, foot: Vec3) {
