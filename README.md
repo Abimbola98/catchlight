@@ -29,6 +29,8 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - The curved lines on the plan join places that meter the same.
 - The photo shows what the camera would record. Click it for a spot reading. **Stops** colours every part by its exposure.
 - **Set to f/…** changes a light's power until it meters at your aperture.
+- **Add person**, beside the subject, puts a second person on the set, with their own place, direction, height, skin, hair and top. You then see a reading for each face and the difference in stops, and the app says when one of them stands in the other's light. Location shows both, one either side of the pin.
+- With two people, **Points at** aims a light at one of them, or halfway between the two.
 - The set-up menu holds ten starting points and your own saved sets.
 
 ## Location
@@ -55,6 +57,7 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 
 - The AD200 figures come from Godox's guide numbers and one published meter test of the original AD200. Lights without a published figure are estimated and can be half a stop out or more. Every light says where its figure comes from under **Match my meter, and flash facts**.
 - Meter a light once, type the f-number into **Match my meter**, and the app corrects that light.
+- With two people, the difference between their faces is usually within a quarter of a stop of the photo. It can be about a stop out where the edge of one person's shadow crosses the other's face, or when every light is behind them.
 - Passing your sync speed is assumed to cost 1.5 stops. Change it under **Camera**, **My camera body**.
 - Daylight is a model of a clear, hazy or overcast sky, so take a meter reading before you shoot.
 
