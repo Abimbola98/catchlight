@@ -48,6 +48,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 - The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
+- The iPhone simulator paints the photo black and puts the whole 3D place in shade. The Mac's own Safari engine draws both properly, so judge pictures there.
 - The live site and every test link share one store and its 2,000 free writes a month. Going over closes it for 30 days. Keep the pauses in `src/sync/client.ts`, and never save to a test link in a loop.
 
 ## Known limits
