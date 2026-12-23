@@ -348,6 +348,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     g.fillStyle = '#1a1a1a'
     g.fillRect(photo.x, photo.y, photo.w, photo.h)
     if (picture) g.drawImage(picture, photo.x, photo.y, photo.w, photo.h)
+    else say(g, 'No picture preview', photo.x + photo.w / 2, photo.y + photo.h / 2, text(28), '#b2b2b2', photo.w - GAP, 'center')
   })
   const gear = t.items.length > 0
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))

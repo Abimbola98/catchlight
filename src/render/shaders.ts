@@ -588,9 +588,9 @@ void main(){
   if (any(isnan(L)) || any(isinf(L))) L = vec3(0.);
 
   ivec2 px = ivec2(gl_FragCoord.xy);
-  float k = 1./float(uSample + 1);
-  vec4 c = vec4(L, 1.), g = vec4(gN, min(gZ, 60.)), a = vec4(gA, dot(L, vec3(.2126, .7152, .0722)));
-  a.w *= a.w; // second moment, for judging noise
+  float k = 1./float(uSample + 1), y = dot(L, vec3(.2126, .7152, .0722));
+  // y*y, the second moment, is for judging noise. It sits beside the light because squares this big need full precision
+  vec4 c = vec4(L, y*y), g = vec4(gN, min(gZ, 60.)), a = vec4(gA, 1.);
   if (uSample > 0) {
     c = mix(texelFetch(uPrev0, px, 0), c, k);
     g = mix(texelFetch(uPrev1, px, 0), g, k);
@@ -618,7 +618,8 @@ void main(){
     float m1 = 0., m2 = 0., w = 0.;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
-      m1 += dot(texelFetch(uSrc, q, 0).rgb, LUM); m2 += texelFetch(uAlb, q, 0).w; w += 1.;
+      vec4 s = texelFetch(uSrc, q, 0);
+      m1 += dot(s.rgb, LUM); m2 += s.w; w += 1.;
     }
     m1 /= w; m2 /= w;
     float al = max(dot(a0.rgb, LUM), .02);
