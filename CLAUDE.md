@@ -10,7 +10,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - A new worktree needs `npm ci` first.
 - Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
 - Look at the result in a browser, on both Set and Location, and at phone width (390 px).
-- The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks.
+- The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks. That sign-in is also all that guards their saved sets, at `/api/sync`.
 - Write for a photographer in plain words. The subject is "they".
 
 ## Where things are
@@ -42,7 +42,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - `vercel.json` holds a Content-Security-Policy that blocks any address not listed. `npm run dev` does not apply it, but `npm run build && npm run preview` does. Add any new outside address there and to the README's table.
 - The photo keeps the graphics chip busy for several seconds. Two running at once look stuck when they are only slow.
 - Map, 3D place and Google load when first opened. Keep them behind `import()`, inside a `Boundary`, so the first screen stays small and a failed download shows a message.
-- Every file in `api/` becomes a public address, so keep tests and helpers out of it.
+- Every script in `api/` becomes an address on the website, so keep tests and helpers out of it.
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 
 ## Known limits

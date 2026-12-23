@@ -10,15 +10,15 @@ Only you can open it. It asks you to sign in to Vercel once on each device.
 
 Your saved sets, kit, the lights you typed in and your outdoor plan are the same on every device you sign in on. A change shows on the others when you open or come back to the app there. If two devices change the same thing, the later change stays. The set you are working on stays on that device until you save it.
 
-Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. Maps need a connection.
+Each browser keeps its own copy as well. Once you have opened the app in a browser, it opens and works there with no signal, and your changes go up when the connection is back. The map, and shade from buildings, need a connection. Safari clears its copy after a week without use, so open the app once before you leave.
 
-This needs a private store, which you add once:
+Sharing needs a private store on your Vercel project, which you add once:
 
-1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Storage**, **Blob**.
-2. Choose **Private** and a region near you, such as London, then **Create**. Neither can be changed later.
-3. Under **Deployments**, choose **Redeploy** on the newest one, so the website learns about the store.
+1. On [vercel.com](https://vercel.com), open the `catchlight-studio` project, then **Storage**, **Create Storage**, **Blob**, **Continue**.
+2. Choose **Private**, a name, and a region near you, such as London, then **Create**. You cannot make it private or move it later.
+3. Under **Deployments**, open the **⋯** menu of the newest one marked **Production** and choose **Redeploy**, so the website learns about the store.
 
-The set-up menu then says "Your set-ups are shared with your other devices." If it still says "in this browser only", check that **Enable access to System Environment Variables** is ticked under **Environment Variables**. Until there is a store, each browser keeps its own sets, and **Save to a file** and **Open a file** move them.
+The set-up menu then says "Your set-ups are shared with your other devices." If it still says "in this browser only", check that **Enable access to System Environment Variables** is ticked under **Environment Variables**, then redeploy. Until there is a store, each browser keeps its own sets, and **Save to a file** and **Open a file** move them.
 
 ## Set
 
@@ -75,7 +75,7 @@ Vercel's free plan is for [personal, non-commercial use](https://vercel.com/docs
 One improvement per chat works best. Open this folder in Claude Code, start a new chat and say what you want.
 
 1. The chat works on its own branch and opens a pull request.
-2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. Test links ask for the same sign-in.
+2. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. Test links ask for the same sign-in and keep their own sets, so nothing you try there touches your real ones.
 3. Merge the pull request and the website updates by itself. If a check fails, the website stays as it was.
 
 ## Run it on this computer
@@ -90,6 +90,6 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:5178. It keeps its own sets, separate from the website's. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
+Then open http://localhost:5178. It keeps its own sets, separate from the website's, and never reaches your store. To use Google's 3D city here too, add `http://localhost:5178/*` to your key's websites.
 
 `npm test` runs the checks. `npm run build` makes a finished copy in `dist`, and `npm run preview` opens that copy with the website's own security rules. `npm run figure` rebuilds the person.
