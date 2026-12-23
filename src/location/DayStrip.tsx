@@ -84,13 +84,17 @@ export function DayStrip({ day }: { day: DayLine }) {
     }
     outline('land', '#2c3138')
     if (day.steps.some((s) => s.glade?.crowns.length || s.glade?.woods.length)) {
-      // How much of the sun is lost at every height, a dot for each step and each pixel and a half, smoothed as it is drawn
+      // How much of the sun is lost at every height, a dot for each step and each pixel and a half
       const rows = 40
-      const dots = new ImageData(day.steps.length, rows)
-      day.steps.forEach((s, i) => {
-        for (let j = 0; s.glade && j < rows; j++) {
-          const lost = 1 - through(s.glade, ((1 - (j + 0.5) / rows) * (TALL - 14) * top) / (TALL - 22), day.bare)
-          dots.data.set([14, 19, 9, lost * 225], (j * dots.width + i) * 4)
+      const lost = day.steps.map(({ glade }) => Array.from({ length: rows }, (_, j) => (glade ? 1 - through(glade, ((1 - (j + 0.5) / rows) * (TALL - 14) * top) / (TALL - 22), day.bare) : 0)))
+      const dots = new ImageData(lost.length, rows)
+      // A dot is in a crown or out of it, so each is blended with its neighbours. Without that, round crowns have steps
+      const near = [[-1, 1], [0, 2], [1, 1]]
+      lost.forEach((_, i) => {
+        for (let j = 0; j < rows; j++) {
+          let sum = 0
+          for (const [di, a] of near) for (const [dj, b] of near) sum += a * b * (lost[i + di]?.[clamp(j + dj, 0, rows - 1)] ?? 0)
+          dots.data.set([14, 19, 9, (sum / 16) * 225], (j * dots.width + i) * 4)
         }
       })
       const small = Object.assign(document.createElement('canvas'), { width: dots.width, height: rows })

@@ -228,6 +228,8 @@ summary:hover { color: var(--text); }
 .map .maplibregl-ctrl-scale { background: #111c; color: #eee; border-color: #eee; font: 500 12px var(--narrow); }
 .map .maplibregl-ctrl.maplibregl-ctrl-attrib { background: #111c; color: #ddd; font: 400 11.5px var(--sans); }
 .map .maplibregl-ctrl-attrib a { color: #eee; }
+/* On a phone the credits fill the bottom line, so the scale stands above them */
+@media (max-width: 680px) { .map .maplibregl-ctrl.maplibregl-ctrl-attrib { font-size: 11px; } .map .maplibregl-ctrl-bottom-left { bottom: 22px; } }
 .pinpoint { pointer-events: none; }
 .pinpoint svg { display: block; overflow: visible; }
 .dial { fill: #1118; fill-opacity: .16; stroke: #111; stroke-width: 1.5; stroke-opacity: .75; }
@@ -292,7 +294,7 @@ summary:hover { color: var(--text); }
 .counted { border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; color: var(--text-3); }
 .counted h3 { font-size: 13px; font-weight: 500; color: var(--text-2); }
 .counted ul { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 5px; }
-.counted .btn { margin-top: 8px; }
+.counted .btn { margin-top: 8px; color: var(--text); }
 .place-panel .field .seg { align-self: flex-start; }
 
 /* ---- 3D place ---- */

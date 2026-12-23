@@ -66,7 +66,7 @@ export default function MapView({ day }: { day: DayLine }) {
     loadStyle(shadows).then((style) => {
       if (gone) return
       const { lat, lon } = useApp.getState().plan
-      m = new MapLibre({ container: box.current!, style, center: [lon, lat], zoom: 16.3, maxPitch: 0, attributionControl: { compact: false, customAttribution: '<a href="https://mapterhorn.com/attribution">Hills © Mapterhorn</a>' } })
+      m = new MapLibre({ container: box.current!, style, center: [lon, lat], zoom: 16.3, maxPitch: 0, attributionControl: { compact: false, customAttribution: '<a href="https://mapterhorn.com/attribution" target="_blank">© Mapterhorn</a>' } })
       m.addControl(new NavigationControl(), 'top-right')
       m.addControl(new ScaleControl({ maxWidth: 110 }), 'bottom-left')
       marker.current = new Marker({ element: pin, pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat([lon, lat]).addTo(m)
