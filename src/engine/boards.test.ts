@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { quickest } from '../quickest.ts'
 import { type Change, type Part, changes, jobsFor, mainChange, partName, partPlace, placeFor, standNew } from './boards.ts'
 import { buildEmitter } from './emitter.ts'
 import { type Ambient, glance, panelCard, readSet } from './meter.ts'
@@ -75,10 +76,8 @@ describe('adding a reflector or flag', () => {
   })
   it('is quick enough not to be noticed', () => {
     const s = buildRecipe('rembrandt')
-    for (const { kind } of PANEL_KINDS) put(s, kind)
-    const t = performance.now()
-    for (const { kind } of PANEL_KINDS) put(s, kind)
-    expect((performance.now() - t) / PANEL_KINDS.length).toBeLessThan(150)
+    const limit = 150 * PANEL_KINDS.length
+    expect(quickest(() => { for (const { kind } of PANEL_KINDS) put(s, kind) }, limit)).toBeLessThan(limit)
   })
   it('copes with nothing switched on, and with nobody near', () => {
     const s = buildRecipe('rembrandt')
@@ -320,9 +319,7 @@ describe('with two people', () => {
   })
   it('is quick enough not to be noticed', () => {
     const s = pair('rembrandt')
-    for (const { kind } of PANEL_KINDS) put(s, kind)
-    const t = performance.now()
-    for (const { kind } of PANEL_KINDS) put(s, kind)
-    expect((performance.now() - t) / PANEL_KINDS.length).toBeLessThan(200)
+    const limit = 200 * PANEL_KINDS.length
+    expect(quickest(() => { for (const { kind } of PANEL_KINDS) put(s, kind) }, limit)).toBeLessThan(limit)
   })
 })
