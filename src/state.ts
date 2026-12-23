@@ -1,6 +1,6 @@
 /** Everything the app remembers: the set, undo history, saved set-ups, the user's kit and the outdoor plan. */
 
-import { create } from 'zustand'
+import { type StateCreator, create } from 'zustand'
 import { standNew } from './engine/boards.ts'
 import { buildEmitter } from './engine/emitter.ts'
 import { type CustomLight, lightSpec, setCustomLights } from './engine/gear.ts'
@@ -9,6 +9,7 @@ import { MY_LIGHT, TAGS, buildRecipe, lightAround, newId, panelAround } from './
 import { type LightItem, type PanelItem, type SetScene } from './engine/scene.ts'
 import { localDate, sunDay, zoneOffset, zonedTime } from './engine/sun.ts'
 import { wrap180 } from './engine/vec.ts'
+import { type Entries, LONG_AGO, type Stamps, stamped, toEntries } from './sync/entries.ts'
 
 export type Selection = { kind: 'light' | 'panel'; id: string } | { kind: 'subject' | 'camera' | 'set' } | null
 export type Units = 'm' | 'ft'
@@ -29,6 +30,8 @@ interface Kept {
   kit: Record<string, number>
   custom: CustomLight[]
   units: Units
+  /** when the things that travel between devices last changed here */
+  stamps: Stamps
 }
 
 export interface AppState extends Kept {
@@ -112,6 +115,11 @@ function firstPlan(): OutdoorPlan {
   return { name, lat, lon, zone, date, minutes, heading: 300, sky: 'clear', ground: 'paving', shade: 'auto', mapShade: null }
 }
 
+/** Whether the pin is still where the app put it, so this is not yet a place they chose. */
+const unplaced = ({ zone, lat, lon }: OutdoorPlan) => CITIES[zone]?.[1] === lat && CITIES[zone][2] === lon
+
+const FIRST_KIT: Record<string, number> = { [MY_LIGHT]: 2 }
+
 /** Spots the app used to open on that turned out to be in the river or beside a wall. */
 const RETIRED: Record<string, string> = { '51.5055,-0.0754': 'Europe/London', '51.5049,-0.0778': 'Europe/London', '51.5071,-0.077': 'Europe/London', '25.1955,55.275': 'Asia/Dubai' }
 
@@ -139,10 +147,17 @@ function restore(): Partial<Kept> {
     if (k.scene && !isScene(k.scene)) delete k.scene
     k.saved = (k.saved ?? []).filter((s) => isScene(s.scene))
     k.plan = reopen(k.plan) ?? firstPlan()
+    k.stamps ??= firstStamps(k.plan, k.kit, k.custom)
     return k
   } catch {
     return {}
   }
+}
+
+/** Dates for what was kept before anything had one. They are long ago, so any change made since is later. What the app itself started with gets none. */
+function firstStamps(plan: OutdoorPlan, kit = FIRST_KIT, custom: CustomLight[] = []): Stamps {
+  const names = Object.keys({ ...FIRST_KIT, ...kit }).filter((id) => kit[id] !== FIRST_KIT[id]).map((id) => `kit/${id}`).concat(custom.map((c) => `light/${c.id}`))
+  return { plan: unplaced(plan) ? 1 : LONG_AGO, ...Object.fromEntries(names.map((name) => [name, LONG_AGO])) }
 }
 
 /** Enough of a check to keep a damaged or foreign file from breaking the app. */
@@ -157,6 +172,12 @@ export function isScene(v: unknown): v is SetScene {
   )
 }
 
+/** The same for a light they typed in. */
+export function isCustomLight(v: unknown): v is CustomLight {
+  const c = v as CustomLight
+  return !!c && typeof c === 'object' && typeof c.id === 'string' && typeof c.name === 'string' && (c.kind === 'flash' || c.kind === 'led') && c.power > 0 && Number.isFinite(c.power) && (c.figure === undefined || c.figure > 0)
+}
+
 const kept = restore()
 setCustomLights(kept.custom ?? [])
 
@@ -165,13 +186,25 @@ let lastAt = 0
 
 export const nextTag = (lights: LightItem[]) => TAGS.find((t) => !lights.some((l) => l.tag === t)) ?? '+'
 
-export const useApp = create<AppState>()((set, get) => ({
+/**
+ * Dates every change made on this device, so that devices can tell whose is later. What another device changed comes in
+ * by `receive`, with its own dates. A plan whose pin they never placed gets a date before LONG_AGO: it travels, but on a
+ * new phone it must not replace the shoot they planned on another device.
+ */
+const dated = (make: StateCreator<AppState>): StateCreator<AppState> => (put, get, api) =>
+  make((change) => put((s) => {
+    const next = { ...s, ...(typeof change === 'function' ? change(s) : change) }
+    return { ...next, stamps: stamped(s, next, (name) => (name === 'plan' && unplaced(next.plan) ? Date.now() / 1e6 : Date.now())) }
+  }), get, api)
+
+export const useApp = create<AppState>()(dated((set, get) => ({
   scene: buildRecipe('rembrandt'),
   plan: firstPlan(),
   saved: [],
-  kit: { [MY_LIGHT]: 2 },
+  kit: FIRST_KIT,
   custom: [],
   units: 'm',
+  stamps: {},
   ...kept,
   mode: 'studio',
   stage: 'plan',
@@ -272,7 +305,7 @@ export const useApp = create<AppState>()((set, get) => ({
     const { scene, saved } = get()
     const named = { ...structuredClone(scene), name }
     const old = saved.find((s) => s.name.toLowerCase() === name.toLowerCase())
-    const entry = { id: old?.id ?? newId(), name, at: Date.now(), scene: named }
+    const entry = { id: old?.id ?? newId(), name, at: Math.max(Date.now(), (old?.at ?? 0) + 1), scene: named }
     set({ saved: [entry, ...saved.filter((s) => s !== old)], scene: named })
   },
   forget: (id) => set({ saved: get().saved.filter((s) => s.id !== id) }),
@@ -301,14 +334,63 @@ export const useApp = create<AppState>()((set, get) => ({
     if ('lat' in p || 'lon' in p || 'date' in p || 'minutes' in p) plan.mapShade = findShade?.(plan) ?? null
     set({ plan })
   },
-}))
+})))
+
+/** What another device kept under this name, ready to use here. Undefined if it is damaged, or of a kind this version does not know. */
+function opened(name: string, v: unknown) {
+  try {
+    if (name === 'plan') return reopen(v) ?? undefined
+    if (v === null && /^(set|kit|light)\//.test(name)) return null
+    if (name.startsWith('set/')) {
+      const s = v as SavedSetup
+      return typeof s.name === 'string' && isScene(s.scene) ? { name: s.name, scene: s.scene } : undefined
+    }
+    if (name.startsWith('kit/')) return Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined
+    if (name.startsWith('light/')) return isCustomLight(v) ? v : undefined
+  } catch { /* damaged */ }
+  return undefined
+}
+
+/** Takes in what other devices changed. Anything changed later here stays, and so does anything whose replacement cannot be used. */
+export function receive(entries: Entries) {
+  const s = useApp.getState()
+  const mine = toEntries(s)
+  const news = Object.entries(entries).flatMap(([name, { at, value: v }]) => {
+    const had = mine[name]
+    if (had && had.at > at) return []
+    const value = opened(name, v)
+    if (value === undefined || (had?.at === at && JSON.stringify(had.value) === JSON.stringify(value))) return []
+    return [{ name, at, value }]
+  })
+  if (!news.length) return
+  const stamps = { ...s.stamps }
+  const kit = { ...s.kit }
+  let { plan, saved, custom } = s
+  for (const { name, at, value } of news) {
+    const id = name.slice(name.indexOf('/') + 1)
+    stamps[name] = at
+    if (name === 'plan') {
+      plan = value as OutdoorPlan
+      plan.mapShade = findShade?.(plan) ?? null
+    } else if (name.startsWith('set/')) {
+      saved = saved.filter((x) => x.id !== id)
+      if (value) saved.push({ id, at, ...(value as Pick<SavedSetup, 'name' | 'scene'>) })
+    } else if (name.startsWith('kit/')) {
+      if (value) kit[id] = value as number
+      else delete kit[id]
+    } else custom = [...custom.filter((c) => c.id !== id), ...(value ? [value as CustomLight] : [])]
+  }
+  if (saved !== s.saved) saved.sort((a, b) => b.at - a.at)
+  setCustomLights(custom)
+  useApp.setState({ plan, saved, kit, custom, stamps })
+}
 
 let timer = 0
 useApp.subscribe((s, old) => {
-  if (s.scene === old.scene && s.plan === old.plan && s.saved === old.saved && s.kit === old.kit && s.custom === old.custom && s.units === old.units) return
+  if (s.scene === old.scene && s.plan === old.plan && s.saved === old.saved && s.kit === old.kit && s.custom === old.custom && s.units === old.units && s.stamps === old.stamps) return
   clearTimeout(timer)
   timer = window.setTimeout(() => {
-    const k: Kept = { scene: s.scene, plan: s.plan, saved: s.saved, kit: s.kit, custom: s.custom, units: s.units }
+    const k: Kept = { scene: s.scene, plan: s.plan, saved: s.saved, kit: s.kit, custom: s.custom, units: s.units, stamps: s.stamps }
     try {
       localStorage.setItem(KEY, JSON.stringify(k))
     } catch {

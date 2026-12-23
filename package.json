@@ -20,6 +20,7 @@
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@mapbox/vector-tile": "^2.0.5",
     "@photostructure/tz-lookup": "^11.8.0",
+    "@vercel/blob": "^3.0.1",
     "3d-tiles-renderer": "^0.5.5",
     "maplibre-gl": "^6.23.1",
     "pbf": "^4.0.2",

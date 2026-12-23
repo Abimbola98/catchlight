@@ -2,7 +2,30 @@ import { type ChangeEvent, useRef, useState } from 'react'
 import { type CustomLight, customSpec, lightSpec } from '../engine/gear.ts'
 import { MY_LIGHT, RECIPES, buildRecipe } from '../engine/presets.ts'
 import { isScene, useApp } from '../state.ts'
+import { useSync } from '../sync/client.ts'
 import { Popover, Segmented } from './bits.tsx'
+
+const SHARING = {
+  asking: 'Checking your other devices…',
+  sending: 'Sharing with your other devices…',
+  same: 'Your set-ups are shared with your other devices.',
+  offline: 'No connection. Your set-ups are kept here, and shared with your other devices when it is back.',
+  'signed-out': 'You are signed out. Your set-ups are kept here, and shared with your other devices once you sign in.',
+  failing: 'The online copy is not answering. Your set-ups are kept here, and shared with your other devices when it does.',
+  off: 'Your set-ups are kept in this browser only.',
+}
+
+/** Whether what they save reaches their other devices. */
+function Sharing() {
+  const state = useSync((s) => s.state)
+  return (
+    <div className="sharing">
+      <p className="hint" role="status">{SHARING[state]}</p>
+      {/* Vercel's sign-in only answers a whole page, and brings them back here */}
+      {state === 'signed-out' && <button type="button" className="btn small" onClick={() => location.reload()}>Sign in</button>}
+    </div>
+  )
+}
 
 function Setups({ close }: { close: () => void }) {
   const { scene, saved, load, save, forget, kit, custom, addCustom } = useApp()
@@ -39,11 +62,12 @@ function Setups({ close }: { close: () => void }) {
 
   return (
     <div className="setups">
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { save(name.trim()); setNote('Saved in this browser.') } }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { save(name.trim()); setNote('Saved.') } }}>
         <label htmlFor="setup-name">Save what is on set</label>
         <div className="row"><input id="setup-name" value={name} maxLength={60} placeholder="Name this set-up" autoComplete="off" onChange={(e) => { setName(e.target.value); setNote('') }} /><button className="btn" type="submit" disabled={!name.trim()}>Save</button></div>
         {note && <p className="hint" role="status">{note}</p>}
       </form>
+      <Sharing />
       {saved.length > 0 && (
         <>
           <h4>My set-ups</h4>
