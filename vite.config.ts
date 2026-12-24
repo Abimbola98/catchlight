@@ -18,5 +18,9 @@ export default defineConfig({
   build: { target: 'es2023', chunkSizeWarningLimit: 1500 },
   // The longest tests take a few seconds, and several times that on a busy machine. Vitest's own limit of 5 seconds
   // would fail them there, and a failed test keeps a merge off the live site.
-  test: { dir: 'src', testTimeout: 30_000 },
+  test: {
+    // The checking tools' pure sums run everywhere. Their `*.mac.ts` tests need this Mac, so they are asked for by name.
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/check/sums/*.test.ts', ...(process.env.CHECK_MAC ? ['scripts/check/*.mac.ts'] : [])],
+    testTimeout: 30_000,
+  },
 })

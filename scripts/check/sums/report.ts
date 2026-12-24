@@ -1,0 +1,59 @@
+import { CALLED, type Check } from './needed.ts'
+
+export type Engine = 'chrome' | 'safari'
+// 'look' is a change to set against the note, 'ask' is for the owner to decide
+export type Verdict = 'passed' | 'fault' | 'look' | 'ask' | 'not checked'
+export interface Finding { check: Check; verdict: Verdict; says: string; see?: string[] }
+export interface About { before: string; after: string; files: string[]; skipped: Check[] } // skipped: not needed for this change
+
+const MOST = 10
+
+const LISTS: [Verdict, string][] = [
+  ['fault', 'Faults'],
+  ['ask', 'For you to decide'],
+  ['look', 'To look at'],
+  ['not checked', 'Not checked'],
+]
+
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+export function headline(findings: Finding[]): string {
+  const count = (...verdicts: Verdict[]) => findings.filter((f) => verdicts.includes(f.verdict)).length
+  if (count('fault')) return `${many(count('fault'), 'fault')} found`
+  if (!findings.length || count('not checked')) return 'Not fully checked'
+  const toLookAt = count('look', 'ask')
+  return toLookAt ? `No faults found, ${many(toLookAt, 'thing')} to look at` : 'Passed'
+}
+
+const theRest = (all: Finding[]) => (all.length > MOST ? [`And ${all.length - MOST} more, in findings.json beside this report.`] : [])
+
+function item({ check, says, see }: Finding): string {
+  const name = CALLED[check]
+  const line = `- ${name[0].toUpperCase()}${name.slice(1)}: ${says}`
+  return see?.length ? `${line}\n  See: ${see.join(', ')}` : line
+}
+
+const list = (all: Finding[]) => [...all.slice(0, MOST).map(item), ...theRest(all).map((more) => `- ${more}`)].join('\n')
+
+function sentence({ says, see }: Finding): string {
+  const ended = /[.!?]$/.test(says) ? says : `${says}.`
+  return see?.length ? `${ended} (See: ${see.join(', ')})` : ended
+}
+
+const line = (all: Finding[]) => [...all.slice(0, MOST).map(sentence), ...theRest(all)].join(' ')
+
+export function report(findings: Finding[], about: About): string {
+  const of = (verdict: Verdict) => findings.filter((f) => f.verdict === verdict)
+  const checks = about.files.filter((file) => file.startsWith('scripts/check/'))
+  const passed = of('passed')
+  const parts = [
+    `# ${headline(findings)}`,
+    `Compared ${about.before.slice(0, 7)} (before) with ${about.after.slice(0, 7)} (after). ${many(about.files.length, 'file')} changed.`,
+    checks.length ? `This job changes the checks themselves: ${checks.join(', ')}` : '',
+    ...LISTS.map(([verdict, title]) => (of(verdict).length ? `## ${title}\n\n${list(of(verdict))}` : '')),
+    passed.length ? `## Passed\n\n${line(passed)}` : '',
+    about.skipped.length ? `Not needed for this change: ${about.skipped.map((check) => CALLED[check]).join(', ')}.` : '',
+    "Never checked here: Google's real city, a real phone, a real older iPad.",
+  ]
+  return `${parts.filter(Boolean).join('\n\n')}\n`
+}

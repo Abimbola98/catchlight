@@ -146,7 +146,7 @@ it('says when a job changed the checks themselves', () =>
 - [ ] **Step 3: Run them.** `npx vitest run scripts/check` fails: no such module.
 
 - [ ] **Step 4: Implement both files.**
-  - `needed`: tests never count as a change. `src/render` needs photo, time, size and iPad. `src/engine`, and `tracer`, `reading` and `field` in `src/studio`, need everything but the iPad. `package-lock.json`, `vite.config.ts` and `vercel.json` need everything. The rest of `src`, `public` and `index.html` need screens, sets and size.
+  - `needed`: tests never count as a change. In `src/render`, the files that only draw the photo (`shaders`, `pathtracer` and `bvh`, or folders of those names) need photo, time, size and iPad, and the rest, which the screens use too, need those and screens. `src/engine`, and `tracer`, `reading` and `field` in `src/studio`, need everything but the iPad. `package-lock.json`, `vite.config.ts` and `vercel.json` need everything. The rest of `src`, `public` and `index.html` need screens, sets and size.
   - `unseen`: `src/sync` and `api` are syncing between devices, `src/offline` and `scripts/offline.ts` are opening with no signal, and `google.ts` and `GoogleKey.tsx` are Google's city.
   - `CALLED`: the tests and the build, the working rules, the names in the guides, the screens, older saved sets, the photo, how long the photo takes, the download size, the simulated iPad.
   - `report` lists faults first, then what the owner decides, what to look at, what couldn't be checked, and what passed in one line. It shows ten findings of a kind at most, then says how many more are in `findings.json` beside it.
