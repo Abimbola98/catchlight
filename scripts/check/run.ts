@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
@@ -21,6 +21,9 @@ export interface Job {
 }
 
 const EVERY = Object.keys(CALLED) as Check[]
+const REPORTER = fileURLToPath(new URL('./reporter.mjs', import.meta.url))
+// The names of the errors that only mean something ran out of time
+const OUT_OF_TIME = ['TestTimeoutError', 'HookTimeoutError']
 const NEEDS_BUILD: Check[] = ['screens', 'sets', 'photo', 'time', 'size', 'ipad']
 // In seconds
 const TESTS = 15 * 60
@@ -38,78 +41,69 @@ function keep(path: string, text: string) {
   renameSync(`${path}.part`, path)
 }
 
-interface Named { file: string; name: string[] }
-interface Tried extends Named { passed: boolean; why: string[] }
+interface Wrong { name: string; message: string }
+interface Named { file: string; name: string[] } // no name: the file itself
+interface Tried extends Named { state: string; errors: Wrong[] }
 interface Results {
-  tried: Tried[] // passed or failed
-  skipped: Named[]
-  unloaded: { file: string; message: string }[]
-  failedGroups: number // files and `describe`s
+  tests: Tried[]
+  groups: (Named & { errors: Wrong[] })[] // those that failed to start or to finish
+  loose: Wrong[] // errors that nobody caught
 }
 
-/** Runs Vitest, and reads what it says about each test from the list it writes, not from what it prints. */
+/** Runs Vitest, and has our own reporter write down what it found, so that nothing is read from what it prints. */
 async function vitest(cwd: string, command: string, args: string[], list: string, limit: number) {
   // `CI` as on the live site, where a forgotten `.only` fails instead of hiding the other tests
-  const ran = await run(command, [...args, '--reporter=default', '--reporter=json', `--outputFile.json=${list}`], { cwd, limit, env: { CI: '1' } })
-  return { ...ran, results: read(list, cwd) }
+  const ran = await run(command, [...args, '--reporter=default', `--reporter=${REPORTER}`], { cwd, limit, env: { CI: '1', CHECK_LIST: list } })
+  return { ...ran, results: read(list) }
 }
 
-function read(list: string, cwd: string): Results {
-  let written: any = {}
-  try { written = JSON.parse(readFileSync(list, 'utf8')) } catch { /* it never got as far as writing one */ }
-  const root = realpathSync(cwd)
-  const results: Results = { tried: [], skipped: [], unloaded: [], failedGroups: written.numFailedTestSuites ?? 0 }
-  for (const { name, message, assertionResults } of written.testResults ?? []) {
-    const file = relative(root, name)
-    if (message) results.unloaded.push({ file, message: message.split('\n')[0] })
-    for (const t of assertionResults) {
-      const test = { file, name: [...t.ancestorTitles, t.title] }
-      if (t.status === 'passed' || t.status === 'failed') results.tried.push({ ...test, passed: t.status === 'passed', why: t.failureMessages })
-      else results.skipped.push(test)
-    }
+function read(list: string): Results {
+  try {
+    return JSON.parse(readFileSync(list, 'utf8'))
+  } catch {
+    return { tests: [], groups: [], loose: [] } // it never got as far as writing one
   }
-  return results
 }
 
-const ranOut = (t: Tried) => t.why.length > 0 && t.why.every((words) => words.split('\n')[0].includes('Test timed out'))
-const called = (t: Named) => `“${t.name.join(' ')}” in ${t.file}`
+const ran = (t: Tried) => t.state === 'passed' || t.state === 'failed'
+const failing = (results: Results) => results.tests.filter((t) => t.state === 'failed')
+const ranOut = (errors: Wrong[]) => errors.length > 0 && errors.every((e) => OUT_OF_TIME.includes(e.name))
+const firstLine = (e: Wrong) => e.message.split('\n')[0] || e.name
+const called = (t: Named) => (t.name.length ? `“${t.name.join(' ')}” in ${t.file}` : t.file)
 const fails = (t: Tried) => found('fault', `A test fails: ${called(t)}`, 'tests.txt')
 
-/** A group whose setting up or clearing away fails is only counted, never listed: more failed than the failed tests account for. */
-function groupFailed({ tried, unloaded, failedGroups }: Results): boolean {
-  const known = new Set(unloaded.map((u) => JSON.stringify([u.file])))
-  for (const t of tried.filter((t) => !t.passed)) {
-    // The file, and each group above the test
-    for (let n = 0; n < t.name.length; n++) known.add(JSON.stringify([t.file, ...t.name.slice(0, n)]))
-  }
-  return failedGroups > known.size
+function groupFault(g: Results['groups'][number]): Finding {
+  if (ranOut(g.errors)) return found('not checked', `A group of tests ran out of time starting or finishing, so it isn’t known whether it works: ${called(g)}`, 'tests.txt')
+  const which = g.name.length ? `${called(g)} fails` : `The tests in ${g.file} fail`
+  return found('fault', `${which} to start or to finish: ${firstLine(g.errors.find((e) => !OUT_OF_TIME.includes(e.name))!)}`, 'tests.txt')
 }
 
 /** A test that only ran out of time gets another go by itself, because long ones do when the Mac is busy. */
 async function alone(cwd: string, t: Tried, list: string): Promise<{ wrong: Finding | null; out: string }> {
-  // Vitest matches names joined by ` > `, though the list it writes joins them by spaces
+  // Vitest matches the names of the groups and the test joined by ` > `, and older ones by a space
   const only = `^${t.name.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' (?:> )?')}$`
-  const { ok, out, late, results } = await vitest(cwd, 'npx', ['--no-install', 'vitest', 'run', t.file, '-t', only, '--testTimeout=120000'], list, ALONE)
-  const failed = results.tried.filter((again) => !again.passed)
-  const unknown = found('not checked', `A test ran out of time, even by itself, so it isn’t known whether it passes: ${called(t)}`, 'tests.txt')
+  const longer = ['--testTimeout=120000', '--hookTimeout=120000']
+  const { ok, out, late, results } = await vitest(cwd, 'npx', ['--no-install', 'vitest', 'run', t.file, '-t', only, ...longer], list, ALONE)
+  const failed = failing(results)
   const judged = () => {
-    if (failed.some((again) => !ranOut(again))) return fails(t)
-    if (failed.length || late) return unknown
-    if (!ok) return found('fault', `${results.tried.length ? 'A test passes by itself, but the run around it fails' : 'A test can’t be run again by itself'}: ${called(t)}`, 'tests.txt')
+    if (failed.some((again) => !ranOut(again.errors))) return fails(t)
     // Passing means it was seen to pass: a name that matches nothing also ends well
-    return results.tried.length ? null : unknown
+    if (ok && !late && !failed.length && results.tests.some((again) => again.state === 'passed')) return null
+    return found('not checked', `A test ran out of time, and running it by itself didn’t settle whether it passes: ${called(t)}`, 'tests.txt')
   }
   return { wrong: judged(), out }
 }
 
-async function faults(cwd: string, folder: string, out: string, results: Results): Promise<Finding[]> {
-  const failed = results.tried.filter((t) => !t.passed)
-  const wrong = results.unloaded.map((u) => found('fault', `The tests in ${u.file} don’t run: ${u.message}`, 'tests.txt'))
-  if (groupFailed(results)) wrong.push(found('fault', `A group of tests fails to start or to finish: ${why(out)}`, 'tests.txt'))
-  if ((!failed.length && !wrong.length) || /Unhandled (Errors?|Rejection)/.test(out)) wrong.push(found('fault', `The tests end with an error: ${why(out)}`, 'tests.txt'))
-  wrong.push(...failed.filter((t) => !ranOut(t)).map(fails))
+async function faults(cwd: string, folder: string, { ok, out, results }: { ok: boolean; out: string; results: Results }): Promise<Finding[]> {
+  const failed = failing(results)
+  const slow = failed.filter((t) => ranOut(t.errors)), again = slow.slice(0, AGAIN)
+  const wrong = [
+    ...results.groups.map(groupFault),
+    ...results.loose.map((e) => found('fault', `The tests end with an error that nobody caught: ${firstLine(e)}`, 'tests.txt')),
+    ...failed.filter((t) => !ranOut(t.errors)).map(fails),
+  ]
+  if (!ok && !wrong.length && !failed.length) wrong.push(found('fault', `The tests end with an error: ${why(out)}`, 'tests.txt'))
 
-  const slow = failed.filter(ranOut), again = slow.slice(0, AGAIN)
   let printed = out
   // One at a time, as they would otherwise slow each other down
   for (const [n, t] of again.entries()) {
@@ -131,14 +125,15 @@ function skips(skipped: Named[]): Finding[] {
 }
 
 async function suite(cwd: string, folder: string): Promise<Finding[]> {
-  const { ok, out, late, results } = await vitest(cwd, 'npm', ['test', '--'], join(folder, 'tests.json'), TESTS)
-  keep(join(folder, 'tests.txt'), out)
-  if (late) return [found('not checked', `The tests didn’t finish in ${TESTS / 60} minutes`, 'tests.txt')]
-  const wrong = ok ? [] : await faults(cwd, folder, out, results)
-  const skipped = skips(results.skipped)
+  const first = await vitest(cwd, 'npm', ['test', '--'], join(folder, 'tests.json'), TESTS)
+  keep(join(folder, 'tests.txt'), first.out)
+  if (first.late) return [found('not checked', `The tests didn’t finish in ${TESTS / 60} minutes`, 'tests.txt')]
+  const wrong = await faults(cwd, folder, first)
+  const { tests } = first.results
+  const skipped = skips(tests.filter((t) => !ran(t)))
   if (wrong.length) return [...wrong, ...skipped]
   // Ending well is not enough: a run with no tests in it does too
-  if (!results.tried.length) return skipped.length ? skipped : [found('not checked', 'No test ran, so nothing is known about them', 'tests.txt')]
+  if (!tests.some(ran)) return skipped.length ? skipped : [found('not checked', 'No test ran, so nothing is known about them', 'tests.txt')]
   return [found('passed', skipped.length ? 'The other tests pass' : 'The tests pass'), ...skipped]
 }
 

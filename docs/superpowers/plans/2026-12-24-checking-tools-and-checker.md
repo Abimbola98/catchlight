@@ -67,6 +67,7 @@ The photo and the readings today, in stops, at 120 passes in Chrome (camera righ
 | --- | --- |
 | `run.ts` | The command: picks the checks, runs them in order, writes the report |
 | `versions.ts` | Unpacks and builds two commits |
+| `reporter.mjs` | Writes down what Vitest found, for `run.ts` |
 | `browsers.ts`, `safari.swift`, `safari.plist` | Opens a built folder in either browser and runs steps in the page |
 | `inPage.js` | Helpers that run inside the app's page |
 | `screens.ts`, `layouts.json` | Set, the shot card, Location and the 3D place at three widths, and the sets they are looked at with |

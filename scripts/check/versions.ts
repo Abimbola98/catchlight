@@ -80,8 +80,8 @@ export function run(command: string, args: string[], o: { cwd: string; limit: nu
 
 /** The line of a command's output that says what went wrong. */
 export function why(out: string): string {
-  // Not the source code that a failure shows, nor Vitest's note of where it wrote its list
-  const lines = out.split('\n').map((line) => line.trim()).filter((line) => line && !/^\d+\s*\||^JSON report written/.test(line))
+  // Not the source code that a failure shows
+  const lines = out.split('\n').map((line) => line.trim()).filter((line) => line && !/^\d+\s*\|/.test(line))
   // Not a line ending in a colon: that only introduces the one that says it
   return lines.find((line) => /^\[\w+\]|^No test files found|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
 }

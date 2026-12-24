@@ -121,8 +121,7 @@ describe('commands', () => {
     ['> tsc --noEmit\n\nsrc/a.ts(1,1): error TS1005: oh\n', 'src/a.ts(1,1): error TS1005: oh'],
     ['one\ntwo\n', 'two'],
     [" FAIL  a.test.ts\n      4| it('leaves', () => { Promise.reject(new Error('x')) })\nError: x\n", 'Error: x'],
-    ['No test files found, exiting with code 1\n\ninclude: src/**\nexclude:  **/.git/**\n\nJSON report written to /x/tests.json\n', 'No test files found, exiting with code 1'],
-    ['2 passed\nJSON report written to /x/tests.json\n', '2 passed'],
+    ['No test files found, exiting with code 1\n\ninclude: src/**\nexclude:  **/.git/**\n', 'No test files found, exiting with code 1'],
   ])('picks the line that says what went wrong from %j', (out, line) => expect(why(out)).toBe(line))
   it('keeps what was meant for this process to itself', async () => {
     process.env.VERCEL_ENV = 'preview'
