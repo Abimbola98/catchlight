@@ -6,7 +6,7 @@
 
 **Architecture:** `npm run check` unpacks and builds two commits outside the project, opens both in Chrome and in Safari's engine out of sight, and writes one report with pictures. A small drawing page, built against each version's own `src`, hands back the photo's light so it can be set against the app's own meter. The Checker is an agent file: it runs the command, reads the change, looks at the pictures and decides.
 
-**Tech Stack:** TypeScript run directly by Node 24, with no new packages. Vite, Vitest and tsc as installed. Chrome through its debugging socket, Safari's engine through a small Swift program, Apple's simulator through `xcrun simctl`.
+**Tech Stack:** TypeScript run directly by Node 24, with no new packages. Vite, Vitest and tsc as installed. Chrome through its debugging pipe, Safari's engine through a small Swift program, Apple's simulator through `xcrun simctl`.
 
 **Spec:** `docs/superpowers/specs/2026-12-23-agents-design.md`. It and this plan are on the local branch `docs/agents-design`, and both go in with this pull request.
 
@@ -305,7 +305,7 @@ export async function missing(engine: Engine): Promise<string | null> // what th
 - [ ] **Step 2: Run them.** They fail.
 
 - [ ] **Step 3: Implement.**
-  - Every visit gets a page of its own. `together` is 4, or 1 when `drawing`. `limit` is 30 seconds for each visit, and a visit with no answer is tried once more, alone, before it counts.
+  - Every visit gets a page of its own. `together` is 4, or 1 when `drawing`. `limit` is 30 seconds for each answer: from opening the page to the first, and from each answer to the next. A visit with no answer is tried once more, alone, before it counts.
   - Browsers and servers close in `finally`, and on `exit`, `SIGINT` and `SIGTERM`. In the trial, scripts that crashed left Chrome running.
   - Chrome gets an empty profile and may reach only 127.0.0.1. The Swift program is compiled once into `HOME/safari-<start of its sha256>`, takes its limit as an argument in place of its own 170 seconds, and takes a picture for each step instead of one for each job.
   - Each folder is served with its own version's `vercel.json` headers. `/api/` and `/sw.js` answer 404, so nothing reaches the store.

@@ -1,10 +1,11 @@
 /** Unpacks and builds two commits outside the project, and runs commands that can all be stopped. */
 
-import { execFileSync, spawn } from 'node:child_process'
+import { type ChildProcess, type ChildProcessByStdio, type SpawnOptions, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import type { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 export const HOME = resolve(process.env.CATCHLIGHT_CHECKS || join(homedir(), 'Library/Caches/catchlight-check'))
@@ -18,12 +19,12 @@ export interface Ran { ok: boolean; out: string; late?: boolean } // late: stopp
 // Each command leads a group of its own, so the programs it starts in turn can be stopped with it
 const running = new Set<number>()
 
-function stop(pid: number) {
+export function stop(pid: number) {
   try { process.kill(-pid, 'SIGKILL') } catch { /* all gone already */ }
   running.delete(pid)
 }
 
-// Copies that this check alone is using
+// Folders that this check alone is using
 const own = new Set<string>()
 
 function discard(folder: string) {
@@ -31,24 +32,31 @@ function discard(folder: string) {
   own.delete(folder)
 }
 
-/** For a check that is stopped: the programs it started, and the copies they were working in. */
+/** For a check that is stopped: the programs it started, and the folders they were working in. */
 export function stopAll() {
   running.forEach(stop)
   own.forEach(discard)
 }
+process.on('exit', stopAll)
 
 // Meant for this process only: under Vitest they would make a development build, run the Mac-only tests
 // inside `npm test`, or mark the built site as a test link
 const MINE = /^(NODE_ENV|CHECK_MAC|VERCEL_ENV|TEST|FORCE_COLOR)$|^(VITEST|VITE_)/
 const inherited = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !MINE.test(name))), NO_COLOR: '1' })
 
+/** Starts a program that `stopAll` stops, with everything it starts in turn. */
+export function start(command: string, args: string[], o: SpawnOptions): ChildProcess {
+  const child = spawn(command, args, { ...o, env: { ...inherited(), ...o.env }, detached: true })
+  if (child.pid) running.add(child.pid)
+  return child
+}
+
 /** `limit` is in seconds. */
 export function run(command: string, args: string[], o: { cwd: string; limit: number; env?: Record<string, string> }): Promise<Ran> {
   return new Promise((done) => {
     let out = '', late = false, drain: NodeJS.Timeout | undefined
-    const child = spawn(command, args, { cwd: o.cwd, env: { ...inherited(), ...o.env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = start(command, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'] }) as ChildProcessByStdio<null, Readable, Readable>
     const { pid } = child
-    if (pid) running.add(pid)
     const add = (words: string) => { out = (out + words).slice(-MOST) }
     child.stdout.setEncoding('utf8').on('data', add)
     child.stderr.setEncoding('utf8').on('data', add)
@@ -123,7 +131,7 @@ function used(path: string) {
 }
 
 /** Makes a folder beside its final name and renames it into place, so that a check cut short, or two at once, never leave half a one. */
-async function made(path: string, make: (part: string) => Promise<void>) {
+export async function made(path: string, make: (part: string) => Promise<void>) {
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true })
     const part = mkdtempSync(join(dirname(path), `.${basename(path)}-`))
@@ -189,18 +197,25 @@ export async function unpack(commit: string, repo = ROOT): Promise<Version> {
   return { commit: full, folder }
 }
 
-/** Works in a copy that nobody else uses, and deletes it: Vite refuses to build one folder twice at once, and two builds would write to one `dist`. */
-export async function scratch<T>(v: Version, work: (folder: string) => Promise<T>): Promise<T> {
+/** Works in an empty folder that nobody else uses, and deletes it. */
+export async function temporary<T>(name: string, work: (folder: string) => Promise<T>): Promise<T> {
   mkdirSync(join(HOME, 'scratch'), { recursive: true })
-  const folder = mkdtempSync(join(HOME, 'scratch', `${v.commit.slice(0, 7)}-`))
+  const folder = mkdtempSync(join(HOME, 'scratch', `${name}-`))
   own.add(folder)
   try {
-    // The packages come along as the link they are. A link another check is half way through making doesn't.
-    cpSync(v.folder, folder, { recursive: true, verbatimSymlinks: true, filter: (from) => !basename(from).startsWith('.node_modules-') })
     return await work(folder)
   } finally {
     discard(folder)
   }
+}
+
+/** Works in a copy of its own: Vite refuses to build one folder twice at once, and two builds would write to one `dist`. */
+export function scratch<T>(v: Version, work: (folder: string) => Promise<T>): Promise<T> {
+  return temporary(v.commit.slice(0, 7), (folder) => {
+    // The packages come along as the link they are. A link another check is half way through making doesn't.
+    cpSync(v.folder, folder, { recursive: true, verbatimSymlinks: true, filter: (from) => !basename(from).startsWith('.node_modules-') })
+    return work(folder)
+  })
 }
 
 /** The app as the live site builds it, with that version's `vercel.json` beside `index.html`. */
