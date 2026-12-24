@@ -1,0 +1,199 @@
+/** Unpacks and builds two commits outside the project, and runs commands that can all be stopped. */
+
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const HOME = resolve(process.env.CATCHLIGHT_CHECKS || join(homedir(), 'Library/Caches/catchlight-check'))
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const UNUSED = 14 * 24 * 3600 * 1000
+const MOST = 2_000_000 // characters of what a command prints
+
+export interface Version { commit: string; folder: string } // folder: HOME/copies/<commit>
+export interface Ran { ok: boolean; out: string; late?: boolean } // late: stopped for running out of time
+
+// Each command leads a group of its own, so the programs it starts in turn can be stopped with it
+const running = new Set<number>()
+
+function stop(pid: number) {
+  try { process.kill(-pid, 'SIGKILL') } catch { /* all gone already */ }
+  running.delete(pid)
+}
+
+export const stopAll = () => running.forEach(stop)
+
+// Meant for this process only: under Vitest they would make a development build, run the Mac-only tests
+// inside `npm test`, or mark the built site as a test link
+const MINE = /^(NODE_ENV|CHECK_MAC|VERCEL_ENV|TEST|FORCE_COLOR)$|^(VITEST|VITE_)/
+const inherited = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !MINE.test(name))), NO_COLOR: '1' })
+
+/** `limit` is in seconds. */
+export function run(command: string, args: string[], o: { cwd: string; limit: number; env?: Record<string, string> }): Promise<Ran> {
+  return new Promise((done) => {
+    let out = '', late = false, drain: NodeJS.Timeout | undefined
+    const child = spawn(command, args, { cwd: o.cwd, env: { ...inherited(), ...o.env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const { pid } = child
+    if (pid) running.add(pid)
+    const add = (words: string) => { out = (out + words).slice(-MOST) }
+    child.stdout.setEncoding('utf8').on('data', add)
+    child.stderr.setEncoding('utf8').on('data', add)
+    const timer = setTimeout(() => {
+      late = true
+      add(`\nStopped after ${o.limit} s\n`)
+      if (pid) stop(pid)
+    }, o.limit * 1000)
+    const end = (ok: boolean) => {
+      clearTimeout(timer)
+      clearTimeout(drain)
+      done(late ? { ok: false, out, late } : { ok, out })
+    }
+    child.on('error', (e) => {
+      add(`${e.message}\n`)
+      end(false)
+    })
+    child.on('exit', () => {
+      if (pid) stop(pid) // what it left behind
+      // Something that left the group could hold these open for ever
+      drain = setTimeout(() => {
+        child.stdout.destroy()
+        child.stderr.destroy()
+      }, 2000)
+    })
+    child.on('close', (code) => end(code === 0))
+  })
+}
+
+/** The line of a command's output that says what went wrong. */
+export function why(out: string): string {
+  const lines = out.split('\n').map((line) => line.trim()).filter(Boolean)
+  // Not a line ending in a colon: that only introduces the one that says it
+  return lines.find((line) => /^\[\w+\]|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
+}
+
+const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })
+const listed = (words: string) => words.split('\0').filter(Boolean)
+
+function commitCalled(name: string, repo: string): string {
+  try {
+    return git(repo, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${name}^{commit}`).trim()
+  } catch {
+    throw new Error(`There is no commit called “${name}” here`)
+  }
+}
+
+function leftMain(after: string, repo: string): string {
+  try {
+    return git(repo, 'merge-base', 'origin/main', after).trim()
+  } catch {
+    throw new Error('Couldn’t find where this branch left origin/main. Say what to compare with: --before <commit>')
+  }
+}
+
+export function versions(o: { after?: string; before?: string }, repo = ROOT): { after: string; before: string; files: string[] } {
+  if (!o.after) {
+    const loose = listed(git(repo, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all')).length
+    if (loose) throw new Error(`Commit first: ${loose === 1 ? '1 file isn’t' : `${loose} files aren’t`} committed`)
+  }
+  const after = commitCalled(o.after ?? 'HEAD', repo)
+  const before = o.before ? commitCalled(o.before, repo) : leftMain(after, repo)
+  const files = listed(git(repo, 'diff', '--name-only', '-z', '--no-renames', before, after))
+  if (!files.length) throw new Error('Nothing to check: the two versions hold the same files')
+  return { after, before, files }
+}
+
+function used(path: string) {
+  const now = new Date()
+  utimesSync(path, now, now)
+}
+
+/** Makes a folder beside its final name and renames it into place, so that a check cut short, or two at once, never leave half a one. */
+async function made(path: string, make: (part: string) => Promise<void>) {
+  if (!existsSync(path)) {
+    mkdirSync(dirname(path), { recursive: true })
+    const part = mkdtempSync(join(dirname(path), `.${basename(path)}-`))
+    try {
+      await make(part)
+      try {
+        renameSync(part, path)
+      } catch (e) {
+        if (!existsSync(path)) throw e // otherwise another check got there first, and theirs will do
+      }
+    } finally {
+      rmSync(part, { recursive: true, force: true })
+    }
+  }
+  used(path)
+}
+
+async function must(command: string, args: string[], cwd: string, limit: number) {
+  const { ok, out } = await run(command, args, { cwd, limit })
+  if (!ok) throw new Error(`${command} ${args[0]} didn’t work: ${why(out)}`)
+}
+
+/** Packages are installed once for each `package-lock.json`, and shared by every copy that has it. */
+async function packages(copy: string): Promise<string | null> {
+  const lock = join(copy, 'package-lock.json')
+  if (!existsSync(lock)) return null
+  const at = join(HOME, 'packages', createHash('sha256').update(readFileSync(lock)).digest('hex').slice(0, 12))
+  await made(at, async (part) => {
+    for (const file of ['package.json', 'package-lock.json', '.npmrc']) if (existsSync(join(copy, file))) copyFileSync(join(copy, file), join(part, file))
+    await must('npm', ['ci'], part, 600)
+    mkdirSync(join(part, 'node_modules'), { recursive: true }) // npm makes none when there is nothing to install
+  })
+  return join(at, 'node_modules')
+}
+
+async function link(copy: string) {
+  const from = await packages(copy)
+  if (!from) return
+  const part = join(copy, `.node_modules-${process.pid}`)
+  rmSync(part, { force: true })
+  symlinkSync(from, part)
+  renameSync(part, join(copy, 'node_modules'))
+}
+
+export async function unpack(commit: string, repo = ROOT): Promise<Version> {
+  const full = commitCalled(commit, repo)
+  const folder = join(HOME, 'copies', full)
+  await made(folder, async (part) => {
+    const tar = `${part}.tar`
+    try {
+      await must('git', ['archive', '--format=tar', `--output=${tar}`, full], repo, 120)
+      await must('tar', ['-xf', tar], part, 120)
+    } finally {
+      rmSync(tar, { force: true })
+    }
+  })
+  await link(folder) // every time: the packages may have been cleared away since
+  return { commit: full, folder }
+}
+
+/** The app as the live site builds it, with that version's `vercel.json` beside `index.html`. */
+export async function build(v: Version): Promise<string> {
+  const to = join(HOME, 'built', v.commit)
+  await made(to, async (part) => {
+    const args = ['--no-install', 'vite', 'build', '--manifest', '--outDir', part, '--emptyOutDir']
+    const { ok, out } = await run('npx', args, { cwd: v.folder, limit: 600, env: { VERCEL_ENV: 'production' } })
+    if (!ok) throw new Error(`Version ${v.commit.slice(0, 7)} didn’t build: ${why(out)}`)
+    if (existsSync(join(v.folder, 'vercel.json'))) copyFileSync(join(v.folder, 'vercel.json'), join(part, 'vercel.json'))
+  })
+  return to
+}
+
+/** Deletes copies, builds and reports not used for 14 days, and packages half installed that long ago. */
+export function tidy() {
+  for (const kind of ['copies', 'built', 'reports', 'packages']) {
+    const folder = join(HOME, kind)
+    if (!existsSync(folder)) continue
+    for (const name of readdirSync(folder)) {
+      if (kind === 'packages' && !name.startsWith('.')) continue
+      const path = join(folder, name)
+      try {
+        if (Date.now() - statSync(path).mtimeMs > UNUSED) rmSync(path, { recursive: true, force: true })
+      } catch { /* another check is tidying too */ }
+    }
+  }
+}
