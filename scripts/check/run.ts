@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { HOME, build, run, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
+import { HOME, build, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
 export interface Job {
@@ -26,6 +26,8 @@ const NEEDS_BUILD: Check[] = ['screens', 'sets', 'photo', 'time', 'size', 'ipad'
 const TESTS = 15 * 60
 const ALONE = 5 * 60
 const BUILD = 10 * 60
+const AGAIN = 5 // tests run again by themselves, at most
+const NAMED = 5 // skipped tests named, at most
 
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const found = (verdict: Finding['verdict'], says: string, see?: string): Finding => ({ check: 'tests', verdict, says, ...(see && { see: [see] }) })
@@ -36,63 +38,108 @@ function keep(path: string, text: string) {
   renameSync(`${path}.part`, path)
 }
 
-interface Tried { file: string; name: string[]; passed: boolean; why: string[] }
-interface Results { tried: Tried[]; unloaded: { file: string; message: string }[] }
+interface Named { file: string; name: string[] }
+interface Tried extends Named { passed: boolean; why: string[] }
+interface Results {
+  tried: Tried[] // passed or failed
+  skipped: Named[]
+  unloaded: { file: string; message: string }[]
+  failedGroups: number // files and `describe`s
+}
 
 /** Runs Vitest, and reads what it says about each test from the list it writes, not from what it prints. */
 async function vitest(cwd: string, command: string, args: string[], list: string, limit: number) {
-  const ran = await run(command, [...args, '--reporter=default', '--reporter=json', `--outputFile.json=${list}`], { cwd, limit })
+  // `CI` as on the live site, where a forgotten `.only` fails instead of hiding the other tests
+  const ran = await run(command, [...args, '--reporter=default', '--reporter=json', `--outputFile.json=${list}`], { cwd, limit, env: { CI: '1' } })
   return { ...ran, results: read(list, cwd) }
 }
 
 function read(list: string, cwd: string): Results {
-  let files: any[] = []
-  try { files = JSON.parse(readFileSync(list, 'utf8')).testResults } catch { /* it never got as far as writing one */ }
+  let written: any = {}
+  try { written = JSON.parse(readFileSync(list, 'utf8')) } catch { /* it never got as far as writing one */ }
   const root = realpathSync(cwd)
-  const results: Results = { tried: [], unloaded: [] }
-  for (const { name, message, assertionResults } of files) {
+  const results: Results = { tried: [], skipped: [], unloaded: [], failedGroups: written.numFailedTestSuites ?? 0 }
+  for (const { name, message, assertionResults } of written.testResults ?? []) {
     const file = relative(root, name)
     if (message) results.unloaded.push({ file, message: message.split('\n')[0] })
     for (const t of assertionResults) {
-      if (t.status !== 'passed' && t.status !== 'failed') continue
-      results.tried.push({ file, name: [...t.ancestorTitles, t.title], passed: t.status === 'passed', why: t.failureMessages })
+      const test = { file, name: [...t.ancestorTitles, t.title] }
+      if (t.status === 'passed' || t.status === 'failed') results.tried.push({ ...test, passed: t.status === 'passed', why: t.failureMessages })
+      else results.skipped.push(test)
     }
   }
   return results
 }
 
 const ranOut = (t: Tried) => t.why.length > 0 && t.why.every((words) => words.split('\n')[0].includes('Test timed out'))
-const called = (t: Tried) => `“${t.name.join(' ')}” in ${t.file}`
+const called = (t: Named) => `“${t.name.join(' ')}” in ${t.file}`
 const fails = (t: Tried) => found('fault', `A test fails: ${called(t)}`, 'tests.txt')
 
+/** A group whose setting up or clearing away fails is only counted, never listed: more failed than the failed tests account for. */
+function groupFailed({ tried, unloaded, failedGroups }: Results): boolean {
+  const known = new Set(unloaded.map((u) => JSON.stringify([u.file])))
+  for (const t of tried.filter((t) => !t.passed)) {
+    // The file, and each group above the test
+    for (let n = 0; n < t.name.length; n++) known.add(JSON.stringify([t.file, ...t.name.slice(0, n)]))
+  }
+  return failedGroups > known.size
+}
+
 /** A test that only ran out of time gets another go by itself, because long ones do when the Mac is busy. */
-async function alone(cwd: string, t: Tried, list: string): Promise<Finding | null> {
+async function alone(cwd: string, t: Tried, list: string): Promise<{ wrong: Finding | null; out: string }> {
   // Vitest matches names joined by ` > `, though the list it writes joins them by spaces
   const only = `^${t.name.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join(' (?:> )?')}$`
-  const { ok, late, results } = await vitest(cwd, 'npx', ['--no-install', 'vitest', 'run', t.file, '-t', only, '--testTimeout=120000'], list, ALONE)
-  const wrong = results.tried.filter((again) => !again.passed)
-  if (wrong.some((again) => !ranOut(again))) return fails(t)
-  // Passing means it was seen to pass: a name that matches nothing also ends well
-  if (ok && !late && results.tried.length) return null
-  return found('not checked', `A test ran out of time, even by itself, so it isn’t known whether it passes: ${called(t)}`, 'tests.txt')
+  const { ok, out, late, results } = await vitest(cwd, 'npx', ['--no-install', 'vitest', 'run', t.file, '-t', only, '--testTimeout=120000'], list, ALONE)
+  const failed = results.tried.filter((again) => !again.passed)
+  const unknown = found('not checked', `A test ran out of time, even by itself, so it isn’t known whether it passes: ${called(t)}`, 'tests.txt')
+  const judged = () => {
+    if (failed.some((again) => !ranOut(again))) return fails(t)
+    if (failed.length || late) return unknown
+    if (!ok) return found('fault', `${results.tried.length ? 'A test passes by itself, but the run around it fails' : 'A test can’t be run again by itself'}: ${called(t)}`, 'tests.txt')
+    // Passing means it was seen to pass: a name that matches nothing also ends well
+    return results.tried.length ? null : unknown
+  }
+  return { wrong: judged(), out }
+}
+
+async function faults(cwd: string, folder: string, out: string, results: Results): Promise<Finding[]> {
+  const failed = results.tried.filter((t) => !t.passed)
+  const wrong = results.unloaded.map((u) => found('fault', `The tests in ${u.file} don’t run: ${u.message}`, 'tests.txt'))
+  if (groupFailed(results)) wrong.push(found('fault', `A group of tests fails to start or to finish: ${why(out)}`, 'tests.txt'))
+  if ((!failed.length && !wrong.length) || /Unhandled (Errors?|Rejection)/.test(out)) wrong.push(found('fault', `The tests end with an error: ${why(out)}`, 'tests.txt'))
+  wrong.push(...failed.filter((t) => !ranOut(t)).map(fails))
+
+  const slow = failed.filter(ranOut), again = slow.slice(0, AGAIN)
+  let printed = out
+  // One at a time, as they would otherwise slow each other down
+  for (const [n, t] of again.entries()) {
+    console.log(`Running a test again by itself (${n + 1} of ${again.length}): ${called(t)}`)
+    const rerun = await alone(cwd, t, join(folder, `tests-again-${n + 1}.json`))
+    printed += `\n--- Run again by itself: ${called(t)}\n${rerun.out}`
+    keep(join(folder, 'tests.txt'), printed)
+    if (rerun.wrong) wrong.push(rerun.wrong)
+  }
+  const left = slow.length - again.length
+  if (left) wrong.push(found('not checked', `${left} more ${left === 1 ? 'test ran out of time and wasn’t' : 'tests ran out of time and weren’t'} run again, so it isn’t known whether ${left === 1 ? 'it passes' : 'they pass'}`, 'tests.txt'))
+  return wrong
+}
+
+function skips(skipped: Named[]): Finding[] {
+  if (!skipped.length) return []
+  const n = skipped.length, more = n > NAMED ? ` and ${n - NAMED} more` : ''
+  return [found('not checked', `${n === 1 ? '1 test was skipped, so it wasn’t' : `${n} tests were skipped, so they weren’t`} checked: ${skipped.slice(0, NAMED).map(called).join(', ')}${more}`, 'tests.txt')]
 }
 
 async function suite(cwd: string, folder: string): Promise<Finding[]> {
   const { ok, out, late, results } = await vitest(cwd, 'npm', ['test', '--'], join(folder, 'tests.json'), TESTS)
   keep(join(folder, 'tests.txt'), out)
   if (late) return [found('not checked', `The tests didn’t finish in ${TESTS / 60} minutes`, 'tests.txt')]
-  const passed = [found('passed', 'The tests pass')]
-  if (ok) return passed
-
-  const failed = results.tried.filter((t) => !t.passed)
-  const wrong = results.unloaded.map((u) => found('fault', `The tests in ${u.file} don’t run: ${u.message}`, 'tests.txt'))
-  if ((!failed.length && !wrong.length) || /Unhandled (Errors?|Rejection)/.test(out)) wrong.push(found('fault', `The tests end with an error: ${why(out)}`, 'tests.txt'))
-  // One at a time, as they would otherwise slow each other down
-  for (const [n, t] of failed.entries()) {
-    const again = ranOut(t) ? await alone(cwd, t, join(folder, `tests-again-${n + 1}.json`)) : fails(t)
-    if (again) wrong.push(again)
-  }
-  return wrong.length ? wrong : passed
+  const wrong = ok ? [] : await faults(cwd, folder, out, results)
+  const skipped = skips(results.skipped)
+  if (wrong.length) return [...wrong, ...skipped]
+  // Ending well is not enough: a run with no tests in it does too
+  if (!results.tried.length) return skipped.length ? skipped : [found('not checked', 'No test ran, so nothing is known about them', 'tests.txt')]
+  return [found('passed', skipped.length ? 'The other tests pass' : 'The tests pass'), ...skipped]
 }
 
 async function builds(cwd: string, job: Job): Promise<Finding> {
@@ -106,8 +153,7 @@ async function builds(cwd: string, job: Job): Promise<Finding> {
 
 /** The tests, then the build: side by side, the tests that time things would fail. */
 export async function tests(job: Job): Promise<Finding[]> {
-  const { folder } = await job.unpack(job.after)
-  return [...(await suite(folder, job.folder)), await builds(folder, job)]
+  return scratch(await job.unpack(job.after), async (folder) => [...(await suite(folder, job.folder)), await builds(folder, job)])
 }
 
 // A check with no line here counts as one that wasn't run
@@ -141,13 +187,14 @@ function newReport(commit: string): string {
 // The Mac mustn't sleep in the middle. It lets go by itself when this process ends.
 const keepAwake = () => spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }).on('error', () => {}).unref()
 
-async function runCheck(check: Check, job: Job): Promise<Finding[] | null> {
-  const runs = CHECKS[check]
+export async function runCheck(check: Check, job: Job, runs = CHECKS[check]): Promise<Finding[] | null> {
   if (!runs) return null
   if (job.broken && NEEDS_BUILD.includes(check)) return [{ check, verdict: 'not checked', says: 'Not run, because the app doesn’t build' }]
   console.log(`Checking ${CALLED[check]}…`)
   try {
-    return await runs(job)
+    const findings = await runs(job)
+    // Saying nothing would count as having run, and be named nowhere in the report
+    return findings.length ? findings : [{ check, verdict: 'not checked', says: 'It ran but gave no answer' }]
   } catch (e) {
     return [{ check, verdict: 'not checked', says: `Couldn’t run: ${oneLine(e)}` }]
   }

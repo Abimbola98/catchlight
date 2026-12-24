@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // Before the module loads: it must never touch the real folder in the owner's Library
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-versions-')))
 process.env.CATCHLIGHT_CHECKS = join(temp, 'home')
-const { HOME, run, tidy, unpack, versions, why } = await import('./versions.ts')
+const { HOME, build, run, tidy, unpack, versions, why } = await import('./versions.ts')
 
 const repo = join(temp, 'repo')
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' }).trim()
@@ -64,9 +65,38 @@ describe('two versions', () => {
     utimesSync(used, then, then)
     await unpack(second, repo)
     expect(statSync(used).mtimeMs).toBeGreaterThan(then.getTime())
+    mkdirSync(join(HOME, 'packages/0ld/node_modules'), { recursive: true })
+    utimesSync(join(HOME, 'packages/0ld'), then, then)
     tidy()
-    expect([existsSync(old), existsSync(used)]).toEqual([false, true])
+    expect([existsSync(old), existsSync(used), readdirSync(join(HOME, 'packages'))]).toEqual([false, true, []])
   })
+})
+
+// The project's own packages, installed as the tool installs them, and Vite itself
+describe('a version that is built', () => {
+  const app = join(temp, 'app'), ROOT = fileURLToPath(new URL('../../', import.meta.url))
+  const inApp = (...args: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: app, encoding: 'utf8' }).trim()
+
+  it('can be built twice at the same moment, and nothing is left but what was built', async () => {
+    mkdirSync(app)
+    for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(ROOT, file), join(app, file))
+    writeFileSync(join(app, 'index.html'), '<!doctype html><script type="module" src="./main.js"></script>')
+    writeFileSync(join(app, 'main.js'), 'document.title = import.meta.env.VERCEL_ENV')
+    writeFileSync(join(app, 'vercel.json'), '{}')
+    // Long enough for the second to start while the first is at it
+    writeFileSync(join(app, 'vite.config.js'), `export default { envPrefix: 'VERCEL_ENV', plugins: [{ name: 'slow', buildStart: () => new Promise((r) => setTimeout(r, 2000)) }] }`)
+    inApp('init', '-q')
+    inApp('add', '-A')
+    inApp('commit', '-qm', 'app')
+    const v = await unpack(inApp('rev-parse', 'HEAD'), app)
+    const [one, two] = await Promise.all([build(v), build(v)])
+    expect([one, two]).toEqual([join(HOME, 'built', v.commit), join(HOME, 'built', v.commit)])
+    expect(['index.html', 'vercel.json', '.vite/manifest.json'].filter((file) => !existsSync(join(one, file)))).toEqual([])
+    const script = readdirSync(join(one, 'assets')).find((f) => f.endsWith('.js'))!
+    expect(readFileSync(join(one, 'assets', script), 'utf8')).toContain('production')
+    expect([readdirSync(join(HOME, 'built')), readdirSync(join(HOME, 'scratch'))]).toEqual([[v.commit], []])
+    expect(existsSync(join(v.folder, 'dist'))).toBe(false)
+  }, 300_000)
 })
 
 describe('commands', () => {
@@ -90,6 +120,9 @@ describe('commands', () => {
     ['✗ Build failed in 14ms\nerror during build:\n  Build failed with 1 error:\n\n  [UNRESOLVED_IMPORT] Could not resolve ./x in src/main.tsx\n    at f (a.js:1:1)\n', '[UNRESOLVED_IMPORT] Could not resolve ./x in src/main.tsx'],
     ['> tsc --noEmit\n\nsrc/a.ts(1,1): error TS1005: oh\n', 'src/a.ts(1,1): error TS1005: oh'],
     ['one\ntwo\n', 'two'],
+    [" FAIL  a.test.ts\n      4| it('leaves', () => { Promise.reject(new Error('x')) })\nError: x\n", 'Error: x'],
+    ['No test files found, exiting with code 1\n\ninclude: src/**\nexclude:  **/.git/**\n\nJSON report written to /x/tests.json\n', 'No test files found, exiting with code 1'],
+    ['2 passed\nJSON report written to /x/tests.json\n', '2 passed'],
   ])('picks the line that says what went wrong from %j', (out, line) => expect(why(out)).toBe(line))
   it('keeps what was meant for this process to itself', async () => {
     process.env.VERCEL_ENV = 'preview'

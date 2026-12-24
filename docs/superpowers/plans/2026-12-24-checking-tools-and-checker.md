@@ -189,10 +189,10 @@ export function run(command: string, args: string[], o: { cwd: string; limit: nu
 
 - [ ] **Step 4: Implement `run.ts`.** Usage: `npm run check -- [check…] [--also <check>] [--after <commit>] [--before <commit>]`. Naming checks runs only those, and `--also` adds one to those it picks.
   - Each check that the change needs but that wasn't run is a finding: "not checked", "Not run this time". So is each part `unseen` names: "This job changes syncing between devices, which no check here tries."
-  - `tests` runs `npm test`, then `npm run build`, in the unpacked copy, never side by side: the speed test fails beside a build. A test that only ran out of time (`Test timed out`) is run again by itself with 2 minutes to finish before it counts, because three long ones do that when other chats are testing. If it still runs out, it is "not checked". A failed build is a fault, and leaves the checks that need it "not checked".
+  - `tests` runs `npm test`, then `npm run build`, in an unpacked copy of its own, never side by side: the speed test fails beside a build. A test that only ran out of time (`Test timed out`) is run again by itself with 2 minutes to finish before it counts, because three long ones do that when other chats are testing. If it still runs out, it is "not checked". A failed build is a fault, and leaves the checks that need it "not checked".
   - A check that throws is "not checked", with the reason.
   - The report goes in `HOME/reports/<date-time>-<short commit>/report.md` and is printed, with every finding in `findings.json` beside it. Whatever happens, the last line it prints starts with `Finished`, then the report's folder, or why it couldn't start. Exit code 1 for any fault, 2 if it couldn't start.
-  - While it runs, `caffeinate -i -w <its pid>` keeps the Mac awake. At the start it deletes copies, builds and reports not used for 14 days.
+  - While it runs, `caffeinate -i -w <its pid>` keeps the Mac awake. At the start it deletes copies, builds, packages and reports not used for 14 days.
 
 - [ ] **Step 5: Run the tests, then the command.** `npm run check -- tests` on this branch ends with a report whose first line is "Not fully checked", with the tests under what passed and the others under "Not run this time".
 

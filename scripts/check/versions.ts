@@ -2,7 +2,7 @@
 
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,7 +23,19 @@ function stop(pid: number) {
   running.delete(pid)
 }
 
-export const stopAll = () => running.forEach(stop)
+// Copies that this check alone is using
+const own = new Set<string>()
+
+function discard(folder: string) {
+  try { rmSync(folder, { recursive: true, force: true, maxRetries: 3 }) } catch { /* `tidy` gets it in the end */ }
+  own.delete(folder)
+}
+
+/** For a check that is stopped: the programs it started, and the copies they were working in. */
+export function stopAll() {
+  running.forEach(stop)
+  own.forEach(discard)
+}
 
 // Meant for this process only: under Vitest they would make a development build, run the Mac-only tests
 // inside `npm test`, or mark the built site as a test link
@@ -68,9 +80,10 @@ export function run(command: string, args: string[], o: { cwd: string; limit: nu
 
 /** The line of a command's output that says what went wrong. */
 export function why(out: string): string {
-  const lines = out.split('\n').map((line) => line.trim()).filter(Boolean)
+  // Not the source code that a failure shows, nor Vitest's note of where it wrote its list
+  const lines = out.split('\n').map((line) => line.trim()).filter((line) => line && !/^\d+\s*\||^JSON report written/.test(line))
   // Not a line ending in a colon: that only introduces the one that says it
-  return lines.find((line) => /^\[\w+\]|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
+  return lines.find((line) => /^\[\w+\]|^No test files found|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
 }
 
 const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })
@@ -149,10 +162,15 @@ async function packages(copy: string): Promise<string | null> {
 async function link(copy: string) {
   const from = await packages(copy)
   if (!from) return
+  const at = join(copy, 'node_modules')
+  // Left alone when it is right, as another check may be copying this folder
+  try {
+    if (readlinkSync(at) === from) return
+  } catch { /* there is none yet */ }
   const part = join(copy, `.node_modules-${process.pid}`)
   rmSync(part, { force: true })
   symlinkSync(from, part)
-  renameSync(part, join(copy, 'node_modules'))
+  renameSync(part, at)
 }
 
 export async function unpack(commit: string, repo = ROOT): Promise<Version> {
@@ -171,28 +189,44 @@ export async function unpack(commit: string, repo = ROOT): Promise<Version> {
   return { commit: full, folder }
 }
 
+/** Works in a copy that nobody else uses, and deletes it: Vite refuses to build one folder twice at once, and two builds would write to one `dist`. */
+export async function scratch<T>(v: Version, work: (folder: string) => Promise<T>): Promise<T> {
+  mkdirSync(join(HOME, 'scratch'), { recursive: true })
+  const folder = mkdtempSync(join(HOME, 'scratch', `${v.commit.slice(0, 7)}-`))
+  own.add(folder)
+  try {
+    // The packages come along as the link they are. A link another check is half way through making doesn't.
+    cpSync(v.folder, folder, { recursive: true, verbatimSymlinks: true, filter: (from) => !basename(from).startsWith('.node_modules-') })
+    return await work(folder)
+  } finally {
+    discard(folder)
+  }
+}
+
 /** The app as the live site builds it, with that version's `vercel.json` beside `index.html`. */
 export async function build(v: Version): Promise<string> {
   const to = join(HOME, 'built', v.commit)
-  await made(to, async (part) => {
+  await made(to, (part) => scratch(v, async (folder) => {
     const args = ['--no-install', 'vite', 'build', '--manifest', '--outDir', part, '--emptyOutDir']
-    const { ok, out } = await run('npx', args, { cwd: v.folder, limit: 600, env: { VERCEL_ENV: 'production' } })
+    const { ok, out } = await run('npx', args, { cwd: folder, limit: 600, env: { VERCEL_ENV: 'production' } })
     if (!ok) throw new Error(`Version ${v.commit.slice(0, 7)} didn’t build: ${why(out)}`)
-    if (existsSync(join(v.folder, 'vercel.json'))) copyFileSync(join(v.folder, 'vercel.json'), join(part, 'vercel.json'))
-  })
+    if (existsSync(join(folder, 'vercel.json'))) copyFileSync(join(folder, 'vercel.json'), join(part, 'vercel.json'))
+  }))
   return to
 }
 
-/** Deletes copies, builds and reports not used for 14 days, and packages half installed that long ago. */
+/** Deletes what hasn't been used for 14 days: copies, builds, reports, packages, and anything left half made. */
 export function tidy() {
-  for (const kind of ['copies', 'built', 'reports', 'packages']) {
+  for (const kind of ['copies', 'built', 'reports', 'packages', 'scratch']) {
     const folder = join(HOME, kind)
     if (!existsSync(folder)) continue
     for (const name of readdirSync(folder)) {
-      if (kind === 'packages' && !name.startsWith('.')) continue
-      const path = join(folder, name)
       try {
-        if (Date.now() - statSync(path).mtimeMs > UNUSED) rmSync(path, { recursive: true, force: true })
+        if (Date.now() - statSync(join(folder, name)).mtimeMs <= UNUSED) continue
+        // Out of the way in one step first, so that a check cut short here can't leave half of it under its name
+        const going = join(folder, `.going-${name}`)
+        renameSync(join(folder, name), going)
+        rmSync(going, { recursive: true, force: true })
       } catch { /* another check is tidying too */ }
     }
   }

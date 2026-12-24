@@ -1,13 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-run-')))
 process.env.CATCHLIGHT_CHECKS = join(temp, 'home')
-const { tests } = await import('./run.ts')
+const { runCheck, tests } = await import('./run.ts')
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
 
@@ -20,21 +20,23 @@ function folder(name: string, files: Record<string, string>) {
   return at
 }
 
+const job = (at: string, report: string) => ({ before: '', after: 'x', files: [], folder: report, unpack: async () => ({ commit: 'x', folder: at }), build: async () => '' })
+
 describe('the tests check, on a made-up app', () => {
   const app = (name: string, test: string) => {
     const at = folder(name, {
       'package.json': JSON.stringify({ type: 'module', scripts: { test: 'vitest run', build: 'node -e 0' } }),
       'vite.config.js': 'export default { test: { testTimeout: 200 } }',
-      'src/a.test.js': `import { describe, it, expect } from 'vitest'\nconst wait = () => new Promise((r) => setTimeout(r, 800))\ndescribe('a (made-up) set', () => {\n${test}\n})`,
+      'src/a.test.js': `import { describe, it, expect, beforeAll, afterAll } from 'vitest'\nconst wait = () => new Promise((r) => setTimeout(r, 800))\ndescribe('a (made-up) set', () => {\n${test}\n})`,
     })
     symlinkSync(join(ROOT, 'node_modules'), join(at, 'node_modules'))
     return at
   }
   async function check(name: string, test: string) {
     const at = app(name, test), report = folder(`${name}-report`, { '.keep': '' })
-    const job = { before: '', after: 'x', files: [], folder: report, unpack: async () => ({ commit: 'x', folder: at }), build: async () => '' }
-    return tests(job)
+    return tests(job(at, report))
   }
+
   const built = { verdict: 'passed', says: 'The app builds' }
 
   it('passes a test that ran out of time once, then passed by itself', async () => {
@@ -57,12 +59,83 @@ describe('the tests check, on a made-up app', () => {
   it('calls tests that do not load a fault', async () => {
     expect(await check('broken', `throw new Error('will not load')`)).toMatchObject([{ verdict: 'fault', says: expect.stringContaining('will not load') }, built])
   }, 60_000)
+
+  const meter = (hook: string, test = `it('reads', () => {})`) => `describe('the meter', () => { ${hook}; ${test} })`
+  const hookFails = { verdict: 'fault', says: expect.stringMatching(/group of tests.*left open/) }
+  it.each([
+    ['before', `beforeAll(() => { throw new Error('left open') })`],
+    ['after', `afterAll(() => { throw new Error('left open') })`],
+  ])('does not lose a group that fails %s its tests behind one that was only slow', async (when, hook) => {
+    expect(await check(`hook-${when}`, `it('is slow', wait)\n${meter(hook)}`)).toMatchObject([hookFails, ...(when === 'before' ? [{ verdict: 'not checked' }] : []), built])
+  }, 60_000)
+  it('does not pass a slow test whose own group then fails', async () => {
+    const found = await check('own-hook', meter(`afterAll(() => { throw new Error('left open') })`, `it('is slow', wait)`))
+    expect(found).toMatchObject([{ verdict: 'fault', says: expect.stringContaining('passes by itself') }, built])
+  }, 60_000)
+  it('does not let a forgotten `only` hide the rest', async () => {
+    const found = await check('only', `it.only('is looked at', () => {})\nit('is wrong', () => expect(1).toBe(2))`)
+    expect(found[0]).toMatchObject({ verdict: 'fault', says: expect.stringContaining('is looked at') })
+    expect(found.map((f) => f.says).join()).not.toContain('tests pass')
+  }, 60_000)
+  it('names what was skipped, beside what passed', async () => {
+    const found = await check('skips', `it('is fine', () => {})\nit.skip('is wrong', () => expect(1).toBe(2))\nit.todo('is to come')`)
+    expect(found).toMatchObject([
+      { verdict: 'passed', says: 'The other tests pass' },
+      { verdict: 'not checked', says: '2 tests were skipped, so they weren’t checked: “a (made-up) set is wrong” in src/a.test.js, “a (made-up) set is to come” in src/a.test.js' },
+      built,
+    ])
+  }, 60_000)
+  it('does not pass when nothing ran', async () => {
+    const found = await check('all-skipped', `it.skip('is wrong', () => expect(1).toBe(2))`)
+    expect(found).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('1 test was skipped') }, built])
+  }, 60_000)
+  it('says that no tests were found, when none were', async () => {
+    const at = app('none', '')
+    rmSync(join(at, 'src'), { recursive: true })
+    const found = await tests(job(at, folder('none-report', { '.keep': '' })))
+    expect(found).toMatchObject([{ verdict: 'fault', says: 'The tests end with an error: No test files found, exiting with code 1' }, built])
+  }, 60_000)
+  it('keeps what a test said when it was run again', async () => {
+    await check('reason', `it('is slow, then wrong', async () => { await wait(); expect('the meter').toBe('the photo') })`)
+    expect(readFileSync(join(temp, 'reason-report', 'tests.txt'), 'utf8')).toContain("expected 'the meter' to be 'the photo'")
+  }, 60_000)
+  it('runs no more than five again, and says so as it goes', async () => {
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const found = await check('many', Array.from({ length: 7 }, (_, n) => `it('is slow ${n}', wait)`).join('\n'))
+    const lines = said.mock.calls.filter(([words]) => String(words).startsWith('Running a test again'))
+    said.mockRestore()
+    expect(lines).toHaveLength(5)
+    expect(found).toMatchObject([{ verdict: 'not checked', says: '2 more tests ran out of time and weren’t run again, so it isn’t known whether they pass' }, built])
+  }, 90_000)
+  it('can check the same copy twice at once', async () => {
+    const at = app('both', `it('is fine', () => {})`)
+    writeFileSync(join(at, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'vitest run', build: 'vite build' } }))
+    writeFileSync(join(at, 'vite.config.js'), `export default { plugins: [{ name: 'slow', buildStart: () => new Promise((r) => setTimeout(r, 2000)) }] }`)
+    writeFileSync(join(at, 'index.html'), '<!doctype html>')
+    const both = await Promise.all([1, 2].map((n) => tests(job(at, folder(`both-report-${n}`, { '.keep': '' })))))
+    const passed = [{ says: 'The tests pass' }, built]
+    expect(both).toMatchObject([passed, passed])
+    expect(existsSync(join(at, 'dist'))).toBe(false)
+    expect(readdirSync(join(temp, 'home/scratch'))).toEqual([])
+  }, 60_000)
 })
+
+describe('a check that says nothing', () => {
+  it('is not taken to have passed', async () => {
+    const found = await runCheck('rules', job('', ''), async () => [])
+    expect(found).toEqual([{ check: 'rules', verdict: 'not checked', says: 'It ran but gave no answer' }])
+  })
+})
+
+// Stands in for Vitest, writing the list it would
+const onePassed = `const to = process.argv.find((a) => a.startsWith('--outputFile.json=')).slice(18)
+const passed = { status: 'passed', ancestorTitles: [], title: 'a', failureMessages: [] }
+process.getBuiltinModule('node:fs').writeFileSync(to, JSON.stringify({ testResults: [{ name: process.cwd() + '/a.test.js', message: '', assertionResults: [passed] }] }))`
 
 describe('the command, in a made-up project', () => {
   const project = folder('project', {
     'package.json': JSON.stringify({ type: 'module', scripts: { test: 'node test.js', build: 'node build.js' } }),
-    'test.js': '', 'build.js': '', '.gitignore': 'dist\n',
+    'test.js': onePassed, 'build.js': '', '.gitignore': 'dist\n',
   })
   cpSync(join(ROOT, 'scripts/check'), join(project, 'scripts/check'), { recursive: true })
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project, encoding: 'utf8' }).trim()
@@ -110,6 +183,13 @@ describe('the command, in a made-up project', () => {
     expect(report).toContain('Not needed for this change: the photo, how long the photo takes, the simulated iPad.')
     expect(JSON.parse(readFileSync(join(at, 'findings.json'), 'utf8')).length).toBeGreaterThan(2)
   }, 60_000)
+  it('does not say the tests pass when none ran', async () => {
+    commit({ 'test.js': '' })
+    const { out } = await command('tests', '--before', first)
+    commit({ 'test.js': onePassed })
+    expect(out).toContain('The tests and the build: No test ran, so nothing is known about them')
+    expect(out).not.toContain('The tests pass')
+  }, 60_000)
   it('leaves what needs the build unchecked when there is no build, and exits 1', async () => {
     commit({ 'build.js': `console.log('src/a.ts(1,1): error TS1005: oh'); process.exit(1)` })
     const { code, out } = await command('--before', first)
@@ -130,5 +210,6 @@ process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(mark)}, Strin
     expect([code, last]).toEqual([signal === 'SIGINT' ? 130 : 143, 'Finished: stopped before the end, so nothing is checked'])
     const pid = Number(readFileSync(mark, 'utf8'))
     await expect.poll(() => { try { process.kill(pid, 0); return true } catch { return false } }).toBe(false)
+    expect(readdirSync(join(temp, 'home/scratch'))).toEqual([])
   }, 60_000)
 })
