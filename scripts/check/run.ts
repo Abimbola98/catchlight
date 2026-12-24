@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { addresses, keys, names, pictures } from './sums/rules.ts'
+import { additions, addresses, goneAgain, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -34,6 +34,10 @@ const AGAIN = 5 // tests run again by themselves, at most
 const NAMED = 5 // skipped tests named, at most
 // The files whose names have to be in the app
 const GUIDE = /^(CLAUDE\.md|\.claude\/(agents|skills)\/.+\.md)$/
+// Words in these don't show that a name is still in the app: the guides themselves, the lock file and the tests
+const VOUCHES_NOT = /\.md$|(^|\/)package-lock\.json$|\.test\.tsx?$|\.mac\.ts$/
+// Each commit on its own, oldest first. A merge shows only what it did beyond joining the two sides.
+const LOG = ['-c', 'core.quotepath=false', 'log', '--reverse', '--no-renames', '--diff-merges=remerge', '--no-show-signature', '--format=%x01%h']
 
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const found = (verdict: Finding['verdict'], says: string, see?: string): Finding => ({ check: 'tests', verdict, says, ...(see && { see: [see] }) })
@@ -164,15 +168,21 @@ function at(commit: string) {
 async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
   const old = at(before), now = at(after)
   const changed = files.map((path) => ({ path, before: old.read(path), after: now.read(path) }))
-  const added = files.filter((path) => now.has(path) && !old.has(path))
-  const wrong = [...keys(changed), ...pictures(added), ...addresses(changed, now.read('vercel.json'), now.read('README.md'))]
-  return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, and no new address that isn’t listed' }]
+  const log = (...how: string[]) => git(ROOT, ...LOG, ...how, `${before}..${after}`)
+  const lines = additions(log('-p', '-U0', '--text', '--no-ext-diff', '--no-textconv', '--default-prefix'))
+  const made = newFiles(log('--diff-filter=A', '--name-only', '-z'))
+  const wrong = [
+    ...keys(changed),
+    ...pictures(files.filter(now.has)),
+    ...goneAgain(lines, made, changed, now),
+    ...addresses(changed, now.read('vercel.json'), now.read('README.md'), old.tracked.filter(shipped).map(old.read)),
+  ]
+  return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, and no new outside address written out in the code that isn’t listed' }]
 }
 
 async function guideNames({ after }: Job): Promise<Finding[]> {
   const now = at(after)
-  // Not the guides themselves, or each would vouch for its own mistakes
-  const code = now.tracked.filter((path) => !path.endsWith('.md')).map(now.read).filter((text) => !text.includes('\0')).join('\n')
+  const code = now.tracked.filter((path) => !VOUCHES_NOT.test(path)).map(now.read).filter((text) => !text.includes('\0')).join('\n')
   const scripts = Object.keys(JSON.parse(now.read('package.json') || '{}').scripts ?? {})
   const guides = now.tracked.filter((path) => GUIDE.test(path))
   const wrong = guides.flatMap((path) => names({ path, text: now.read(path) }, now.tracked, code, scripts))
