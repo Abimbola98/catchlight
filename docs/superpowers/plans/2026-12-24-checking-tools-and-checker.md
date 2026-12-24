@@ -69,6 +69,7 @@ The photo and the readings today, in stops, at 120 passes in Chrome (camera righ
 | `versions.ts` | Unpacks and builds two commits |
 | `reporter.mjs` | Writes down what Vitest found, for `run.ts` |
 | `browsers.ts`, `safari.swift`, `safari.plist` | Opens a built folder in either browser and runs steps in the page |
+| `server.ts` | That folder as a website on this Mac, with the map answers that were kept |
 | `inPage.js` | Helpers that run inside the app's page |
 | `screens.ts`, `layouts.json` | Set, the shot card, Location and the 3D place at three widths, and the sets they are looked at with |
 | `oldSets.ts`, `old-sets/*.json` | Sets saved by past releases |
@@ -277,7 +278,7 @@ it('finds a name that has gone from the app', () => {
 ### Task 4: Both browsers, out of sight
 
 **Files:**
-- Create: `scripts/check/browsers.ts`, `scripts/check/safari.swift`, `scripts/check/safari.plist`, `scripts/check/inPage.js`
+- Create: `scripts/check/browsers.ts`, `scripts/check/server.ts`, `scripts/check/safari.swift`, `scripts/check/safari.plist`, `scripts/check/inPage.js`
 - Test: `scripts/check/browsers.mac.ts`
 
 Start from the kept scripts in `~/Library/Application Support/Claude/side-session-notes/`: `chrome.mjs`, `run.mjs`, `look.swift`, `Info.plist` and `page.js` in `local_b5f6676f-64d0-486a-b551-2b578203038b/layout-checks/`, and `maprun.mjs`, which adds the real map, in `local_9c0f0a57-f44a-41fc-858f-ce6044d78250/map-checks/`.
@@ -292,8 +293,9 @@ export interface Step { w: number; h: number; code: string; shot?: string } // c
 export interface Visit { folder: string; kept?: unknown; before?: string; steps: Step[] } // kept: what the app finds under `catchlight:1`
 export type Answer = { ok: unknown[]; noMap: string[] } | { failed: string } // noMap: outside addresses that gave no answer
 export async function visit(engine: Engine, visits: Visit[], o?: { together?: number; limit?: number; drawing?: boolean }): Promise<Answer[]>
-export async function serve(folder: string, posted?: (body: unknown) => void): Promise<{ at: string; stop(): void }>
 export async function missing(engine: Engine): Promise<string | null> // what this computer lacks, in words
+// server.ts
+export async function serve(folder: string, posted?: (body: unknown) => void): Promise<{ at: string; stop(): void }>
 ```
 
 - [ ] **Step 1: Write the failing tests**, each for both engines, on a folder holding a one-line page:

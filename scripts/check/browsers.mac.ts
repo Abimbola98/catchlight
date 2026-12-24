@@ -12,7 +12,8 @@ import type { Engine, Step, Visit } from './browsers.ts'
 // Before the module loads: it must never touch the real folder in the owner's Library
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-browsers-')))
 process.env.CATCHLIGHT_CHECKS = join(temp, 'home')
-const { missing, serve, visit } = await import('./browsers.ts')
+const { missing, visit } = await import('./browsers.ts')
+const { serve } = await import('./server.ts')
 const { HOME } = await import('./versions.ts')
 
 // Longer than any visit can take, so that what went wrong is what the visit says and not that a test ran out of time
