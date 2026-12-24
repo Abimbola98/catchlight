@@ -47,15 +47,24 @@ function photoShows(s: SetScene, l: LightItem, across = 90): boolean {
   const e = r.emitters[0]
   const { pos, idx } = buildProps(only, r, false)
   const v = photoView(s)
+  // Its corners, and those of a box round its front, which may be a ball
   const all = [...Array.from({ length: pos.length / 3 }, (_, i): Vec3 => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]),
-    ...[[2, 2], [2, -2], [-2, 2], [-2, -2]].map(([x, y]) => add(add(e.pos, scale(e.right, x * e.hw)), scale(e.up, y * e.hh)))].map((p) => sub(p, v.pos))
+    ...[-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => add(add(add(e.pos, scale(e.right, x * e.hw)), scale(e.up, y * e.hh)), scale(e.fwd, z * e.hw)))))].map((p) => sub(p, v.pos))
   // With all of it past the same edge, no ray can reach it
   for (const [to, tan] of [[v.right, v.tan[0]], [v.up, v.tan[1]]] as const) for (const way of [1, -1]) if (all.every((d) => way * dot(d, to) > dot(d, v.fwd) * tan)) return false
+  /** How much of the picture its corners take up, from -1 to 1: no ray outside that can reach it. With some of it beside the lens, it could be anywhere. */
+  const ahead = all.every((d) => dot(d, v.fwd) > 0.01)
+  const [[left, right], [foot, top]] = ([[v.right, v.tan[0]], [v.up, v.tan[1]]] as const).map(([to, tan]) => {
+    const at = ahead ? all.map((d) => dot(d, to) / (dot(d, v.fwd) * tan)) : [-1, 1]
+    return [Math.min(...at), Math.max(...at)]
+  })
   const gear = buildBvh(pos, idx)
   const them = people(s).map(figureOf)
   const down = Math.round((across * v.tan[1]) / v.tan[0])
-  for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) {
-    const way = norm(add(add(v.fwd, scale(v.right, ((2 * x + 1) / across - 1) * v.tan[0])), scale(v.up, (1 - (2 * y + 1) / down) * v.tan[1])))
+  for (let i = 0; i < down; i++) for (let j = 0; j < across; j++) {
+    const [x, y] = [(2 * j + 1) / across - 1, 1 - (2 * i + 1) / down]
+    if (x < left || x > right || y < foot || y > top) continue
+    const way = norm(add(add(v.fwd, scale(v.right, x * v.tan[0])), scale(v.up, y * v.tan[1])))
     const within = (far: number) => blockedBetween(gear, pos, idx, v.pos, way, far)
     const floor = way[1] < 0 ? -v.pos[1] / way[1] : 30
     let far = Math.min(front(e, v.pos, way), floor)
@@ -360,8 +369,9 @@ describe('moving a light out of the picture', () => {
     const between = (a: number, b: number) => a + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (b - a)
     const any = <T,>(list: readonly T[]) => list[Math.floor(between(0, list.length))]
     const count = { moved: 0, stuck: 0 }
+    const starts = [rembrandt, clamshell, buildRecipe('butterfly'), buildRecipe('double-rim')]
     for (let k = 0; k < 70; k++) {
-      const start = framed(any([(s: SetScene) => s, both])(buildRecipe(any(['rembrandt', 'clamshell', 'butterfly', 'double-rim']))), any(FRAMINGS).id)
+      const start = framed(any([(s: SetScene) => s, both])(any(starts)), any(FRAMINGS).id)
       const l = { ...lightAround('ad200proii', any(MODIFIERS).id, 0, 0, between(0.6, 2.4)), tag: 'X', x: between(-1.2, 1.2), z: between(-1.4, 1.2) }
       const panels = ['vflat-white', 'round-silver', 'board-white'].map((kind) => ({ ...panelAround(kind, 0, 0), x: between(-2, 2), z: between(-1.4, 1.4), yaw: between(-180, 180) }))
       const s = room({ ...start, lights: [...start.lights, l], panels }, { w: between(3, 6), h: between(2.4, 3) })
