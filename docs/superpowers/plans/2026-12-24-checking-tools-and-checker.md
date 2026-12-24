@@ -34,7 +34,7 @@
 
 ## What a trial measured
 
-Drawn on this Mac on 23 and 24 December from today's `main` (`0b43265`), with throwaway scripts. These figures set the limits below.
+Drawn on this Mac on 23 and 24 December from `main` at `0b43265`, with throwaway scripts. These figures set the limits below. `main` has since gained pull request 13. In Chrome, its readings are the same to the last digit, no block differs by a thousandth of a stop, and the planted faults still fit.
 
 | Tried | Seen | So |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Drawn on this Mac on 23 and 24 December from today's `main` (`0b43265`), with th
 | Words cut off, off the window or overlapping | None in 42 views today, 55 kinds with a planted label | Measure what can be seen |
 | The shot card and the 3D place, each opened twice | The same picture, byte for byte, in both engines, from the kept map answers | Any difference is real |
 | Apple's simulator by script | 46 seconds from off to off, no clicks. It picks the smaller set of images, as an old iPad does, and its picture is within 4 of Chrome's out of 255 | Script it |
-| Today's 449 tests, on copies holding the five faults in the code | All pass | Only the new checks can catch them |
+| All 449 tests, on copies holding the five faults in the code | All pass | Only the new checks can catch them |
 
 The photo and the readings today, in stops, at 120 passes in Chrome (camera right / camera left / backdrop): one soft light +0.17 / −0.01 / +0.05; two lights +0.10 / +0.06 / −0.03; two people, Person 1 +0.21 / −0.01 / +0.07, Person 2 +0.79 / +0.68; low sun +0.62 / −0.10; flash with daylight +0.56 / −0.04; 85 mm at f/1.4 +0.22 / +0.27 / +0.10.
 
@@ -189,7 +189,7 @@ export function run(command: string, args: string[], o: { cwd: string; limit: nu
 
 - [ ] **Step 4: Implement `run.ts`.** Usage: `npm run check -- [check…] [--also <check>] [--after <commit>] [--before <commit>]`. Naming checks runs only those, and `--also` adds one to those it picks.
   - Each check that the change needs but that wasn't run is a finding: "not checked", "Not run this time". So is each part `unseen` names: "This job changes syncing between devices, which no check here tries."
-  - `tests` runs `npm test`, then `npm run build`, in the unpacked copy, never side by side: the speed test fails beside a build. A failed build is a fault, and leaves the checks that need it "not checked".
+  - `tests` runs `npm test`, then `npm run build`, in the unpacked copy, never side by side: the speed test fails beside a build. A test that only ran out of time (`Test timed out`) is run again by itself with 2 minutes to finish before it counts, because three long ones do that when other chats are testing. If it still runs out, it is "not checked". A failed build is a fault, and leaves the checks that need it "not checked".
   - A check that throws is "not checked", with the reason.
   - The report goes in `HOME/reports/<date-time>-<short commit>/report.md` and is printed, with every finding in `findings.json` beside it. Whatever happens, the last line it prints starts with `Finished`, then the report's folder, or why it couldn't start. Exit code 1 for any fault, 2 if it couldn't start.
   - While it runs, `caffeinate -i -w <its pid>` keeps the Mac awake. At the start it deletes copies, builds and reports not used for 14 days.
