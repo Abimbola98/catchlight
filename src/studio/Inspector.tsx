@@ -8,12 +8,13 @@ import { formatAperture, formatPower, formatStops } from '../engine/photometry.t
 import { type LightItem, NAMES, type PanelItem, type SetScene, type Subject, WHO, type Who, aimPoint, asItStands, boardAim, isUp, standpoint, standsAlone, withPerson } from '../engine/scene.ts'
 import { shows, viewOf } from '../engine/space.ts'
 import { DEG, sub, wrap180, yawOf } from '../engine/vec.ts'
+import { outOfShot } from '../render/inShot.ts'
 import { useApp } from '../state.ts'
 import { Angle, Length, Num, Segmented, Select, Toggle } from '../ui/bits.tsx'
 import { formatChange, formatLength, overUnder, seconds, stopsOf } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
 import { CameraPanel } from './Camera.tsx'
-import { inTheWay, mainOn, patternOf, tagColor, useChanges, useNow } from './reading.ts'
+import { inPicture, inTheWay, mainOn, movedOut, patternOf, tagColor, useChanges, useNow, workOut } from './reading.ts'
 
 const byGroup = <T,>(list: T[], key: (t: T) => string) => {
   const m = new Map<string, T[]>()
@@ -54,11 +55,13 @@ function Position<T extends { x: number; z: number; height: number }>({ item, ho
   )
 }
 
-function LightPanel({ l }: { l: LightItem }) {
+export function LightPanel({ l }: { l: LightItem }) {
   const now = useNow()
   const { scene, reading } = now
-  const { edit, duplicate, removeSelected } = useApp()
+  const { scene: saved, plan, units, edit, duplicate, removeSelected } = useApp()
   const [short, setShort] = useState<number | null>(null)
+  /** What came of moving it out of the picture, with no words if there was no room. It goes for the set as it was then, and not once anything has changed. */
+  const [out, setOut] = useState<{ on: SetScene; words: string | null } | null>(null)
   const spec = lightSpec(l.specId)
   const mod = modifierFor(spec, l.modifierId)
   const two = !!scene.second
@@ -78,6 +81,13 @@ function LightPanel({ l }: { l: LightItem }) {
     set({ power: p.power, on: true })
     setShort(p.short > 0.05 ? p.short : null)
   }
+  const moveOut = () => {
+    const to = outOfShot(scene, l.id)
+    if (to) set({ x: to.x, z: to.z, height: to.height })
+    const on = useApp.getState().scene
+    setOut({ on, words: to && movedOut(now, workOut(on, plan), l.id, units) })
+  }
+  const done = out?.on === saved ? out : null
   const t01 = flashDuration(spec, l.power)
   const groups: [string, Modifier[]][] = [[`Comes with the ${spec.short}`, spec.own], ...byGroup(MODIFIERS, (m) => m.group)]
   return (
@@ -101,6 +111,12 @@ function LightPanel({ l }: { l: LightItem }) {
       </div>
       {inTheWay(now).filter((w) => w.id === l.id).map((w) => <p key={w.words} className="hint warn">{w.words}</p>)}
       {short !== null && <p className="hint warn">Full power is {short.toFixed(1)} stops short. Move it closer, open up, or raise the ISO.</p>}
+      {inPicture(now).some((x) => x.id === l.id) ? (
+        <div className="verdict">
+          <p className="hint warn" role={done ? 'status' : undefined}>Part of it is in the picture{l.on ? '' : ', even though it is off'}{done ? ', and there is no room to move it out' : ''}.</p>
+          {!done && <button type="button" className="btn small" title="Moves it up, down or to one side, just far enough" onClick={moveOut}>Move it out</button>}
+        </div>
+      ) : done?.words && <p className="hint" role="status">{done.words}</p>}
 
       <Select label="Modifier" value={mod.id} onChange={(id) => set({ modifierId: id })}>
         {groups.map(([g, list]) => <optgroup key={g} label={g}>{list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</optgroup>)}

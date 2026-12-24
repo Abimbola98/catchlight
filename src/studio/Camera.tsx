@@ -6,7 +6,7 @@ import { useApp } from '../state.ts'
 import { Length, Num, Segmented, Select } from '../ui/bits.tsx'
 import { overUnder } from '../ui/format.ts'
 import { Ring, type Tick } from '../ui/Ring.tsx'
-import { type Now, evenness, gapOf, inTheWay, patternOf, useNow } from './reading.ts'
+import { type Now, evenness, gapOf, inTheWay, lightsShown, patternOf, useNow } from './reading.ts'
 
 const ticks = (marks: Mark[], label: (m: Mark) => string): Tick[] => marks.map((m, i) => ({ at: i, size: m.full ? 2 : 0, label: m.full ? label(m) : undefined }))
 const F_TICKS = ticks(APERTURES, (m) => m.label)
@@ -36,6 +36,7 @@ export function Caption() {
   const f = metered(lead.total, c)
   const off = lead.total > 0 ? 2 * Math.log2(f / c.aperture) : 0
   const nearest = APERTURES[nearestMark(APERTURES, f)]
+  const shown = lightsShown(now)
   const bySun = reading.key?.id === 'sun'
   const [head, detail] = two ? [evenness(reading), patterns(now)] : [
     pattern ? `${pattern.name}${bySun ? ', from the sun' : ''}` : scene.where === 'outdoor' ? outdoors?.words.name ?? 'Daylight' : 'No light on the subject',
@@ -48,6 +49,7 @@ export function Caption() {
         <h2>{head}</h2>
         <p>{detail}</p>
         {inTheWay(now).map((w) => <p key={w.words} className="hint warn">{w.words}</p>)}
+        {shown && <p className="hint warn">{shown}</p>}
         {(gear(reading) || (two && gear(two))) && <p className="warn">Your gear is standing between {!two ? 'them' : !gear(two) ? NAMES.subject : !gear(reading) ? NAMES.second : 'them'} and the sun.</p>}
       </div>
       {Math.abs(off) > 0.25 && f > 0.95 && f < 34 && (

@@ -5,7 +5,7 @@ import { type RGB, hexToLinear, xyToRgb } from '../engine/color.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type Shape, lightSpec, modifierFor, solidAngle } from '../engine/gear.ts'
 import { exposureScale } from '../engine/photometry.ts'
-import { type CameraRig, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people } from '../engine/scene.ts'
+import { type CameraRig, type LightItem, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people } from '../engine/scene.ts'
 import { onStand, viewOf, wayOut } from '../engine/space.ts'
 import { type Vec3, basis, direction, dot, sub } from '../engine/vec.ts'
 import { MeshBuilder, addCamera, addLight, addPanelStand } from './gearMesh.ts'
@@ -153,13 +153,16 @@ export function boomBase(s: SetScene, e: Emitter): [number, number] | null {
   return [e.pos[0] + (dz / l) * out + (dx / l) * 0.25, e.pos[2] - (dx / l) * out + (dz / l) * 0.25]
 }
 
+/** One light: its housing and head, and its stand, which can go in a builder of its own. */
+export function drawLight(b: MeshBuilder, s: SetScene, l: LightItem, e: Emitter, under = b) {
+  const spec = lightSpec(l.specId)
+  addLight(b, e, modifierFor(spec, l.modifierId), spec.kind, spec.power <= 200 && spec.kind === 'flash', boomBase(s, e), under)
+}
+
 /** Stands and housings. The photographer's camera only shows in the view of the whole set. */
 export function buildProps(s: SetScene, r: RenderScene, withCamera: boolean): Soup {
   const b = new MeshBuilder()
-  s.lights.slice(0, MAX_LIGHTS).forEach((l, i) => {
-    const spec = lightSpec(l.specId)
-    addLight(b, r.emitters[i], modifierFor(spec, l.modifierId), spec.kind, spec.power <= 200 && spec.kind === 'flash', boomBase(s, r.emitters[i]))
-  })
+  s.lights.slice(0, MAX_LIGHTS).forEach((l, i) => drawLight(b, s, l, r.emitters[i]))
   for (const p of r.panels) if (p.stand) addPanelStand(b, p.pos, p.stand.faces, p.stand.foot)
   if (withCamera) {
     const f = cameraFrame(s.camera, middle(s))

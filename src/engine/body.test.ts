@@ -1,7 +1,7 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { blockedBetween } from '../render/bvh.ts'
-import { type FigureData, loadFigure, poseFigure } from '../render/figure.ts'
-import { type Blocks, bodyOf, faceOf } from './body.ts'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { poseFigure } from '../render/figure.ts'
+import { type RealFigure, realFigure } from '../render/realFigure.ts'
+import { bodyOf, faceOf } from './body.ts'
 import { buildEmitter, faceWeight, samplePoint, spreadAt } from './emitter.ts'
 import { readSet } from './meter.ts'
 import { buildRecipe, lightAround } from './presets.ts'
@@ -13,29 +13,10 @@ const them: Subject = { x: 0, z: 0, yaw: 0, headYaw: 0, headPitch: 0, tall: 1.75
 /** These ask thousands of questions of a figure with many triangles. A busy machine gets this many milliseconds. */
 const SLOW = 60000
 
-let data: FigureData
+let { data, figureOf } = {} as RealFigure
 beforeAll(async () => {
-  const { readFileSync } = await vi.importActual<{ readFileSync: (at: URL) => Uint8Array<ArrayBuffer> }>('node:fs')
-  const file = readFileSync(new URL('../render/figure.bin', import.meta.url))
-  vi.stubGlobal('fetch', async () => new Response(file))
-  data = await loadFigure()
-  vi.unstubAllGlobals()
+  ({ data, figureOf } = await realFigure())
 })
-
-/** The same question, asked of every triangle in the figure the photo draws. */
-function figureOf(s: Subject): Blocks {
-  const { soup, bvh } = poseFigure(data, s.hair, s.headYaw, s.headPitch)
-  const [c, n, k] = [Math.cos(s.yaw * RAD), Math.sin(s.yaw * RAD), s.tall / 1.75]
-  const near = (p: Vec3): Vec3 => {
-    const [x, z] = [(p[0] - s.x) / k, (p[2] - s.z) / k]
-    return [c * x - n * z, p[1] / k, n * x + c * z]
-  }
-  return (a, b) => {
-    const from = near(a)
-    const d = sub(near(b), from)
-    return blockedBetween(bvh, soup.pos, soup.idx, from, scale(d, 1 / len(d)), len(d))
-  }
-}
 
 /** Lines past them from all sides, between two heights and up to `wide` metres off centre: how often the figure is in the way, the stand-in is, and the two agree. */
 function compare(s: Subject, low: number, high: number, wide: number) {

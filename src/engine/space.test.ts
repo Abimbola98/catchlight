@@ -5,7 +5,7 @@ import { buildEmitter } from './emitter.ts'
 import { panelCard, readSet } from './meter.ts'
 import { RECIPES, buildRecipe, panelAround, personBeside } from './presets.ts'
 import { FRAMINGS, type PanelItem, type SetScene, asItStands, cameraFrame, frameSubject, frameTangents, headPoint, middle, withSecond } from './scene.ts'
-import { shows, viewOf } from './space.ts'
+import { shows, takesIn, viewOf } from './space.ts'
 import { RAD, type Vec3, add, dot, scale, sub } from './vec.ts'
 
 /** One of every size. */
@@ -166,6 +166,19 @@ describe('what the picture takes in', () => {
       }
     }
     expect(Math.min(clear, show)).toBeGreaterThan(200)
+  })
+  it('has what shows through a gap 3 cm wide, wherever that is, but nothing that is hidden altogether', () => {
+    const v = viewOf(buildRecipe('rembrandt'))
+    const flat: Vec3[] = [[-0.15, 1.3, 0], [0.15, 1.3, 0], [0.15, 1.7, 0], [-0.15, 1.7, 0]]
+    /** With something on all four sides of a square gap. */
+    const past = (left: number, low: number, gap: number) => {
+      const around: ((p: Vec3) => boolean)[] = [([x]) => x < left, ([x]) => x >= left + gap, ([, y]) => y < low, ([, y]) => y >= low + gap]
+      return takesIn(v, [flat], (_, spots) => around.some((hides) => spots.every(hides)))
+    }
+    for (let left = -0.15; left < 0.12; left += 0.01) for (let low = 1.3; low < 1.67; low += 0.01) {
+      expect([past(left, low, 0.03), past(left, low, 0)], `${left}, ${low}`).toEqual([true, false])
+    }
+    expect(takesIn(v, [flat.map(([x, y, z]) => [x + 1, y, z])], () => false)).toBe(false)
   })
   it('keeps the whole stand out when a board is added, whatever the framing', () => {
     for (const { id } of FRAMINGS) for (const s of both(buildRecipe('rembrandt'))) for (const kind of ['round-silver', 'board-white', 'flag']) {
