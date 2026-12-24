@@ -13,7 +13,8 @@ const PICTURE = /\.(png|gif|svg|ico|bmp)$/i
 const SHIPPED = /^((src|api|public)\/|index\.html$|scripts\/offline\.ts$)/
 const TEST = /\.test\.[cm]?[jt]sx?$/
 // A dot alone doesn't make a file name: `scene.subject` is code
-const ENDING = /\.(ts|tsx|js|mjs|cjs|jsx|json|md|css|html|svg|png|jpg|jpeg|gif|ico|webp|bin|swift|plist|txt|yml|yaml|toml|sh|py|sql|wasm|gz)$/
+const FILE = String.raw`\.(?:ts|tsx|js|mjs|cjs|jsx|json|md|css|html|svg|png|jpg|jpeg|gif|ico|webp|bin|swift|plist|txt|yml|yaml|toml|sh|py|sql|wasm|gz)`
+const ENDING = new RegExp(`${FILE}$`)
 
 const rule = (verdict: Finding['verdict'], says: string): Finding => ({ check: 'rules', verdict, says })
 
@@ -135,31 +136,50 @@ function endings(tracked: string[]): Set<string> {
 
 const words = (text: string) => (text.match(/[A-Za-z_]\w*/g) ?? []).filter((word) => word.length >= 3)
 
-// What stands for anything in a name: `*`, `<name>`, `{a,b}`, `${name}`
-const BLANK = /(\*\*\/|\*+|<[^<>]*>|\$?\{[^{}]*\})/
-const pattern = (name: string) => new RegExp(`^${name.split(BLANK).map((part, n) => (n % 2 === 0 ? literal(part) : part === '**/' ? '(.*/)?' : '.*')).join('')}$`)
+// What stands for anything in a name: `*`, `…`, `<name>`, `{a,b}`, `$name`, `${name}`, and `[name]` after a slash
+const BLANK = /(\*\*\/|\*+|…|\.{3,}|<[^<>]*>|\$?\{[^{}]*\}|\$\w+|(?<=\/.*)\[[^[\]]*\])/
+// Blanks in a row count as one, or it would take for ever to share a name out among them
+const pattern = (name: string) => new RegExp(`^${name.split(BLANK).map((part, n) => (n % 2 === 0 ? literal(part) : part === '**/' ? '(.*/)?' : '.*')).join('').replace(/(?:\.\*|\(\.\*\/\)\?){2,}/g, '.*')}$`)
 
-const unnumbered = (name: string) => name.replace(/:\d+(-\d+)?$/, '')
-const trimmed = (name: string) => name.replace(/^\.?\/|\/$/g, '')
-
-// What stands between spaces and marks. A bracket parts words too, unless it opens and closes inside one: `src/<name>.ts`.
-const WORD = /[^\s"'’“”`=()[\]{}<>|;,…—–](?:\{[^{}\s]*\}|<[^<>\s]*>|[^\s"'’“”`=()[\]{}<>|;,…—–])*/g
+const unnumbered = (name: string) => name.replace(/(:\d+([:-]\d+)*|#L\d\S*)$/, '')
+// `./`, `../` and `$ROOT/` only say where the app is
+const LEADING = new RegExp(`^((\\.{0,2}|${BLANK.source})/)+|/$`, 'g')
+const trimmed = (name: string) => name.replace(LEADING, '')
+const OUTSIDE_APP = /^(~|\$HOME|https?:\/)\//
 
 /**
- * What a guide names: whatever stands between two backticks with no space in it. In all the rest, only commands and paths are looked for.
- * Nothing here has to be opened or closed, so a mark that has gone astray can't hide what comes after it.
- * A piece with `${` in it is a sample of code, not a name.
+ * Finds every path to a file in one of the app's folders: from the folder's name to the file ending, or to where another path starts.
+ * The text is never cut into words, so nothing beside a path can hide it. What stands before one only tells whether the folder is someone else's.
  */
-function read(doc: string): { named: string[]; rest: string } {
-  const named: string[] = []
-  const rest = doc.split('\n').map((line) => {
-    const parts = line.split('`')
-    // Every part with a backtick on both sides, not every second one, so that a stray mark can't shift the rest
-    return parts.map((part, n) => (n > 0 && n < parts.length - 1 && /^\S+$/.test(part) && !part.includes('${') ? (named.push(part), '') : part)).join('`')
-  })
-  return { named, rest: rest.join('\n').replace(/\n[\s>]*/g, ' ') }
+function finder(folders: string[]): (text: string) => string[] {
+  // `<name>`, `{a,b}` and `[name]` stand for a name, or for part of one. A `<br>` or a closing tag doesn't.
+  const blank = String.raw`<(?!br\b)[^<>/]*>|\{[^{}]*\}|\[[^[\]]*\]`
+  // The `n` of a `\n` is no letter
+  const letter = String.raw`(?<!\\)[A-Za-z0-9]`
+  // Someone else's: `lib/src/`, `lib/*/src/`, `~/src/` and `https://example.com/src/`, but not `$ROOT/src/`
+  const within = String.raw`(?:${letter}(?<!\$\w+)|(?<!~)~|\$\{?HOME\}?|https?:/)/(?:(?:[\w.@$+*…-]|${blank})*/)*?`
+  // And so are `my-src/`, `.src/` and `$src/`
+  const start = String.raw`(?<!${letter}[_-]?|(?<![\w.])\.|\$|${within})(?:${folders.map(literal).join('|')})/`
+  // A name can go on after a file ending: `three.js-notes.md`
+  const end = String.raw`(?:${FILE}(?:[\w.-]*${FILE})?|\.\$?\{[^{}]*\})(?![a-z0-9])|\{[^{}/]*${FILE}[^{}/]*\}`
+  // Whatever can be in a name is read as part of it, so that an odd one isn't passed over. So is a backslash that only guards a mark: `my\_file.ts`.
+  const part = String.raw`[^\s\\"'‘’“”\`()=[\]{}<>|;,—–]|\\(?=[^A-Za-z0-9\s])|${blank}`
+  const path = new RegExp(`${start}(?:(?!${start})(?:${part}))*?(?:${end})`)
+  return (text) => {
+    const found: string[] = []
+    // Each path leaves a `_`, so that what follows is looked at afresh and one can't hide the next
+    for (let m = path.exec(text); m; m = path.exec(text)) {
+      found.push(m[0].replace(/\\/g, ''))
+      text = `_${text.slice(m.index + m[0].length)}`
+    }
+    return found
+  }
 }
 
+/**
+ * What a guide names: whatever stands between two backticks with no space in it, and wherever they stand, the commands and the paths to a file.
+ * Nothing here has to be opened or closed, so a mark that has gone astray can't hide what comes after it.
+ */
 export function names(doc: { path: string; text: string }, tracked: string[], code: string, scripts: string[]): Finding[] {
   const files = endings(tracked), said = new Set(words(code))
   const folders = new Set(tracked.flatMap((file) => file.split('/').slice(0, -1)))
@@ -172,11 +192,16 @@ export function names(doc: { path: string; text: string }, tracked: string[], co
     if (ENDING.test(path) || inFolder(path)) return BLANK.test(path) && [...files].some((file) => pattern(path).test(file))
     return words(path.split(BLANK).filter((_, n) => n % 2 === 0).join(' ')).every((word) => said.has(word))
   }
-  const { named, rest } = read(doc.text)
-  const scriptless = [...rest.matchAll(/npm run ([\w:.-]*\w)/g)].filter((m) => !scripts.includes(m[1])).map((m) => m[0])
-  // A path to a file in the app is a name wherever it stands, without the marks of the sentence around it
-  const paths = [...rest.matchAll(WORD)].map(([word]) => unnumbered(word.replace(/^\*+|[.:!?*]+$/g, ''))).filter((path) => ENDING.test(path) && inFolder(trimmed(path)) && !there(path))
-  // `~` and `http` point outside the app
-  const gone = [...named.filter((name) => !/^~|^http/.test(name) && !there(name)), ...scriptless, ...paths]
+  const paths = finder([...folders])
+  // Every part of a line with a backtick on both sides, not every second one, so that a stray mark can't shift the rest.
+  // One with `${` in it is a sample of code, and one with a path in it is judged by the path.
+  const named = doc.text.split('\n').flatMap((line) => line.split('`').slice(1, -1)).filter((part) => /^\S+$/.test(part) && !part.includes('${') && !paths(part).length)
+  const text = doc.text.replace(/\n[\s>]*/g, ' ')
+  const run = [...text.matchAll(/npm\s+(?:-[^\s`]+\s+)*run\s+(?:-[^\s`]+\s+)*["'*_]*(\w(?:[\w:.-]*[A-Za-z0-9])?)/g)].map((m) => m[1])
+  const gone = [
+    ...named.filter((name) => !OUTSIDE_APP.test(name) && !there(name)),
+    ...run.filter((script) => !scripts.includes(script)).map((script) => `npm run ${script}`),
+    ...paths(text).filter((path) => !there(path)),
+  ]
   return [...new Set(gone)].map((name) => ({ check: 'names', verdict: 'fault', says: `${doc.path} names ${name.replace(new RegExp(KEY, 'g'), '(a key)')}, which isn’t in the app.` }))
 }

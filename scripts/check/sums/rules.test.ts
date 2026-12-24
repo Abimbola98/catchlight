@@ -152,16 +152,18 @@ it('stops photos, and shows pictures that are new or changed', () => {
   expect(pictures(['public/apple-touch-icon.png'])[0].says).toBe('public/apple-touch-icon.png is a new or changed picture. Look that it isn’t a photo of anyone.')
 })
 
-const app = ['src/engine/meter.ts', 'src/ui/Dial.tsx', 'scripts/check/faults.ts', '.claude/launch.json']
+const app = ['src/engine/meter.ts', 'src/ui/Dial.tsx', 'scripts/check/faults.ts', '.claude/launch.json', 'package.json']
 const inCode = 'const origin = main // and lib, ignored: .claude/worktrees reopened scratch<T>'
-const told = (text: string) => names({ path: 'a.md', text }, app, inCode, ['dev']).map((f) => f.says.replace('a.md names ', '').replace(', which isn’t in the app.', ''))
+const reads = (tracked: string[], code: string) => (text: string) => names({ path: 'a.md', text }, tracked, code, ['dev']).map((f) => f.says.replace('a.md names ', '').replace(', which isn’t in the app.', ''))
+const told = reads(app, inCode)
 
 it.each([
   'f/1.4', 'and/or', 'origin/main', 'src/engine/meter.ts:12', 'meter.ts:18-20', '**/*.ts', 'src/**/*.ts', 'src/engine/*', '<name>.ts', 'src/{engine,ui}/meter.ts', '.claude/<kind>.json',
-  '.claude/worktrees', 'scratch<T>', './src/engine', '/src/ui/',
+  '.claude/worktrees', 'scratch<T>', './src/engine', '/src/ui/', 'src/engine/meter.ts#L12', 'src/engine/meter.ts:12:5', 'meter.ts#L12', 'meter.ts:12:5', '../ui/Dial.tsx', '../../package.json', '$ROOT/package.json',
+  'src/engine/…', 'src/ui/[name].tsx', 'src/engine/meter.ts,src/ui/Dial.tsx', '$ARGUMENTS', '~/lost/gone.ts', '$HOME/lost/gone.ts', 'https://example.com/gone.ts',
 ])('doesn’t call %s gone', (name) => expect(told(`\`${name}\``)).toEqual([]))
 
-it.each(['engine/metre', 'src/gone', 'lib/thing', 'gone.ts:3', '*.swift', 'src/<name>/meter.py', 'reopen'])('calls %s gone', (name) => expect(told(`\`${name}\``)).toEqual([name]))
+it.each(['engine/metre', 'src/gone', 'lib/thing', 'gone.ts:3', '*.swift', 'src/<name>/meter.py', 'reopen', 'gone.ts#L3', '../gone.ts', '$ROOT/gone.ts', 'httpThing', '~~lost~~', 'origin[lost]', 'lost\\.thing'])('calls %s gone', (name) => expect(told(`\`${name}\``)).toEqual([name]))
 
 it('reads commands and paths wherever they stand', () => {
   const text = [
@@ -189,7 +191,10 @@ it.each([
   ['a stray backtick in the same line', 'A ` mark, then `goneThing` and `gone.ts`.', ['goneThing', 'gone.ts']],
   ['a stray backtick in the item before', '- the ` key\n- `goneThing`\n- `gone.ts`', ['goneThing', 'gone.ts']],
   ['a fence that is never closed', '```\nnpm run lost\n\nThen `gone.ts`.', ['gone.ts', 'npm run lost']],
-  ['a command named without its script', 'Each `npm run` takes a while.', []],
+  ['a command named without its script', 'Each `npm run` takes a while, and `npm run --silent` says less.', []],
+  ['an option before a script', '`npm run --silent dev`, `npm run --silent gone` or `npm -s run lost`.', ['npm run gone', 'npm run lost']],
+  ['a command broken over two quoted lines', '> Use `npm\n> run gone` now.', ['npm run gone']],
+  ['marks around a script', '_npm run dev_, **npm run gone** and npm  run  "lost".', ['npm run gone', 'npm run lost']],
   ['a template string in a fenced block', '```ts\nconst at = `src/engine/${name}.ts`, to = `${folder}/x`\n```', []],
 ] as [string, string, string[]][])('isn’t thrown by %s', (_, text, gone) => expect(told(text)).toEqual(gone))
 
@@ -205,9 +210,8 @@ it('shows a picture that came and went', () => {
   ])
 })
 
-// A bracket parts words, unless it opens and closes inside one
-const full = ['src/engine/meter.ts', 'src/engine/gear.ts', 'src/ui/Dial.tsx', 'scripts/check/faults.ts', '.claude/skills/light/SKILL.md']
-const paths = (text: string) => names({ path: 'a.md', text }, full, 'const origin = main', []).map((f) => f.says.replace('a.md names ', '').replace(', which isn’t in the app.', ''))
+const full = ['src/engine/meter.ts', 'src/engine/gear.ts', 'src/ui/Dial.tsx', 'scripts/check/faults.ts', '.claude/skills/light/SKILL.md', 'src/ui/Dial.test.tsx.snap', 'docs/three.js-notes.md', 'docs/café+50%~open!.md']
+const paths = reads(full, 'const origin = main')
 const fenced = (line: string) => `\`\`\`sh\n${line}\n\`\`\``
 
 it.each(['scripts/check/<gone>.py', 'src/nowhere/{a,b}.ts', 'src/nowhere/${x}.ts', 'src/{engine,ui}/lost.ts'])('reads %s in a command whole', (path) =>
@@ -224,6 +228,58 @@ it.each([
   ['brackets around a path', 'cat <src/gone.ts >src/lost.ts', ['src/gone.ts', 'src/lost.ts']],
   ['marks at the end of a sentence', '**Then read src/gone.ts.**', ['src/gone.ts']],
   ['dashes and dots', 'src/gone.ts… and src/lost.ts—now', ['src/gone.ts', 'src/lost.ts']],
+  ['a full stop with no space after it', 'Read src/gone.ts.src/lost.ts has the rest.', ['src/gone.ts', 'src/lost.ts']],
+  ['a folder right before a path', 'src/ui…src/engine/gear.ts, and src/ui/**src/gone.ts**', ['src/gone.ts']],
+  ['paths in brackets after a folder', 'src/{engine/gone.ts,ui/Dial.tsx}', ['engine/gone.ts']],
+  ['Markdown’s own backslashes', 'src/my\\_gone.ts, src/\\*/gone.ts, src/\\<name>/gear\\.ts and and/or\\/src/gone.ts', ['src/my_gone.ts', 'src/*/gone.ts', 'src/gone.ts']],
   ['template strings in a sample of code', fenced('const at = `Shoot-${day}`, to = `out/${n}.png`, from = `src/engine/${x}.ts`'), []],
   ['a template string for a folder that has nothing like it', fenced('const at = `src/nowhere/${x}.ts`'), ['src/nowhere/${x}.ts']],
 ] as [string, string, string[]][])('reads %s', (_, text, gone) => expect(paths(text)).toEqual(gone))
+
+it.each([
+  'https://example.com/src/gone.ts', 'http://localhost:5173/src/gone.ts', 'https://<name>/src/gone.ts', 'https://example.com/<name>@{version}/docs/gone.md', '~/src/gone.ts', '$HOME/.claude/gone.json', '${HOME}/.claude/gone.json',
+  '/Users/me/src/gone.ts', 'node_modules/three/src/gone.js', 'packages/*/src/gone.ts', 'packages/$name/src/gone.ts', 'node_modules/…/src/gone.ts', 'vendor/c++/src/gone.ts', 'my-src/gone.ts', 'mysrc/gone.ts', '.src/gone.ts', '$src/gone.ts', 'lib/gone.ts',
+])('leaves %s alone, which is somewhere else', (path) => expect(paths(`Read ${path} and "${path}".`)).toEqual([]))
+
+it('doesn’t read a folder on into the next name, past a mark that no name can hold', () => {
+  const ends = [...' \n"\'‘’“”`()=[]{}<>|;,—–', '\\n', '<br>', '</b>']
+  expect(ends.filter((mark) => paths(`src/ui/${mark}README.md`).length)).toEqual([])
+})
+
+// Rather than one test for each case somebody thought of: each kind of path, with everything beside it that a guide might hold
+const lost = [
+  'src/gone.ts', 'engine/gone.ts', 'src/ui/Gone.test.tsx', 'docs/two.js-gone.md', 'docs/gone@2x.png', 'docs/café+50%~gone!.md', 'src/<name>/gone.ts', 'src/nowhere/<file name>.ts', 'src/nowhere/{a,b}.ts', 'src/nowhere/{a.ts, b}', 'src/nowhere/x[0-9].ts',
+  'src/nowhere/gone.{ts,tsx}', 'src/nowhere/gone.${x}', 'src/{engine,ui}/lost.ts', 'src/nowhere/${x}.ts', 'src/$name/gone.ts', 'src/engine/…/gone.ts', 'src/.../gone.ts', 'src/**/*.py', '.claude/skills/[name]/GONE.md',
+]
+const kept = [
+  'src/engine/gear.ts', 'engine/gear.ts', 'src/ui/Dial.test.tsx.snap', 'docs/three.js-notes.md', 'docs/café+50%~open!.md', 'src/<name>/gear.ts', 'src/engine/<file name>.ts', 'src/engine/g[a-e]ar.ts', 'src/engine/{gear,meter}.ts', 'src/engine/{gear.ts, meter.ts}',
+  'src/engine/gear.{ts,tsx}', 'src/engine/gear.${x}', 'src/{engine,ui}/meter.ts', 'src/engine/${x}.ts', 'src/$name/gear.ts', 'src/…/gear.ts', 'src/.../gear.ts', 'src/**/*.ts', '.claude/skills/[name]/SKILL.md',
+]
+const marks = [...Array.from({ length: 95 }, (_, n) => String.fromCharCode(32 + n)).filter((mark) => !/[A-Za-z0-9]/.test(mark)), ...'…—–“”‘’\n\t']
+// `.src/`, `$src/` and `~/src/` are other folders
+const fair = (before: string) => !/(^|[^.])\.$|\$_?$|~\/$/.test(before)
+const pairs = marks.flatMap((one) => marks.map((two) => one + two)).filter(fair)
+const before = [
+  ...marks.filter(fair), '<br>', '<code>', '</b>', '<example>Read ', '<!-- ', '](', '[more](', '| ', '--at=', 'at:', 'So...', 'this--', 'Done.', '${ROOT}/', '$ROOT/', '$ROOT/../', '<root>/', '{root}/', '../../', '**/', '…/', '~~/',
+  'https://example.com,', 'Use it for:\\n', 'the ` key, ', '- the ` key\n- `', '1. ```sh\n   node ', 'src/ui/<br>',
+]
+const after = [...marks, '</code>', '<br>more', '<!--old-->', '](x)', ':12', ':12:5', '#L12', '-based', '.Then', '’s', '__', '...', '\\nThen', '\n```', ' `key`']
+// The words of the paths that have gone are in the code here, so nothing but the path can tell
+const beside = reads(full, [...lost, ...before, ...after].join(' ').replace(/\W+/g, ' '))
+const between = (path: string, n: number) => before.map((mark, k) => mark + path + after[(k + n) % after.length])
+
+it('tells a path that has gone whatever stands beside it, and tells only the path', () => {
+  const one = lost.flatMap((path, n) => between(path, n).map((text) => [text, path]))
+  const two = pairs.map((pair) => [`${pair}src/gone.ts${pair}src/lost.ts${pair}`, 'src/gone.ts, src/lost.ts'])
+  expect([...one, ...two].filter(([text, gone]) => beside(text).join(', ') !== gone)).toEqual([])
+})
+
+it('says nothing of a path that is there, whatever stands beside it', () => {
+  const one = kept.flatMap(between), two = pairs.map((pair) => `${pair}src/engine/gear.ts${pair}src/ui/Dial.tsx${pair}`)
+  expect([...one, ...two].filter((text) => beside(text).length)).toEqual([])
+})
+
+it.each([['…', 14], ['{}', 14], ['$a', 14], ['**/$a', 12]])('doesn’t take for ever over a row of %s', (blank, times) => {
+  const path = `src/${blank.repeat(times)}/gone.ts`
+  expect(beside(path)).toEqual([path])
+}, 5000)
