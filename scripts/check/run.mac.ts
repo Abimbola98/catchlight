@@ -187,15 +187,15 @@ describe('the command, in a made-up project', () => {
   git('init', '-qb', 'main')
   const first = commit({})
 
-  const start = (...args: string[]) => {
-    const child = spawn(process.execPath, [join(project, 'scripts/check/run.ts'), ...args], { env: { ...process.env, CATCHLIGHT_CHECKS: join(temp, 'home') } })
+  const start = (args: string[], env: Record<string, string> = {}) => {
+    const child = spawn(process.execPath, [join(project, 'scripts/check/run.ts'), ...args], { env: { ...process.env, CATCHLIGHT_CHECKS: join(temp, 'home'), ...env } })
     let out = ''
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (out += d))
     const done = new Promise<{ code: number | null; out: string; last: string }>((r) => child.on('close', (code) => r({ code, out, last: out.trim().split('\n').at(-1)! })))
     return { child, done }
   }
-  const command = (...args: string[]) => start(...args).done
+  const command = (...args: string[]) => start(args).done
 
   it.each([
     [['photos'], /couldn’t start.*no check called “photos”/],
@@ -264,12 +264,32 @@ describe('the command, in a made-up project', () => {
     expect(out).toMatch(/^# 5 faults found/m)
     expect(out).not.toContain(shape)
   }, 60_000)
+  // Settings that change how git prints its log
+  it('finds what came and went however git is set up, also in a commit’s message', async () => {
+    const shape = 'AIza' + 'y'.repeat(35)
+    git('checkout', '-qb', 'settings')
+    const base = commit({ 'src/key.ts': '' })
+    commit({ 'src/key.ts': shape, 'docs/a.png': 'a picture' })
+    rmSync(join(project, 'docs/a.png'))
+    commit({ 'src/key.ts': '', 'src/kept.ts': 'so that something differs' })
+    git('commit', '-q', '--allow-empty', '-m', `Say how: ?key=${shape}`)
+    const after = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+
+    const settings = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'color.ui', GIT_CONFIG_VALUE_0: 'always', GIT_CONFIG_KEY_1: 'color.diff', GIT_CONFIG_VALUE_1: 'always' }
+    const { out } = await start(['rules', '--before', base, '--after', after], settings).done
+    expect(out).toContain('A key was in src/key.ts in commit ')
+    expect(out).toContain('A key is in the message of commit ')
+    expect(out).toContain('A picture, docs/a.png, was added in commit ')
+    expect(out).toMatch(/^# 2 faults found/m)
+    expect(out).not.toContain(shape)
+  }, 60_000)
   it.each(['SIGTERM', 'SIGINT'] as const)('stops all it started on %s, and still ends on Finished', async (signal) => {
     const mark = join(temp, `pid-${signal}`)
     const waits = `const c = process.getBuiltinModule('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'])
 process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(mark)}, String(c.pid))`
     commit({ 'test.js': waits })
-    const { child, done } = start('tests', '--before', first)
+    const { child, done } = start(['tests', '--before', first])
     await expect.poll(() => existsSync(mark) && readFileSync(mark, 'utf8'), { timeout: 30_000 }).toBeTruthy()
     child.kill(signal)
     const { code, last } = await done

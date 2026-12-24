@@ -58,10 +58,18 @@ export function newFiles(log: string): Made[] {
   })
 }
 
-/** Keys and photos that a commit added and a later one took out. A push sends every commit. */
+/** Reads `git log --format=%x01%h%x00%B`: a message is pushed with its commit. */
+export function inMessages(log: string): Finding[] {
+  return log.split('\x01').flatMap((part) => {
+    const [commit, message = ''] = part.split('\0')
+    return KEY.test(message) ? [rule('fault', `A key is in the message of commit ${commit}, and a push would send it.`)] : []
+  })
+}
+
+/** Keys and pictures that a commit added and a later one took out. A push sends every commit. */
 export function goneAgain(added: Added[], files: Made[], changed: Changed[], end: { has(path: string): boolean; read(path: string): string }): Finding[] {
   const still = (key: string, path: string) => end.read(path).includes(key) || changed.some((file) => file.after.includes(key))
-  const keys = new Map<string, string>(), photos = new Map<string, string>()
+  const keys = new Map<string, string>(), photos = new Map<string, string>(), others = new Map<string, string>()
   for (const { commit, path, lines } of added) {
     for (const [key] of lines.join('\n').matchAll(new RegExp(KEY, 'g'))) {
       const which = `${path}\0${key}`
@@ -69,15 +77,22 @@ export function goneAgain(added: Added[], files: Made[], changed: Changed[], end
     }
   }
   for (const { commit, path } of files) {
-    if (PHOTO.test(path) && !photos.has(path) && !end.has(path)) photos.set(path, `A photo, ${path}, was added in commit ${commit}`)
+    if (end.has(path)) continue
+    if (PHOTO.test(path) && !photos.has(path)) photos.set(path, `A photo, ${path}, was added in commit ${commit}`)
+    if (PICTURE.test(path) && !others.has(path)) others.set(path, `A picture, ${path}, was added in commit ${commit}`)
   }
-  return [...keys.values(), ...photos.values()].map((was) => rule('fault', `${was} and has gone since, but a push would still send it.`))
+  const sent = (was: string) => `${was} and has gone since, but a push would still send it.`
+  return [
+    ...[...keys.values(), ...photos.values()].map((was) => rule('fault', sent(was))),
+    ...[...others.values()].map((was) => rule('look', `${sent(was)} Look that it isn’t a photo of anyone.`)),
+  ]
 }
 
 // XML names its own kinds with addresses that nothing fetches, and 127.… is this computer
 const OUTSIDE = (host: string) => !/(^|\.)w3\.org$|^127\./.test(host)
 // A source named beside a figure is never loaded. A comment opens after a space or at the start of a line, so `'/assets/*'` doesn't.
-const uncommented = (text: string) => text.replace(/(?<=^|\s)(\/\/.*|\/\*[\s\S]*?\*\/)/gm, '')
+// In the page's own markup a `{` stands before it.
+const uncommented = (text: string) => text.replace(/(?<=^|\s)\/\/.*|(?<=^|[\s{])\/\*[\s\S]*?\*\//gm, '')
 const hosts = (text: string) => new Set([...uncommented(text).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)].map((m) => m[1].toLowerCase()).filter(OUTSIDE))
 const literal = (words: string) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // The whole address, not the end of a longer one or the start of one
@@ -120,39 +135,25 @@ function endings(tracked: string[]): Set<string> {
 
 const words = (text: string) => (text.match(/[A-Za-z_]\w*/g) ?? []).filter((word) => word.length >= 3)
 
-// What stands for anything in a name: `*`, `<name>`, `{a,b}`
-const BLANK = /(\*\*\/|\*+|<[^<>]*>|\{[^{}]*\})/
+// What stands for anything in a name: `*`, `<name>`, `{a,b}`, `${name}`
+const BLANK = /(\*\*\/|\*+|<[^<>]*>|\$?\{[^{}]*\})/
 const pattern = (name: string) => new RegExp(`^${name.split(BLANK).map((part, n) => (n % 2 === 0 ? literal(part) : part === '**/' ? '(.*/)?' : '.*')).join('')}$`)
 
 const unnumbered = (name: string) => name.replace(/:\d+(-\d+)?$/, '')
 const trimmed = (name: string) => name.replace(/^\.?\/|\/$/g, '')
 
-interface Piece { text: string; command: boolean }
-
-/** What a guide writes as code: its spans, which may run over a line, and each line of its fenced blocks. */
-function pieces(doc: string): Piece[] {
-  const found: Piece[] = []
-  let fence = '', paragraph: string[] = []
-  const spans = () => {
-    for (const [, , span] of paragraph.join('\n').matchAll(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g)) {
-      const text = span.replace(/\n[\s>]*/g, ' ').trim()
-      found.push({ text, command: /\s/.test(text) })
-    }
-    paragraph = []
-  }
-  for (const line of doc.split('\n')) {
-    const [, mark = '', rest = ''] = /^[\s>]*(`{3,}|~{3,})(.*)$/.exec(line) ?? []
-    if (fence) {
-      if (mark.startsWith(fence) && !rest.trim()) fence = ''
-      else found.push({ text: line, command: true })
-    } else if (mark && !(mark[0] === '`' && rest.includes('`'))) {
-      spans()
-      fence = mark
-    } else if (/^[\s>]*$/.test(line)) spans()
-    else paragraph.push(line)
-  }
-  spans()
-  return found
+/**
+ * What a guide names: whatever stands between two backticks with no space in it. In all the rest, only commands and paths are looked for.
+ * Nothing here has to be opened or closed, so a mark that has gone astray can't hide what comes after it.
+ */
+function read(doc: string): { named: string[]; rest: string } {
+  const named: string[] = []
+  const rest = doc.split('\n').map((line) => {
+    const parts = line.split('`')
+    // Every part with a backtick on both sides, not every second one, so that a stray mark can't shift the rest
+    return parts.map((part, n) => (n > 0 && n < parts.length - 1 && /^\S+$/.test(part) ? (named.push(part), '') : part)).join('`')
+  })
+  return { named, rest: rest.join('\n').replace(/\n[\s>]*/g, ' ') }
 }
 
 export function names(doc: { path: string; text: string }, tracked: string[], code: string, scripts: string[]): Finding[] {
@@ -167,14 +168,14 @@ export function names(doc: { path: string; text: string }, tracked: string[], co
     if (ENDING.test(path) || inFolder(path)) return BLANK.test(path) && [...files].some((file) => pattern(path).test(file))
     return words(path.split(BLANK).filter((_, n) => n % 2 === 0).join(' ')).every((word) => said.has(word))
   }
-  const scriptless = (command: string) => [...command.matchAll(/npm run ([\w:.-]+)/g)].filter((m) => !scripts.includes(m[1])).map((m) => m[0])
-  // In a command, only a path to a file in the app is a name. The rest is the command's own business.
-  const paths = (command: string) =>
-    command.split(/[\s"'=();]+/).map((word) => unnumbered(word.replace(/[.,:]+$/, ''))).filter((path) => ENDING.test(path) && inFolder(trimmed(path)) && !there(path))
-  const gone = pieces(doc.text).flatMap(({ text, command }) => {
-    if (command) return [...scriptless(text), ...paths(text)]
-    // `~` and `http` point outside the app
-    return !text || /^~|^http/.test(text) || there(text) ? [] : [text]
-  })
+  const { named, rest } = read(doc.text)
+  const scriptless = [...rest.matchAll(/npm run ([\w:.-]*\w)/g)].filter((m) => !scripts.includes(m[1])).map((m) => m[0])
+  // A path to a file in the app is a name wherever it stands, without the marks of the sentence around it
+  const paths = rest
+    .split(/[\s"'’“”`=()[\]{}<>|;,]+/)
+    .map((word) => unnumbered(word.replace(/[.:!?]+$/, '').replace(/^\*+(?=[\w.])|(?<=\w)\*+$/g, '')))
+    .filter((path) => ENDING.test(path) && inFolder(trimmed(path)) && !there(path))
+  // `~` and `http` point outside the app
+  const gone = [...named.filter((name) => !/^~|^http/.test(name) && !there(name)), ...scriptless, ...paths]
   return [...new Set(gone)].map((name) => ({ check: 'names', verdict: 'fault', says: `${doc.path} names ${name.replace(new RegExp(KEY, 'g'), '(a key)')}, which isn’t in the app.` }))
 }

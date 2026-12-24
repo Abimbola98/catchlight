@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { additions, addresses, goneAgain, keys, names, newFiles, pictures, type Changed } from './rules.ts'
+import { additions, addresses, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
 
 const now = (path: string, after: string, before = ''): Changed => ({ path, before, after }), shape = 'AIza' + 'x'.repeat(35)
 
@@ -77,6 +77,8 @@ it.each([
   '/* https://nowhere.com */',
   '/**\n * Measured by https://nowhere.com\n */',
   'a()\n  /* one\n https://nowhere.com */ b()',
+  '<p>\n  {/* https://nowhere.com */}\n</p>',
+  '<p>{/* https://nowhere.com */}</p>',
 ])('leaves out an address in a comment: %j', (text) => expect(addresses([now('src/a.ts', text)], '', '')).toEqual([]))
 
 it.each([
@@ -134,6 +136,7 @@ it('finds a key or a photo that came and went, once, without repeating the key',
   expect(goneAgain(added, files, [now('src/a.ts', 'clean', '')], { has: () => false, read: () => '' }).map((f) => [f.verdict, f.says])).toEqual([
     ['fault', 'A key was in src/a.ts in commit abc1234 and has gone since, but a push would still send it.'],
     ['fault', 'A photo, docs/me.jpg, was added in commit abc1234 and has gone since, but a push would still send it.'],
+    ['look', expect.stringContaining('A picture, a.png, was added in commit abc1234')],
   ])
 })
 
@@ -160,7 +163,7 @@ it.each([
 
 it.each(['engine/metre', 'src/gone', 'lib/thing', 'gone.ts:3', '*.swift', 'src/<name>/meter.py', 'reopen'])('calls %s gone', (name) => expect(told(`\`${name}\``)).toEqual([name]))
 
-it('reads fenced blocks and spans that run over a line, as commands', () => {
+it('reads commands and paths wherever they stand', () => {
   const text = [
     'Run `npm run\ngone` or `node\n> scripts/check/gone.ts x`, and `npm run dev`.',
     '```sh',
@@ -173,14 +176,31 @@ it('reads fenced blocks and spans that run over a line, as commands', () => {
     '  ~~~~',
     '  npm run astray',
     '  ~~~~',
-    'Then `src/astray.ts`.',
+    'Then `src/astray.ts`, and **src/bold.ts**: is src/asked.ts? Or [this](src/linked.ts), src/whose.ts’s.',
   ].join('\n')
-  expect(told(text)).toEqual(['npm run gone', 'scripts/check/gone.ts', 'npm run lost', 'src/engine/lost.ts', 'src/lost.ts', 'npm run astray', 'src/astray.ts'])
+  const gone = ['npm run gone', 'npm run lost', 'npm run astray', ...['astray', 'bold', 'asked', 'linked', 'whose', 'lost'].map((name) => `src/${name}.ts`), 'scripts/check/gone.ts', 'src/engine/lost.ts']
+  expect(told(text).sort()).toEqual(gone.sort())
 })
 
-it('doesn’t let a stray backtick run past the end of its paragraph', () => {
-  expect(told('The ` key.\n\nSee `src/gone.ts`.')).toEqual(['src/gone.ts'])
-  expect(told('``a ` b`` then `src/gone.ts`')).toEqual(['src/gone.ts'])
+// A reader that has to know where things open and close goes quiet after one mark it misjudges
+it.each([
+  ['a fence on a list line', '1. ```sh\n   npm run gone\n   node src/gone.ts\n   ```', ['npm run gone', 'src/gone.ts']],
+  ['what comes after such a fence', '1. ```sh\n   npm ci\n   ```\n\nThen use `goneThing` and `gone.ts`.', ['goneThing', 'gone.ts']],
+  ['a stray backtick in the same line', 'A ` mark, then `goneThing` and `gone.ts`.', ['goneThing', 'gone.ts']],
+  ['a stray backtick in the item before', '- the ` key\n- `goneThing`\n- `gone.ts`', ['goneThing', 'gone.ts']],
+  ['a fence that is never closed', '```\nnpm run lost\n\nThen `gone.ts`.', ['gone.ts', 'npm run lost']],
+  ['a command named without its script', 'Each `npm run` takes a while.', []],
+  ['a template string in a fenced block', '```ts\nconst at = `src/engine/${name}.ts`, to = `${folder}/x`\n```', []],
+] as [string, string, string[]][])('isn’t thrown by %s', (_, text, gone) => expect(told(text)).toEqual(gone))
+
+it('finds a key in a commit’s message, without repeating it', () => {
+  const found = inMessages(`\x01abc1234\0Say how\n\n?key=${shape}\n\x01def5678\0Tidy\n`)
+  expect(found.map((f) => [f.verdict, f.says])).toEqual([['fault', 'A key is in the message of commit abc1234, and a push would send it.']])
 })
 
-it('reads a fence that is never closed to the end', () => expect(told('```\nnpm run lost')).toEqual(['npm run lost']))
+it('shows a picture that came and went', () => {
+  const files = [{ commit: 'abc1234', path: 'docs/a.png' }, { commit: 'def5678', path: 'docs/a.png' }, { commit: 'abc1234', path: 'src/a.ts' }]
+  expect(goneAgain([], files, [], { has: () => false, read: () => '' }).map((f) => [f.verdict, f.says])).toEqual([
+    ['look', 'A picture, docs/a.png, was added in commit abc1234 and has gone since, but a push would still send it. Look that it isn’t a photo of anyone.'],
+  ])
+})

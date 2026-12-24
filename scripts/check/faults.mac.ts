@@ -5,15 +5,24 @@ import { dirname, join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import { plant } from './faults.ts'
 
-const repo = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-faults-')))
-afterAll(() => rmSync(repo, { recursive: true, force: true }))
+const temp = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-faults-')))
+const repo = join(temp, 'repo'), planting = join(temp, 'tmp'), usual = process.env.TMPDIR
+mkdirSync(repo)
+mkdirSync(planting)
+// Planting works in a temporary folder of this test's own, as other chats use the shared one
+process.env.TMPDIR = planting
+afterAll(() => {
+  if (usual === undefined) delete process.env.TMPDIR
+  else process.env.TMPDIR = usual
+  rmSync(temp, { recursive: true, force: true })
+})
 
 const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' }).trim()
 const write = (file: string, text: string) => {
   mkdirSync(dirname(join(repo, file)), { recursive: true })
   writeFileSync(join(repo, file), text)
 }
-const temporary = () => readdirSync(tmpdir()).filter((name) => name.startsWith('catchlight-plant-'))
+const temporary = () => readdirSync(planting)
 
 git('init', '-qb', 'main')
 // Planting commits as whoever this repository says

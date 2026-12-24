@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { additions, addresses, goneAgain, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
+import { additions, addresses, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -37,7 +37,7 @@ const GUIDE = /^(CLAUDE\.md|\.claude\/(agents|skills)\/.+\.md)$/
 // Words in these don't show that a name is still in the app: the guides themselves, the lock file and the tests
 const VOUCHES_NOT = /\.md$|(^|\/)package-lock\.json$|\.test\.tsx?$|\.mac\.ts$/
 // Each commit on its own, oldest first. A merge shows only what it did beyond joining the two sides.
-const LOG = ['-c', 'core.quotepath=false', 'log', '--reverse', '--no-renames', '--diff-merges=remerge', '--no-show-signature', '--format=%x01%h']
+const LOG = ['-c', 'core.quotepath=false', 'log', '--reverse', '--no-renames', '--diff-merges=remerge', '--no-show-signature', '--no-color', '--format=%x01%h']
 
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const found = (verdict: Finding['verdict'], says: string, see?: string): Finding => ({ check: 'tests', verdict, says, ...(see && { see: [see] }) })
@@ -175,6 +175,8 @@ async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
     ...keys(changed),
     ...pictures(files.filter(now.has)),
     ...goneAgain(lines, made, changed, now),
+    // Messages only: asking how to show merges would bring their lines too
+    ...inMessages(log('--no-diff-merges', '--format=%x01%h%x00%B')),
     ...addresses(changed, now.read('vercel.json'), now.read('README.md'), old.tracked.filter(shipped).map(old.read)),
   ]
   return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, and no new outside address written out in the code that isn’t listed' }]
