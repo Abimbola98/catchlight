@@ -24,7 +24,7 @@ function neededBy(file: string): Check[] {
   if (isTest(file)) return []
   if (['package-lock.json', 'vite.config.ts', 'vercel.json'].includes(file)) return BY_CHANGE
   // These only draw the photo. The screens use the rest of `src/render` too.
-  if (/^src\/render\/(shaders|pathtracer|bvh)[./]/.test(file)) return DRAWING
+  if (/^src\/render\/(shaders|pathtracer)[./]/.test(file)) return DRAWING
   if (file.startsWith('src/render/')) return ['screens', ...DRAWING]
   if (/^src\/(engine\/|studio\/(tracer|reading|field)\.)/.test(file)) return ['screens', 'sets', 'photo', 'time', 'size']
   if (/^(src|public)\//.test(file) || file === 'index.html') return ['screens', 'sets', 'size']

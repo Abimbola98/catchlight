@@ -3,7 +3,7 @@ import { CALLED, type Check } from './needed.ts'
 export type Engine = 'chrome' | 'safari'
 // 'look' is a change to set against the note, 'ask' is for the owner to decide
 export type Verdict = 'passed' | 'fault' | 'look' | 'ask' | 'not checked'
-export interface Finding { check: Check; verdict: Verdict; says: string; see?: string[] }
+export interface Finding { check?: Check; verdict: Verdict; says: string; see?: string[] } // no check: about the job as a whole
 export interface About { before: string; after: string; files: string[]; skipped: Check[] } // skipped: not needed for this change
 
 const MOST = 10
@@ -28,8 +28,8 @@ export function headline(findings: Finding[]): string {
 const theRest = (all: Finding[]) => (all.length > MOST ? [`And ${all.length - MOST} more, in findings.json beside this report.`] : [])
 
 function item({ check, says, see }: Finding): string {
-  const name = CALLED[check]
-  const line = `- ${name[0].toUpperCase()}${name.slice(1)}: ${says}`
+  const name = check ? `${CALLED[check][0].toUpperCase()}${CALLED[check].slice(1)}: ` : ''
+  const line = `- ${name}${says}`
   return see?.length ? `${line}\n  See: ${see.join(', ')}` : line
 }
 

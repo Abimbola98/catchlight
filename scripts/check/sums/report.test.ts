@@ -32,7 +32,11 @@ it('lists the worst first, and leaves out what there is none of', () => {
   expect(report([], about)).not.toContain('##')
 })
 
-// A part that no check opens comes under the nearest check, which may well have passed
+it('puts no name in front of what is about the job as a whole', () => {
+  const says = 'This job changes syncing between devices, which no check here tries.'
+  expect(report([{ verdict: 'not checked', says }], about)).toContain(`## Not checked\n\n- ${says}\n`)
+})
+
 it('keeps what passed when the same check has something unchecked', () => {
   const says = report([f('passed', 'All six sets match.'), f('not checked', 'No check here tries syncing.')], about)
   expect(says).toContain('## Passed\n\nAll six sets match.')

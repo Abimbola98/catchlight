@@ -12,12 +12,12 @@ it.each([
 ])('%j needs %j', (files, checks) => expect(needed(files)).toEqual(checks))
 
 // These only draw the photo
-it.each(['src/render/pathtracer.ts', 'src/render/bvh.ts', 'src/render/shaders/lights.ts'])('%s leaves the screens alone', (file) =>
+it.each(['src/render/pathtracer.ts', 'src/render/shaders.ts', 'src/render/shaders/lights.ts'])('%s leaves the screens alone', (file) =>
   expect(needed([file])).toEqual(['photo', 'time', 'size', 'ipad']),
 )
 
-// The plan, the settings panel and the 3D place use these too
-it.each(['inShot.ts', 'gearMesh.ts', 'figure.ts', 'figure.bin', 'assemble.ts'])('src/render/%s can alter a screen', (name) =>
+// The plan, the settings panel and the 3D place use these too: `bvh` says what is in the picture
+it.each(['inShot.ts', 'gearMesh.ts', 'figure.ts', 'figure.bin', 'assemble.ts', 'bvh.ts'])('src/render/%s can alter a screen', (name) =>
   expect(needed([`src/render/${name}`])).toEqual(['screens', 'photo', 'time', 'size', 'ipad']),
 )
 
