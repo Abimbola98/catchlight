@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const HOME = resolve(process.env.CATCHLIGHT_CHECKS || join(homedir(), 'Library/Caches/catchlight-check'))
-const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const UNUSED = 14 * 24 * 3600 * 1000
 const MOST = 2_000_000 // characters of what a command prints
 
@@ -86,8 +86,8 @@ export function why(out: string): string {
   return lines.find((line) => /^\[\w+\]|^No test files found|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
 }
 
-const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })
-const listed = (words: string) => words.split('\0').filter(Boolean)
+export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })
+export const listed = (words: string) => words.split('\0').filter(Boolean)
 
 function commitCalled(name: string, repo: string): string {
   try {

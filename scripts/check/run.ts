@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { HOME, build, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
+import { addresses, keys, names, pictures } from './sums/rules.ts'
+import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
 export interface Job {
@@ -31,6 +32,8 @@ const ALONE = 5 * 60
 const BUILD = 10 * 60
 const AGAIN = 5 // tests run again by themselves, at most
 const NAMED = 5 // skipped tests named, at most
+// The files whose names have to be in the app
+const GUIDE = /^(CLAUDE\.md|\.claude\/(agents|skills)\/.+\.md)$/
 
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const found = (verdict: Finding['verdict'], says: string, see?: string): Finding => ({ check: 'tests', verdict, says, ...(see && { see: [see] }) })
@@ -151,8 +154,36 @@ export async function tests(job: Job): Promise<Finding[]> {
   return scratch(await job.unpack(job.after), async (folder) => [...(await suite(folder, job.folder)), await builds(folder, job)])
 }
 
+/** A commit’s files, read from git: the folder the check runs from may stand on another one. */
+function at(commit: string) {
+  const tracked = listed(git(ROOT, 'ls-tree', '-r', '-z', '--name-only', commit))
+  const has = new Set(tracked)
+  return { tracked, has: (path: string) => has.has(path), read: (path: string) => (has.has(path) ? git(ROOT, 'show', `${commit}:${path}`) : '') }
+}
+
+async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
+  const old = at(before), now = at(after)
+  const changed = files.map((path) => ({ path, before: old.read(path), after: now.read(path) }))
+  const added = files.filter((path) => now.has(path) && !old.has(path))
+  const wrong = [...keys(changed), ...pictures(added), ...addresses(changed, now.read('vercel.json'), now.read('README.md'))]
+  return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, and no new address that isn’t listed' }]
+}
+
+async function guideNames({ after }: Job): Promise<Finding[]> {
+  const now = at(after)
+  // Not the guides themselves, or each would vouch for its own mistakes
+  const code = now.tracked.filter((path) => !path.endsWith('.md')).map(now.read).filter((text) => !text.includes('\0')).join('\n')
+  const scripts = Object.keys(JSON.parse(now.read('package.json') || '{}').scripts ?? {})
+  const guides = now.tracked.filter((path) => GUIDE.test(path))
+  const wrong = guides.flatMap((path) => names({ path, text: now.read(path) }, now.tracked, code, scripts))
+  if (!now.has('CLAUDE.md')) wrong.push({ check: 'names', verdict: 'not checked', says: 'CLAUDE.md isn’t there, so its names weren’t checked' })
+  const others = guides.length - 1
+  const read = others ? `CLAUDE.md and ${others} other ${others === 1 ? 'guide' : 'guides'}` : 'CLAUDE.md'
+  return wrong.length ? wrong : [{ check: 'names', verdict: 'passed', says: `Every name in ${read} is still in the app` }]
+}
+
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames }
 
 function asked(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: { type: 'string' }, before: { type: 'string' } } })
