@@ -204,3 +204,26 @@ it('shows a picture that came and went', () => {
     ['look', 'A picture, docs/a.png, was added in commit abc1234 and has gone since, but a push would still send it. Look that it isn’t a photo of anyone.'],
   ])
 })
+
+// A bracket parts words, unless it opens and closes inside one
+const full = ['src/engine/meter.ts', 'src/engine/gear.ts', 'src/ui/Dial.tsx', 'scripts/check/faults.ts', '.claude/skills/light/SKILL.md']
+const paths = (text: string) => names({ path: 'a.md', text }, full, 'const origin = main', []).map((f) => f.says.replace('a.md names ', '').replace(', which isn’t in the app.', ''))
+const fenced = (line: string) => `\`\`\`sh\n${line}\n\`\`\``
+
+it.each(['scripts/check/<gone>.py', 'src/nowhere/{a,b}.ts', 'src/nowhere/${x}.ts', 'src/{engine,ui}/lost.ts'])('reads %s in a command whole', (path) =>
+  expect(paths(fenced(`node ${path}`))).toEqual([path]),
+)
+
+it.each(['scripts/check/<fault>.ts', 'src/engine/{gear,meter}.ts', 'src/engine/${x}.ts', 'src/{engine,ui}/meter.ts', '.claude/skills/<name>/SKILL.md'])('doesn’t call %s in a command gone', (path) =>
+  expect(paths(fenced(`node ${path}`))).toEqual([]),
+)
+
+it.each([
+  ['a path with a blank, in a span with a space', '`node src/nowhere/<name>.ts now`', ['src/nowhere/<name>.ts']],
+  ['two paths with only a comma between them', 'src/engine/gear.ts,src/gone.ts and {src/lost.ts,src/engine/meter.ts}', ['src/gone.ts', 'src/lost.ts']],
+  ['brackets around a path', 'cat <src/gone.ts >src/lost.ts', ['src/gone.ts', 'src/lost.ts']],
+  ['marks at the end of a sentence', '**Then read src/gone.ts.**', ['src/gone.ts']],
+  ['dashes and dots', 'src/gone.ts… and src/lost.ts—now', ['src/gone.ts', 'src/lost.ts']],
+  ['template strings in a sample of code', fenced('const at = `Shoot-${day}`, to = `out/${n}.png`, from = `src/engine/${x}.ts`'), []],
+  ['a template string for a folder that has nothing like it', fenced('const at = `src/nowhere/${x}.ts`'), ['src/nowhere/${x}.ts']],
+] as [string, string, string[]][])('reads %s', (_, text, gone) => expect(paths(text)).toEqual(gone))

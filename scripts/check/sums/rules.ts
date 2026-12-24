@@ -142,16 +142,20 @@ const pattern = (name: string) => new RegExp(`^${name.split(BLANK).map((part, n)
 const unnumbered = (name: string) => name.replace(/:\d+(-\d+)?$/, '')
 const trimmed = (name: string) => name.replace(/^\.?\/|\/$/g, '')
 
+// What stands between spaces and marks. A bracket parts words too, unless it opens and closes inside one: `src/<name>.ts`.
+const WORD = /[^\s"'’“”`=()[\]{}<>|;,…—–](?:\{[^{}\s]*\}|<[^<>\s]*>|[^\s"'’“”`=()[\]{}<>|;,…—–])*/g
+
 /**
  * What a guide names: whatever stands between two backticks with no space in it. In all the rest, only commands and paths are looked for.
  * Nothing here has to be opened or closed, so a mark that has gone astray can't hide what comes after it.
+ * A piece with `${` in it is a sample of code, not a name.
  */
 function read(doc: string): { named: string[]; rest: string } {
   const named: string[] = []
   const rest = doc.split('\n').map((line) => {
     const parts = line.split('`')
     // Every part with a backtick on both sides, not every second one, so that a stray mark can't shift the rest
-    return parts.map((part, n) => (n > 0 && n < parts.length - 1 && /^\S+$/.test(part) ? (named.push(part), '') : part)).join('`')
+    return parts.map((part, n) => (n > 0 && n < parts.length - 1 && /^\S+$/.test(part) && !part.includes('${') ? (named.push(part), '') : part)).join('`')
   })
   return { named, rest: rest.join('\n').replace(/\n[\s>]*/g, ' ') }
 }
@@ -171,10 +175,7 @@ export function names(doc: { path: string; text: string }, tracked: string[], co
   const { named, rest } = read(doc.text)
   const scriptless = [...rest.matchAll(/npm run ([\w:.-]*\w)/g)].filter((m) => !scripts.includes(m[1])).map((m) => m[0])
   // A path to a file in the app is a name wherever it stands, without the marks of the sentence around it
-  const paths = rest
-    .split(/[\s"'’“”`=()[\]{}<>|;,]+/)
-    .map((word) => unnumbered(word.replace(/[.:!?]+$/, '').replace(/^\*+(?=[\w.])|(?<=\w)\*+$/g, '')))
-    .filter((path) => ENDING.test(path) && inFolder(trimmed(path)) && !there(path))
+  const paths = [...rest.matchAll(WORD)].map(([word]) => unnumbered(word.replace(/^\*+|[.:!?*]+$/g, ''))).filter((path) => ENDING.test(path) && inFolder(trimmed(path)) && !there(path))
   // `~` and `http` point outside the app
   const gone = [...named.filter((name) => !/^~|^http/.test(name) && !there(name)), ...scriptless, ...paths]
   return [...new Set(gone)].map((name) => ({ check: 'names', verdict: 'fault', says: `${doc.path} names ${name.replace(new RegExp(KEY, 'g'), '(a key)')}, which isn’t in the app.` }))
