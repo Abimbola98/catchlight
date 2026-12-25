@@ -47,7 +47,7 @@ Drawn on this Mac on 23 and 24 December from `main` at `0b43265`, with throwaway
 | Its pace held at four passes a slice | 23 to 27 ms in Chrome, 34 to 37 in Safari's engine. Taken in turns, the quickest agree within 2% | Compare the quickest |
 | Three drawing pages open at once | One drew nothing for 13 minutes, without a word | One page at a time, with a limit |
 | Words cut off, off the window or overlapping | None in 42 views today, 55 kinds with a planted label | Measure what can be seen |
-| The shot card and the 3D place, each opened twice | The same picture, byte for byte, in both engines, from the kept map answers | Any difference is real |
+| The shot card and the 3D place, each opened twice | The same picture, byte for byte, in both engines, from the kept map answers | A difference is real, but for the few pixels that change by themselves with several pages open (Task 5) |
 | Apple's simulator by script | 46 seconds from off to off, no clicks. It picks the smaller set of images, as an old iPad does, and its picture is within 4 of Chrome's out of 255 | Script it |
 | All 449 tests, on copies holding the five faults in the code | All pass | Only the new checks can catch them |
 
@@ -72,6 +72,7 @@ The photo and the readings today, in stops, at 120 passes in Chrome (camera righ
 | `server.ts` | That folder as a website on this Mac, with the map answers that were kept |
 | `inPage.js` | Helpers that run inside the app's page |
 | `screens.ts`, `layouts.json` | Set, the shot card, Location and the 3D place at three widths, and the sets they are looked at with |
+| `pictures.ts` | Tells whether two pictures are the same, and lays any number side by side with words above them |
 | `oldSets.ts`, `old-sets/*.json` | Sets saved by past releases |
 | `photo.ts`, `turn.ts`, `sets.json`, `drawing/` | The standard sets, the drawing page, and taking turns at the graphics chip |
 | `speed.ts`, `ipad.ts`, `today.json` | Time and size, the simulated iPad, and the figures as they stand |
@@ -149,7 +150,7 @@ it('says when a job changed the checks themselves', () =>
 
 - [ ] **Step 4: Implement both files.**
   - `needed`: tests never count as a change. In `src/render`, the files that only draw the photo (`shaders` and `pathtracer`, or folders of those names) need photo, time, size and iPad, and the rest, which the screens use too, need those and screens. `src/engine`, and `tracer`, `reading` and `field` in `src/studio`, need everything but the iPad. `package-lock.json`, `vite.config.ts` and `vercel.json` need everything. The rest of `src`, `public` and `index.html` need screens, sets and size.
-  - `unseen`: `src/sync` and `api` are syncing between devices, `src/offline` and `scripts/offline.ts` are opening with no signal, and `google.ts` and `GoogleKey.tsx` are Google's city.
+  - `unseen`: `src/sync` and `api` are syncing between devices, `src/offline` and `scripts/offline.ts` are opening with no signal, `google.ts` and `GoogleKey.tsx` are Google's city, and `SideView.tsx` and `SetView.tsx` are the Side view and the 3D set, which Task 5 doesn't open.
   - `CALLED`: the tests and the build, the working rules, the names in the guides, the screens, older saved sets, the photo, how long the photo takes, the download size, the simulated iPad.
   - `report` lists faults first, then what the owner decides, what to look at, what couldn't be checked, and what passed in one line. It shows ten findings of a kind at most, then says how many more are in `findings.json` beside it.
 
@@ -325,9 +326,9 @@ export async function serve(folder: string, posted?: (body: unknown) => void): P
 ### Task 5: Every screen at phone, tablet and desktop width
 
 **Files:**
-- Create: `scripts/check/screens.ts`, `scripts/check/layouts.json`, `scripts/check/sums/layout.ts`
-- Modify: `scripts/check/inPage.js`, `scripts/check/run.ts`
-- Test: `scripts/check/sums/layout.test.ts`
+- Create: `scripts/check/screens.ts`, `scripts/check/layouts.json`, `scripts/check/pictures.ts`, `scripts/check/sums/layout.ts`
+- Modify: `scripts/check/inPage.js`, `scripts/check/run.ts`, and `scripts/check/browsers.ts` and `scripts/check/safari.swift`, which had never had this many pages open
+- Test: `scripts/check/sums/layout.test.ts`, `scripts/check/screens.mac.ts`, `scripts/check/pictures.mac.ts`
 
 **Interfaces:**
 - Consumes: `visit`, `build`, `Finding`.
@@ -362,7 +363,7 @@ export async function screens(before: string, after: string, folder: string): Pr
 | The shot card | `two`, `outdoor` | Press "Shot card", and wait for the picture in `.card-sheet`. It says "No picture preview" where the photo goes |
 | The 3D place | `two`, `outdoor` | From Location, press "3D", and wait until its words have been still for 0.7 seconds |
 
-  Anything in `wrong` is a fault, and so is a view that the new version doesn't open. One that only the old version doesn't open is "not checked", and so are Location and the 3D place when a map address gave no answer. Any other change in the parts is one "look" for each view, naming up to ten of them. The shot card and the 3D place are pictures, so compare those byte for byte as well: any difference is a "look". What passed says which views it opened and at which widths. Save pictures of `two`, before beside after, for each view and width.
+  Anything in `wrong` is a fault, and so is a view that the new version doesn't open. One that only the old version doesn't open is "not checked", and so are Location and the 3D place when a map address gave no answer. Any other change in the parts is one "look" for each view, naming up to ten of them. Compare the picture of every view as well, taken in a window with room for all of it: more than 10 pixels off by over 16, or more than one in a thousand off at all, is a "look". What passed says which views it opened and at which widths. Save pictures of `two`, before beside after, for each view and width.
 
 - [ ] **Step 6: Try it.** `npm run check -- screens --before HEAD --after <the label commit>` finds `.gear-read` off the window at 390 px. The `harmless` commit gives no fault and no look. Expect a minute or two for both engines together.
 

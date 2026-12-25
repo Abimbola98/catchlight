@@ -41,6 +41,7 @@ func leave(_ why: String) -> Never {
     web.setValue(false, forKey: "windowOcclusionDetectionEnabled")
     window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: 0), size: size), styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.animationBehavior = .none  // out here an animation never ends, and once 64 windows have come and gone no page opens any more
     window.contentView = web
     window.orderBack(nil)
     super.init()
@@ -81,9 +82,13 @@ func leave(_ why: String) -> Never {
     }
   }
 
-  func picture(_ q: Question) {
+  /// While other pages are at work, the engine now and then draws a shape with its neighbour's lines, and the next picture is right
+  /// again. So one is only believed once the next is the same. A page that never stands still gets its last when time is up.
+  func picture(_ q: Question, after last: Data? = nil, until end: Date = Date() + 2) {
     web.takeSnapshot(with: nil) { [self] image, error in
-      let png = image?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+      let drawn = image?.tiffRepresentation
+      if let drawn, drawn != last, Date() < end { return picture(q, after: drawn, until: end) }
+      let png = drawn.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
       give(q.id, png.map { ["result": $0.base64EncodedString()] } ?? ["error": ["message": error?.localizedDescription ?? "it came out empty"]])
     }
   }

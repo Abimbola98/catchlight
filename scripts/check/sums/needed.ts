@@ -40,6 +40,8 @@ const UNSEEN: [RegExp, string][] = [
   [/^(src\/sync|api)\//, 'syncing between devices'],
   [/^(src\/offline\/|scripts\/offline\.ts$)/, 'opening with no signal'],
   [/^src\/location\/(google\.ts|GoogleKey\.tsx)$/, "Google's city"],
+  [/^src\/studio\/SideView\.tsx$/, 'the Side view'],
+  [/^src\/studio\/SetView\.tsx$/, 'the 3D set'],
 ]
 
 export function unseen(files: string[]): string[] {

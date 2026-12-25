@@ -179,7 +179,9 @@ async function chrome(folder: string): Promise<Browser> {
   const browser = await started('Chrome', CHROME, [
     '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${folder}`, '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-sync', '--use-mock-keychain', '--no-proxy-server',
-    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars', 'about:blank',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--hide-scrollbars',
+    '--disable-backgrounding-occluded-windows', // or a page that another one covers stops drawing until that one closes
+    'about:blank',
   ], 'Browser.getVersion', { MAC_CHROMIUM_TMPDIR: folder }) // or each one stopped would leave a folder behind in the shared temporary one
   return { ...browser, page: () => chromePage(browser), slack: 0 }
 }

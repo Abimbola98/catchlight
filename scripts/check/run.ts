@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, write
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { screens } from './screens.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
 import { additions, addresses, blocked, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
@@ -204,8 +205,12 @@ async function guideNames({ after }: Job): Promise<Finding[]> {
   return wrong.length ? wrong : [{ check: 'names', verdict: 'passed', says: `Every name in ${read} is still in the app` }]
 }
 
+async function everyScreen({ before, after, folder, unpack, build }: Job): Promise<Finding[]> {
+  return screens(await build(await unpack(before)), await build(await unpack(after)), folder)
+}
+
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen }
 
 function asked(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: { type: 'string' }, before: { type: 'string' } } })

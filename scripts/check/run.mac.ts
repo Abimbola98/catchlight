@@ -209,7 +209,7 @@ describe('the command, in a made-up project', () => {
   })
   it('writes a report, owning up to what it did not run', async () => {
     commit({ 'src/sync/client.ts': '' })
-    const { code, out, last } = await command('--before', first)
+    const { code, out, last } = await command('tests', 'rules', 'names', '--before', first)
     expect(code).toBe(0)
     const at = last.replace('Finished: ', '')
     expect(last).toBe(`Finished: ${at}`)
@@ -222,6 +222,10 @@ describe('the command, in a made-up project', () => {
     expect(report).toContain('## Passed\n\nThe tests pass. The app builds. No keys or photos, no new outside address written out in the code that isn’t listed, and none that vercel.json no longer allows.')
     expect(report).toContain('Not needed for this change: the photo, how long the photo takes, the simulated iPad.')
     expect(JSON.parse(readFileSync(join(at, 'findings.json'), 'utf8')).length).toBeGreaterThan(2)
+  }, 60_000)
+  it('looks at the screens of both versions once they are built', async () => {
+    // Nothing here can be built, so that is as far as it gets
+    expect((await command('screens', '--before', first)).out).toMatch(/- The screens: Couldn’t run: Version [0-9a-f]{7} didn’t build/)
   }, 60_000)
   it('does not say the tests pass when none ran', async () => {
     commit({ 'test.js': '' })

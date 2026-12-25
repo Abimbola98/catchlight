@@ -206,6 +206,13 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     expect([tall, wide].map(({ corner }) => corner.indexOf(Math.max(...corner)))).toEqual([0, 1])
   })
 
+  it('goes on drawing in every page while others are open', async () => {
+    // A page that counts as hidden gets no frames at all, and one timer a second
+    const watch = `let frames = 0; const count = () => { frames++; requestAnimationFrame(count) }; count(); await M.wait(1500); return [document.visibilityState, frames > 20]`
+    const answers = await visit(engine, Array.from({ length: 6 }, (_, i) => ({ folder: plain, steps: [{ w: [390, 820, 1280][i % 3], h: 900, code: watch }, { w: 390, h: 3200, code: watch }] })))
+    expect(answers).toEqual(Array(6).fill({ ok: [['visible', true], ['visible', true]], noMap: [] }))
+  })
+
   // macOS shows them all the time when a mouse is plugged in, and they take their room from the page
   it('gives no room to scroll bars, whatever this Mac does with them', async () => {
     const at = folder('long', { 'index.html': '<!doctype html><body style="margin: 0"><div id="part" style="height: 99px; overflow-y: scroll"><p style="height: 5000px"></div><p style="height: 5000px">' })
@@ -304,6 +311,36 @@ it('names a page at once that is left while Chrome takes its picture', async () 
   const from = performance.now()
   expect(await visit('chrome', [{ folder: at, steps: [step(`await ${ring('posed')}; sessionStorage.done = 'yes'; leave()`, { w: 1280, h: 3200, shot: join(temp, 'left.png') })] }], { limit: 10 })).toEqual([{ failed: 'the page was left before the step had finished' }])
   expect([count('posed'), performance.now() - from < 9000]).toEqual([1, true])
+})
+
+// Each window of Safari's engine once left something running behind it, and after 64 of them no page opened any more
+it('opens as many pages one after another as there are', async () => {
+  const browsers = new Set<number>()
+  hooks.many = () => ours('safari').forEach((line) => browsers.add(number(line)))
+  expect(await visit('safari', Array.from({ length: 70 }, () => one(`await ${ring('many')}; return 1`)), { limit: 5 })).toEqual(Array(70).fill({ ok: [1], noMap: [] }))
+  // One that had to be tried again would have had a new browser
+  expect([count('many'), browsers.size]).toEqual([70, 1])
+})
+
+// While other pages are at work, Safari's engine now and then draws a shape in a picture with its neighbour's lines, and the next picture is right again.
+// No made-up page brings that out, so these change by themselves: one for a moment, and one for ever.
+it('believes a picture only once the next one is the same', async () => {
+  const flicker = (ms: number) => `
+    const until = performance.now() + ${ms}
+    onmessage = ({ data }) => {
+      const on = performance.now() < until
+      document.documentElement.style.background = on ? 'blue' : 'lime'
+      document.body.textContent = data
+      if (on) postMessage(data + 1)
+    }
+    postMessage(1)
+    await M.frame()
+    return 'begun'`
+  const shots = ['for-a-moment', 'for-ever'].map((name) => join(temp, `${name}.png`))
+  // As large as this, a picture takes longer than the page ever goes without changing
+  const answers = await visit('safari', [500, 1e6].map((ms, i) => ({ folder: plain, steps: [step(flicker(ms), { w: 1280, h: 3200, shot: shots[i] })] })), { limit: 10 })
+  expect(answers).toEqual(Array(2).fill({ ok: ['begun'], noMap: [] }))
+  expect(shots.map((shot) => picture(shot).corner).map((corner) => ['red', 'lime', 'blue'][corner.indexOf(Math.max(...corner))])).toEqual(['lime', 'blue'])
 })
 
 describe('time', () => {

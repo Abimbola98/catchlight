@@ -48,4 +48,6 @@ it('owns up to what no check opens', () => {
   expect(unseen(['src/offline/sw.js', 'src/location/google.ts'])).toEqual(['opening with no signal', "Google's city"])
   expect(unseen(['src/studio/Gear.tsx', 'src/sync/client.test.ts', 'README.md'])).toEqual([])
   expect(unseen(['src/location/GoogleKey.tsx', 'scripts/offline.ts'])).toEqual(['opening with no signal', "Google's city"])
+  // The screens open Set with its plan, and nothing presses these two
+  expect(unseen(['src/studio/SideView.tsx', 'src/studio/SetView.tsx'])).toEqual(['the Side view', 'the 3D set'])
 })
