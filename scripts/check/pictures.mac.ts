@@ -1,14 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { Engine } from './browsers.ts'
+import type { Drawing } from './sums/layout.ts'
 
 // Before the module loads: it must never touch the real folder in the owner's Library
 const temp = realpathSync(mkdtempSync(join(tmpdir(), 'catchlight-pictures-')))
 process.env.CATCHLIGHT_CHECKS = join(temp, 'home')
-const { alike, read, sideBySide } = await import('./pictures.ts')
+const { against, alike, read, sideBySide } = await import('./pictures.ts')
 const { visit } = await import('./browsers.ts')
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
 vi.setConfig({ testTimeout: 120_000 })
@@ -62,6 +63,13 @@ describe('alike', () => {
   })
 })
 
+it('names the drawings that are others, where the whole pictures differ', () => {
+  const page = (name: string, bar: Colour, city: Colour) => png(name, 300, 400, (_, y) => (y < 40 ? bar : y < 250 ? RED : city))
+  const drawings = [['plan', 100], ['city', 250]].map(([path, y]) => ({ path, was: [0, y, 300, 150], is: [0, y, 300, 150] }) as Drawing)
+  const [first, bar, both] = [page('first', RED, BLUE), page('bar', BLUE, BLUE), page('both', BLUE, [0, 0, 0])]
+  expect([bar, both, first].map((file) => against(first, file, drawings))).toEqual([{ alike: false, drawn: [] }, { alike: false, drawn: ['city'] }, { alike: true, drawn: [] }])
+})
+
 describe.each<Engine>(['chrome', 'safari'])('%s', (engine) => {
   it('writes pictures that can be compared', async () => {
     const folder = join(temp, `page-${engine}`), shot = (n: number) => join(temp, `${engine}-${n}.png`)
@@ -91,8 +99,11 @@ describe.each<Engine>(['chrome', 'safari'])('%s', (engine) => {
   })
 })
 
-it('says which pictures it couldn’t lay out', async () => {
-  const bad = join(temp, 'bad.png')
+it('says which pictures it couldn’t lay out, and lays out the others', async () => {
+  const [bad, half, good] = [join(temp, 'bad.png'), join(temp, 'half.png'), png('good', 200, 100, () => RED)]
   writeFileSync(bad, 'no picture')
-  await expect(sideBySide([{ to: join(temp, 'never.png'), pictures: [{ words: 'Before', file: bad }] }])).rejects.toThrow('bad.png')
+  writeFileSync(half, readFileSync(good).subarray(0, 40)) // it begins well enough
+  const sheets = [bad, half, good].map((file, i) => ({ to: join(temp, `never-${i}.png`), pictures: [{ words: 'Before', file }] }))
+  await expect(sideBySide(sheets)).rejects.toThrow(/^never-0\.png \(bad\.png isn’t a kind of picture this can read\) and 1 more$/)
+  expect(sheets.map(({ to }) => existsSync(to))).toEqual([false, false, true])
 })

@@ -1,0 +1,43 @@
+import { expect, it } from 'vitest'
+import inPage from '../inPage.js?raw'
+import screens from '../screens.ts?raw'
+
+// A screen would be called shut when only a name in it had changed. So whoever changes one hears of it here, from the tests that they run anyway.
+const app = Object.values(import.meta.glob('../../../src/**/*.tsx', { query: '?raw', import: 'default', eager: true }) as Record<string, string>).join('\n')
+const LIBRARY = ['maplibregl-canvas'] // a name that the map brings with it
+
+/** Everything the steps find by a name: the names it may have, and how they are written there. */
+function asked(steps: string): { names: string[]; written: string }[] {
+  const found = [...steps.matchAll(/(?:querySelector(?:All)?|find)\('([^']+)'\)/g)].map(([, written]) => ({ names: written.split(', '), written }))
+  const pressed = [...steps.matchAll(/M\.(?:press|button)\(((?:'[^']+'(?:, )?)+)\)/g)].map(([, written]) => ({ names: [...written.matchAll(/'([^']+)'/g)].map(([, words]) => `“${words}”`), written }))
+  return [...found, ...pressed]
+}
+
+/** What the steps find by a name that the app doesn't have, and what to do about it. Of several names for one thing, one is enough. */
+function gone(steps: string, code: string, file: string): string[] {
+  const classes = new Set([...code.matchAll(/className=(?:"([^"]+)"|\{`([^`]+)`\})/g)].flatMap(([, plain, made]) => (plain ?? made).split(/\s+/)).concat(LIBRARY))
+  const has = (name: string) => (name.startsWith('“')
+    ? [`name: '${name.slice(1, -1)}'`, `>${name.slice(1, -1)}</button>`].some((button) => code.includes(button))
+    : [...name.matchAll(/\.([\w-]+)/g)].every(([, one]) => classes.has(one)) && [...name.matchAll(/\[([\w-]+)=(\w+)\]/g)].every(([, what, is]) => code.includes(`${what}="${is}"`) || code.includes(`${what}={`)))
+  return asked(steps).filter(({ names }) => !names.some(has)).map(({ names, written }) => {
+    const [last, more] = [names.at(-1)!, names.at(-1)!.startsWith('“') ? `${written}, 'its new name'` : `${written}, .its-new-name`]
+    return `The app has nothing called ${last} any more. The screens’ check finds something by that name, so add the new one beside it in ${file}: ${more}`
+  })
+}
+
+it('goes by names that the app has', () => {
+  expect(gone(screens, app, 'scripts/check/screens.ts')).toEqual([])
+  expect(gone(inPage, app, 'scripts/check/inPage.js')).toEqual([])
+  // Or this would find nothing because it had stopped looking
+  const names = asked(screens).flatMap((one) => one.names)
+  expect(['.gear-row', '.gear-add .pop > button', '.setups-btn', '.card-sheet img', '“Location”', '“3D”', '“Shot card”', '“Look round”', '“Through the lens”'].filter((name) => !names.includes(name))).toEqual([])
+})
+
+it('says which name has gone, and what to do about it', () => {
+  const steps = `document.querySelectorAll('.gear-row'); await M.press('Shot card'); document.querySelector('.kit-row, .gear-row > b'); M.button('Shot card', 'Card')`
+  const code = `<li className="kit-row on"><button type="button">Card</button></li>`
+  expect(gone(steps, code, 'steps.ts')).toEqual([
+    'The app has nothing called .gear-row any more. The screens’ check finds something by that name, so add the new one beside it in steps.ts: .gear-row, .its-new-name',
+    'The app has nothing called “Shot card” any more. The screens’ check finds something by that name, so add the new one beside it in steps.ts: \'Shot card\', \'its new name\'',
+  ])
+})

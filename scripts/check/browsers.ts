@@ -13,7 +13,8 @@ import { HOME, ROOT, made, run, start, stop, temporary, why } from './versions.t
 export type { Engine }
 export interface Step { w: number; h: number; code: string; shot?: string } // code runs in the page and returns something JSON can hold; shot is a picture to write
 export interface Visit { folder: string; kept?: unknown; before?: string; steps: Step[] } // kept: what the app finds under `catchlight:1`
-export type Answer = { ok: unknown[]; noMap: string[] } | { failed: string } // noMap: outside addresses that a step had to do without
+/** noMap: outside addresses that a step had to do without. first: what the first try came to, where it took a second. */
+export type Answer = { ok: unknown[]; noMap: string[]; first?: string } | { failed: string }
 
 const file = (name: string) => fileURLToPath(new URL(name, import.meta.url))
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -311,8 +312,17 @@ export async function visit(engine: Engine, visits: Visit[], o: { together?: num
   const list = [...visits.keys()]
   // Once, unless a browser stops: then the next one takes what was still on the list. Only one thing may draw the photo at a time.
   while (list.length) await round(list, drawing ? 1 : together)
-  // Alone and in a new browser, so that nothing but the page itself can be the reason
-  for (const [i, answer] of answers.entries()) if (answer instanceof Lost) await round([i], 1)
+  // Alone and in a new browser, so that nothing but the page itself can be the reason. Once two pages of a version have given no answer
+  // twice, the others that gave none will do the same, and half a minute for each would keep whoever asked from hearing of it.
+  const hung = new Map<string, number>()
+  for (const [i, first] of answers.entries()) {
+    const { folder } = visits[i], so = hung.get(folder) ?? 0
+    if (!(first instanceof Lost) || (so > 1 && !(first instanceof Refused))) continue
+    await round([i], 1)
+    const second = answers[i]
+    if (second instanceof Lost) hung.set(folder, so + 1)
+    else if ('ok' in second) second.first = first.message
+  }
 
   return answers.map((answer) => {
     if (answer instanceof Refused) throw answer

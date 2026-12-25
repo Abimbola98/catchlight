@@ -4,10 +4,10 @@ import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { visit, type Engine, type Visit } from './browsers.ts'
-import { differs } from './sums/layout.ts'
+import { differs, redrawn, type Drawing, type Picture } from './sums/layout.ts'
 import { temporary } from './versions.ts'
 
-export interface Picture { w: number; h: number; each: number; pixels: Uint8Array } // each: how many bytes a pixel has. Red, green and blue come first.
+export type { Picture }
 
 const EACH: Record<number, number> = { 2: 3, 6: 4 } // by the number that a PNG has for its kind of colour
 
@@ -40,12 +40,15 @@ export function read(file: string): Picture {
   return { w, h, each, pixels }
 }
 
-export function alike(a: string, b: string): boolean {
+/** Whether two pictures are the same, and if they aren't, which of the drawings in them are others. */
+export function against(a: string, b: string, drawings: Drawing[] = []): { alike: boolean; drawn: string[] } {
   // Most pairs are the very same file, and needn't be looked into
-  if (readFileSync(a).equals(readFileSync(b))) return true
+  if (readFileSync(a).equals(readFileSync(b))) return { alike: true, drawn: [] }
   const [x, y] = [read(a), read(b)]
-  return x.w === y.w && x.h === y.h && x.each === y.each && !differs(x.pixels, y.pixels, x.each)
+  const alike = x.w === y.w && x.h === y.h && x.each === y.each && !differs(x.pixels, y.pixels, x.each)
+  return { alike, drawn: alike ? [] : drawings.filter((drawing) => redrawn(x, y, drawing)).map(({ path }) => path) }
 }
+export const alike = (a: string, b: string) => against(a, b).alike
 
 export interface Sheet { to: string; pictures: { words: string; file: string }[] }
 
@@ -57,11 +60,12 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Side by side</title><s
   img { display: block }
 </style>`
 
-/** Lays out each sheet's pictures at their own size, any number of them, and writes it as one picture. */
+/** Lays out each sheet's pictures at their own size, any number of them, and writes it as one picture. One that can't be read keeps only its own sheet from it. */
 export async function sideBySide(sheets: Sheet[], engine: Engine = 'chrome'): Promise<void> {
+  const failed: string[] = [], fails = ({ to }: Sheet, why: string) => failed.push(`${basename(to)} (${why})`)
   await temporary('pictures', async (folder) => {
     writeFileSync(join(folder, 'index.html'), PAGE)
-    const visits = sheets.map(({ to, pictures }, n): Visit => {
+    const page = ({ to, pictures }: Sheet, n: number): Visit => {
       const shown = pictures.map(({ words, file }, i) => {
         const { w, h } = read(file), src = `${n}-${i}.png`
         copyFileSync(file, join(folder, src))
@@ -80,10 +84,17 @@ export async function sideBySide(sheets: Sheet[], engine: Engine = 'chrome'): Pr
         await M.settle(0)`
       const w = shown.reduce((sum, picture) => sum + picture.w + GAP, GAP), h = Math.max(...shown.map((picture) => picture.h)) + BAND + 2 * GAP
       return { folder, steps: [{ w, h, code, shot: to }] }
+    }
+    const all = sheets.flatMap((sheet, n) => {
+      try {
+        return [{ sheet, visit: page(sheet, n) }]
+      } catch (e) {
+        fails(sheet, (e as Error).message)
+        return []
+      }
     })
-    const answers = await visit(engine, visits)
-    answers.forEach((answer, i) => {
-      if ('failed' in answer) throw new Error(`${basename(sheets[i].to)} couldn’t be put together: ${answer.failed}`)
-    })
+    const answers = await visit(engine, all.map((one) => one.visit))
+    answers.forEach((answer, i) => { if ('failed' in answer) fails(all[i].sheet, answer.failed) })
   })
+  if (failed.length) throw new Error(`${failed[0]}${failed.length > 1 ? ` and ${failed.length - 1} more` : ''}`)
 }

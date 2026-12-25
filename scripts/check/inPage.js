@@ -85,29 +85,37 @@
     await document.fonts.ready
     await settle()
   }
-  /** The button that says just this. */
-  const button = (words) => [...document.querySelectorAll('button')].find((b) => plain(b.textContent) === words && visible(b))
-  const press = async (words) => (await until(`A button that says “${words}”`, () => button(words))).click()
+  /** The button that says just this. It may have several names, as two versions can call it something else. */
+  const button = (...names) => [...document.querySelectorAll('button')].find((b) => names.includes(plain(b.textContent)) && visible(b))
+  const press = async (...names) => (await until(`A button that says ${names.map((words) => `“${words}”`).join(' or ')}`, () => button(...names))).click()
 
-  /** What isn't finished yet, in words. */
-  function unfinished() {
+  const OFFERS = 'button, a, label, summary, select' // “More…” in one of these is no sign of work
+  /** What the page is still at work on, in words. */
+  function working() {
     if (answers) return 'it was still waiting for an answer'
     if (document.fonts.status !== 'loaded') return 'its letters were still on their way'
     if ([...document.images].some((image) => !image.complete)) return 'a picture was still on its way'
-    if (document.getAnimations().some((a) => a.playState === 'running')) return 'something in it still moved or faded'
     // So the app ends whatever it says while it is at work
     const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-    while (words.nextNode()) if (/…\s*$/.test(words.currentNode.data) && visible(words.currentNode.parentElement)) return `it still said “${plain(words.currentNode.parentElement.textContent)}”`
+    while (words.nextNode()) {
+      const said = words.currentNode.parentElement
+      if (/…\s*$/.test(words.currentNode.data) && !said.closest(OFFERS) && visible(said)) return `it still said “${plain(said.textContent)}”`
+    }
     return null
   }
+  const moving = () => (document.getAnimations().some((a) => a.playState === 'running') ? 'something in it still moved or faded' : null)
   /** Waits until nothing has changed for so long. That is counted in turns the page has had: one that is too busy to take any isn't still. */
   async function rest(ms) {
     for (let still = 0, last = changes; still < ms; still += TURN) {
       await wait(TURN)
-      const why = last === changes ? unfinished() : 'it was still changing'
+      const calm = last === changes
       last = changes
-      if (!why) continue
-      if (late()) throw Object.assign(new Error(why), { kind: 'restless' })
+      if (calm && !working() && !moving()) continue
+      if (late()) {
+        // Something may move on purpose, but no page is at work for ever
+        const work = working()
+        throw Object.assign(new Error(work ?? moving() ?? 'it was still changing'), { kind: work ? 'busy' : 'restless' })
+      }
       still = -TURN
     }
   }
@@ -163,25 +171,53 @@
     return [...range.getClientRects()].map(({ left, top, right, bottom }) => ({ left, top, right, bottom })).filter((b) => !none(b))
   }
 
-  /** The elements that hide what reaches out of them, from the inside out. What hangs from further out isn't hidden by those in between. */
+  /** Which of the two says whether the window scrolls: `body`, where `html` leaves it open. It hides nothing at its own edges then. */
+  function mover() {
+    const { overflowX, overflowY } = getComputedStyle(document.documentElement)
+    return overflowX === 'visible' && overflowY === 'visible' ? document.body : document.documentElement
+  }
+
+  /**
+   * The elements that hide what reaches out of them, from the inside out. What hangs from further out isn't hidden by those in between,
+   * and what is `hung` from the window itself stays where it is when the page scrolls.
+   */
   function hiders(e) {
-    const found = []
+    const all = [], window = mover()
     let hangs = ''
-    for (let x = e; x && x !== document.body; x = x.parentElement) {
+    for (let x = e; x; x = x.parentElement) {
       const s = getComputedStyle(x)
       if (hangs === 'fixed' || (hangs === 'absolute' && s.position === 'static')) continue
-      if (s.overflowX !== 'visible' || s.overflowY !== 'visible') found.push({ e: x, s, at: box(x) })
+      if (x !== window && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) all.push({ e: x, s, at: box(x) })
       hangs = /absolute|fixed/.exec(s.position)?.[0] ?? ''
     }
-    return found
+    return { all, hung: hangs === 'fixed' }
   }
 
   // Letters often stand a little proud of a box that is just as tall as their line
   const SIDES = [['left', 'right', 'overflowX', 1], ['top', 'bottom', 'overflowY', 2]]
   const scrolls = (how) => /auto|scroll/.test(how)
+  // Only what shows is asked how large it is. In Safari's engine, asking that of what a closed <details> hides moves all around it,
+  // and the picture that comes next would have everything in another place than `seen` gives.
+  const longer = (e) => visible(e) && scrolls(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1
+  /** Whether there is more to see once something is scrolled: the list `within`, or else the page or anything in it. */
+  const outgrown = (within) => (within ? longer(within) : document.documentElement.scrollHeight > innerHeight || [...document.querySelectorAll('*')].some(longer))
+
+  /** Whether some of a box stays above or below the window, however far those around it are scrolled. `still`: the page itself can't be. */
+  function beyond(b, { all, hung }, still) {
+    if (!hung && !still) return false
+    const top = hung ? 0 : -scrollY
+    let down = 0, up = 0 // how far it can still be brought, each way
+    for (const { e, s } of all) {
+      if (!scrolls(s.overflowY)) continue
+      down += e.scrollTop
+      up += e.scrollHeight - e.clientHeight - e.scrollTop
+    }
+    return b.top + down < top - 2 || b.bottom - up > top + innerHeight + 2
+  }
+
   /** What is left of a box: `now`, and `ever`, once everything that scrolls has been scrolled. */
-  function left(whole, e) {
-    const now = { ...whole }, ever = { ...whole }, all = hiders(e)
+  function left(whole, e, still = false) {
+    const now = { ...whole }, ever = { ...whole }, around = hiders(e), { all } = around
     let cut = false
     let block = e
     while (getComputedStyle(block).display === 'inline') block = block.parentElement
@@ -200,7 +236,7 @@
       }
     }
     const scroller = all.find(({ s }) => scrolls(s.overflowX) || scrolls(s.overflowY))?.e
-    return { now, ever, cut, scroller, forReaders: all.some(({ at }) => wide(at) <= 2 && high(at) <= 2) }
+    return { now, ever, cut, lost: beyond(ever, around, still), scroller, forReaders: all.some(({ at }) => wide(at) <= 2 && high(at) <= 2) }
   }
 
   /** What lies over the page, and covers it on purpose: an open list, a dialog, a bar that stays while the page scrolls. */
@@ -221,16 +257,19 @@
       || ['::before', '::after'].some((p) => !/^(none|normal)$/.test(getComputedStyle(e, p).content))
   }
 
-  /** What a person sees of the page, and what is wrong with it. `compare` in `sums/layout.ts` sets one version's beside the other's. */
-  function seen() {
-    const parts = [], wrong = [], words = []
+  /**
+   * What a person sees of the page, and what is wrong with it. `compare` in `sums/layout.ts` sets one version's beside the other's.
+   * `covered`: a list is open over the page, which may well stand still until that is closed.
+   */
+  function seen(covered = false) {
+    const parts = [], wrong = [], words = [], still = !covered && /hidden|clip/.test(getComputedStyle(mover()).overflowY)
     const add = (e, b, said) => parts.push({ path: path(e), box: [b.left + scrollX, b.top + scrollY, wide(b), high(b)].map((n) => Math.round(n * 100) / 100), words: said })
 
     function read(e) {
       for (const run of runs(e)) {
         const all = lines(run.nodes)
         if (!all.length) continue
-        const { now, ever, cut, scroller, forReaders } = left(round(all), e)
+        const { now, ever, cut, lost, scroller, forReaders } = left(round(all), e, still)
         if (forReaders) continue
         const say = (what) => wrong.push(`${what} | ${path(e)} | ${run.words}`)
         if (none(ever)) {
@@ -238,6 +277,7 @@
           continue
         }
         if (now.right > innerWidth + 1 || now.left < -1) say('off the window')
+        else if (lost) say('out of reach')
         else if (cut) say('cut')
         add(e, ever, run.words)
         words.push({ e, said: run.words, lines: all, now, ever, scroller, layer: layer(e) })
@@ -246,7 +286,8 @@
     function walk(e) {
       if (e.matches(UNSEEN)) return
       const before = parts.length, shows = visible(e)
-      if (e.localName === 'svg' && shows) add(e, left(box(e), e.parentElement).ever, '')
+      const drawing = e.localName === 'svg' && shows ? left(box(e), e.parentElement).ever : null
+      if (drawing && !none(drawing)) add(e, drawing, '')
       if (!e.matches(TYPED) && e.localName !== 'select') {
         if (shows && !e.matches('details:not([open])')) read(e)
         for (const child of e.children) walk(child)
@@ -269,13 +310,13 @@
           const shared = both(both(x, a[at]), both(y, b[at]))
           return wide(shared) > 2 && high(shared) > 4
         }))
-        if (over) wrong.push(`over each other | ${path(a.e)} / ${path(b.e)} | ${a.said} / ${b.said}`)
+        if (over) wrong.push(`over each other | ${path(a.e)} / ${path(b.e)} | “${a.said}” over “${b.said}”`)
       }
     })
     return { parts, wrong }
   }
 
-  window.M = { wait, frame, settle, until, up, ready, button, press, rest, afresh, seen, end: Infinity, leaving: false }
+  window.M = { wait, frame, settle, until, up, ready, button, press, rest, afresh, outgrown, seen, end: Infinity, leaving: false }
   // Known before the page has gone, so that the next step can wait for the one that takes its place
   window.navigation?.addEventListener('navigate', (e) => {
     if (!e.destination.sameDocument && e.downloadRequest == null) window.M.leaving = true

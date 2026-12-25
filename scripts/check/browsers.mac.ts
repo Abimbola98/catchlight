@@ -356,9 +356,20 @@ describe('time', () => {
       const visits = [one(`await ${ring(`${engine}-stuck`)}; await new Promise((r) => setTimeout(r, 300)); return 'on'`), one(`if (${ring(`${engine}-next`)} === '1') await new Promise(() => {}); return 'on'`)]
       return visit(engine, visits, { limit: 2, together: 1 })
     })
-    const both = [{ ok: ['on'], noMap: [] }, { ok: ['on'], noMap: [] }]
+    // What came at the second try says what the first one did
+    const both = Array(2).fill({ ok: ['on'], noMap: [], first: 'no answer in 2 s' })
     expect(await Promise.all(tries)).toEqual([both, both])
     expect([...['chrome-stuck', 'safari-stuck', 'chrome-next', 'safari-next'].map(count), ours('chrome'), ours('safari')]).toEqual([2, 2, 2, 2, [], []])
+  })
+  it('isn’t spent on every page of a version that hangs', async () => {
+    const page = '<!doctype html><title>Page</title><body>', hung = folder('hung', { 'index.html': page })
+    const never = (folder: string, word: string) => ({ folder, steps: [step(`await ${ring(word)}; await new Promise(() => {})`)] })
+    const once = one(`if (${ring('hung-other')} === '1') await new Promise(() => {}); return 'on'`)
+    const answers = await visit('chrome', [never(hung, 'hung-1'), never(hung, 'hung-2'), never(hung, 'hung-3'), once, never(hung, 'hung-4')], { limit: 2, together: 5 })
+    const lost = { failed: 'no answer in 2 s' }
+    expect(answers).toEqual([lost, lost, lost, { ok: ['on'], noMap: [], first: 'no answer in 2 s' }, lost])
+    // Once two of them have hung twice, the first answer stands for the rest of that version, and for no other
+    expect(['hung-1', 'hung-2', 'hung-3', 'hung-4', 'hung-other'].map(count)).toEqual([2, 2, 1, 1, 2])
   })
 })
 

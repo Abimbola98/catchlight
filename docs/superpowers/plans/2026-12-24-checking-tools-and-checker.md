@@ -292,7 +292,7 @@ Start from the kept scripts in `~/Library/Application Support/Claude/side-sessio
 export type Engine = 'chrome' | 'safari'
 export interface Step { w: number; h: number; code: string; shot?: string } // code runs in the page and returns something JSON can hold; shot is a picture to write
 export interface Visit { folder: string; kept?: unknown; before?: string; steps: Step[] } // kept: what the app finds under `catchlight:1`
-export type Answer = { ok: unknown[]; noMap: string[] } | { failed: string } // noMap: outside addresses that a step had to do without
+export type Answer = { ok: unknown[]; noMap: string[]; first?: string } | { failed: string } // noMap: outside addresses that a step had to do without. first: what the first try came to, where it took a second
 export async function visit(engine: Engine, visits: Visit[], o?: { together?: number; limit?: number; drawing?: boolean }): Promise<Answer[]>
 export async function missing(engine: Engine): Promise<string | null> // what this computer lacks, in words
 // server.ts
@@ -328,7 +328,7 @@ export async function serve(folder: string, posted?: (body: unknown) => void): P
 **Files:**
 - Create: `scripts/check/screens.ts`, `scripts/check/layouts.json`, `scripts/check/pictures.ts`, `scripts/check/sums/layout.ts`, `scripts/check/sums/tell.ts`
 - Modify: `scripts/check/inPage.js`, `scripts/check/run.ts`, and `scripts/check/browsers.ts` and `scripts/check/safari.swift`, which had never had this many pages open
-- Test: `scripts/check/sums/layout.test.ts`, `scripts/check/sums/tell.test.ts`, `scripts/check/screens.mac.ts`, `scripts/check/pictures.mac.ts`
+- Test: `scripts/check/sums/layout.test.ts`, `scripts/check/sums/tell.test.ts`, `scripts/check/sums/steps.test.ts`, `scripts/check/screens.mac.ts`, `scripts/check/pictures.mac.ts`
 
 **Interfaces:**
 - Consumes: `visit`, `build`, `Finding`.
@@ -350,7 +350,7 @@ export async function screens(before: string, after: string, folder: string): Pr
 
 - [ ] **Step 2: Run them, see them fail, implement `compare`, and see them pass.**
 
-- [ ] **Step 3: Implement `M.seen()`.** Take what can be seen of each run of words: its box, cut down by every ancestor that hides what overflows. A line in `wrong` is one of: the page over 1 px wider than the window; words reaching over 1 px past the window's side; words cut by an ancestor, unless it ends them with "…" or scrolls; words hidden altogether, unless in a box no more than 2 px wide, which is for screen readers; two runs whose seen boxes overlap by over 2 px across and 4 px down, unless one element holds the other.
+- [ ] **Step 3: Implement `M.seen()`.** Take what can be seen of each run of words: its box, cut down by every ancestor that hides what overflows. A line in `wrong` is one of: the page over 1 px wider than the window; words reaching over 1 px past the window's side; words over 2 px past its top or bottom that nothing scrolls to; words cut by an ancestor, unless it ends them with "…" or scrolls; words hidden altogether, unless in a box no more than 2 px wide, which is for screen readers; two runs whose seen boxes overlap by over 2 px across and 4 px down, unless one element holds the other.
 
 - [ ] **Step 4: Make `layouts.json`** by running the kept `scenes.ts` and `more.ts` on this version, keeping `first`, `one`, `long`, `two`, `outdoor`, `typed` and `wide`.
 
@@ -360,10 +360,11 @@ export async function screens(before: string, after: string, folder: string): Pr
 | --- | --- | --- |
 | Set | every layout | As it opens. With `two` and `outdoor`, also pick each thing in the gear list in turn with all its settings open, as `still.mjs` does, and open the two lists behind the gear buttons, as `pops.mjs` does |
 | Location | every layout | Wait for its map, as `OPEN` in `maprun.mjs` does |
+| The Set-ups menu | `two`, `outdoor` | Press `.setups-btn` in the top bar. `outdoor` has a saved set, so that its row is seen |
 | The shot card | `two`, `outdoor` | Press "Shot card", and wait for the picture in `.card-sheet`. It says "No picture preview" where the photo goes |
 | The 3D place | `two`, `outdoor` | From Location, press "3D", and wait until its words have been still for 0.7 seconds |
 
-  Anything in `wrong` is a fault, and so is a view that the new version doesn't open. One that only the old version doesn't open is "not checked", and so are Location and the 3D place when a map address gave no answer. Any other change in the parts is one "look" for each view, naming up to ten of them. Compare the picture of every view as well, taken in a window with room for all of it: more than 10 pixels off by over 16, or more than one in a thousand off at all, is a "look". What passed says which views it opened and at which widths. Save pictures of `two`, before beside after, for each view and width.
+  Anything in `wrong` is a fault, and so is a view that only the new version doesn't open, or that never finishes any more. One that the old version doesn't open is "not checked", whether or not the new one does, and so are Location and the 3D place when a map address gave no answer. What is wrong in a view with nothing to compare it with is a "look". Any other change in the parts is one "look" for each view, naming up to ten of them. Compare the picture of every view as well, taken in a window with room for all of it: more than 10 pixels off by over 16, or more than one in a thousand off at all, is a "look". Where the parts have changed too, compare the big drawings by themselves: the plan, the map, the 3D place and the card's picture. `two` at phone width comes first, then one view of each other kind, so that a version that hangs is named in a minute or two. What passed says which views it opened and at which widths. Save pictures of `two`, before beside after, for each view and width.
 
 - [ ] **Step 6: Try it.** `npm run check -- screens --before HEAD --after <the label commit>` finds `.gear-read` off the window at 390 px. The `harmless` commit gives no fault and no look. Expect a minute or two for both engines together.
 

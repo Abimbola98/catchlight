@@ -2,7 +2,8 @@
 
 import type { Engine } from './report.ts'
 
-export interface Part { path: string; box: [x: number, y: number, w: number, h: number]; words: string }
+type Box = [x: number, y: number, w: number, h: number]
+export interface Part { path: string; box: Box; words: string }
 export interface Seen { parts: Part[]; wrong: string[] } // wrong: a line each, 'off the window | li>button.gear-row>span.gear-read | 1/4 +0.3'
 export interface Changes { wrong: string[]; gone: string[]; added: string[]; reworded: string[]; resized: string[]; shifted: number }
 
@@ -63,10 +64,32 @@ export function pairUp(before: string[], after: string[]): [number | null, numbe
   return [...same, ...gone.map(({ at }): [number, null] => [at, null]), ...added.map(({ at }): [null, number] => [null, at])].sort((x, y) => (x[0] ?? x[1])! - (y[0] ?? y[1])!)
 }
 
-/** Faults that were there before, also with their words as they are now. Two labels that already met are no news when one has another reading. */
-function known(wrong: string[], reworded: [Part, Part][]) {
-  const now = (fault: string) => [fault, ...reworded.filter(([was]) => fault.includes(was.path) && fault.includes(was.words)).map(([was, is]) => fault.replace(was.words, () => is.words))]
-  return new Set(wrong.flatMap(now).flatMap(now)) // twice, as there can be two labels in one
+/** A line of `wrong`, taken to pieces. Words that lie over others are two sets of words: 'over each other | li>b / li>i | “2 m” over “f/8”'. */
+export function apart(line: string) {
+  const [kind, path] = line.split(' | '), words = line.slice(kind.length + path.length + 6) // words may hold that mark themselves
+  const paths = path.split(' / ')
+  return { line, kind, path, words, paths, each: paths.length > 1 ? words.slice(1, -1).split('” over “') : [words] }
+}
+type Fault = ReturnType<typeof apart>
+
+/** Faults that weren't there before. One of before excuses one of now: the same kind, with the same whole words in either order. */
+function fresh(before: string[], after: string[], reworded: [Part, Part][]): string[] {
+  const old = before.map(apart)
+  /** All that each of its words may say by now. Two labels that already met are no news when one has another reading. */
+  const since = ({ each, paths }: Fault) => each.map((words, i) => [words, ...reworded.filter(([was]) => was.words === words && was.path === paths[i]).map(([, is]) => is.words)])
+  const says = (may: string[][], { each }: Fault) => may.length === each.length && [each, [...each].reverse()].some((words) => words.every((one, i) => may[i].includes(one)))
+  // The likeliest first, or one of several with the same words could be taken for another
+  const ways: ((was: Fault, is: Fault) => boolean)[] = [
+    (was, is) => was.line === is.line,
+    (was, is) => was.kind === is.kind && says(was.each.map((words) => [words]), is),
+    (was, is) => was.kind === is.kind && says(since(was), is),
+  ]
+  const left = ways.reduce((all, same) => all.filter((is) => {
+    const i = old.findIndex((was) => same(was, is))
+    if (i >= 0) old.splice(i, 1)
+    return i < 0
+  }), after.map(apart))
+  return left.map(({ line }) => line)
 }
 
 export function compare(before: Seen, after: Seen): Changes {
@@ -76,9 +99,8 @@ export function compare(before: Seen, after: Seen): Changes {
   // In the same place, but with other words. After that, the same words in another place.
   const reworded = parts(match(gone, added, (old, now) => old.gap === now.gap && a[old.at].path === b[now.at].path && !!a[old.at].words))
   const same = parts([...pairs, ...match(gone, added, (old, now) => key(a[old.at]) === key(b[now.at]))])
-  const old = known(before.wrong, reworded)
   return {
-    wrong: after.wrong.filter((fault) => !old.has(fault)),
+    wrong: fresh(before.wrong, after.wrong, reworded),
     gone: gone.map(({ at }) => line(a[at])),
     added: added.map(({ at }) => line(b[at])),
     reworded: reworded.map(([was, is]) => `${was.words} → ${is.words}`),
@@ -90,6 +112,7 @@ export function compare(before: Seen, after: Seen): Changes {
 const NONE: Changes = { wrong: [], gone: [], added: [], reworded: [], resized: [], shifted: 0 }
 export const changed = ({ shifted, ...lines }: Changes) => shifted > 0 || Object.values(lines).some((all) => all.length > 0)
 
+const CLEARLY = 16 // of 255
 /**
  * Whether two pictures of the same size differ by more than chance, as bytes with so many for each pixel. The same page
  * drawn twice in Chrome has had up to 120 pixels in a million that were off, by 7 at most.
@@ -100,9 +123,70 @@ export function differs(a: Uint8Array, b: Uint8Array, each: number): boolean {
     let by = 0
     for (let k = i; k < i + each; k++) by = Math.max(by, Math.abs(a[k] - b[k]))
     if (by > 0) some++
-    if (by > 16) clearly++
+    if (by > CLEARLY) clearly++
   }
   return clearly > 10 || some > a.length / each / 1000
+}
+
+export interface Picture { w: number; h: number; each: number; pixels: Uint8Array } // each: how many bytes a pixel has. Red, green and blue come first.
+export interface Drawing { path: string; was: Box; is: Box }
+
+const BIG = 100
+/** The big drawings that both have in the same size: the plan, the map, the 3D place, the picture on the card. */
+export function drawings(before: Seen, after: Seen): Drawing[] {
+  const [a, b] = [before, after].map(({ parts }) => parts.filter(({ path, box }) => /^(canvas|img|svg)\b/.test(path.split('>').at(-1)!) && box[2] >= BIG && box[3] >= BIG))
+  return pairUp(a.map(({ path }) => path), b.map(({ path }) => path)).flatMap(([i, j]) => (i === null || j === null || off(a[i], b[j], [2, 3]) ? [] : [{ path: b[j].path, was: a[i].box, is: b[j].box }]))
+}
+
+/** Cuts the same drawing out of two pictures, as far as both of them show it: whole pixels, of red, green and blue alone. */
+function cutOut(pictures: Picture[], boxes: Box[]): Picture[] {
+  const at = boxes.map(([x, y, w, h], n) => {
+    const [left, top] = [Math.round(x), Math.round(y)]
+    return { left, top, right: Math.min(Math.round(x + w), pictures[n].w) - left, bottom: Math.min(Math.round(y + h), pictures[n].h) - top }
+  })
+  const x = Math.max(0, ...at.map(({ left }) => -left)), y = Math.max(0, ...at.map(({ top }) => -top))
+  const w = Math.max(0, Math.min(...at.map(({ right }) => right)) - x), h = Math.max(0, Math.min(...at.map(({ bottom }) => bottom)) - y)
+  return pictures.map(({ w: wide, each, pixels: from }, n) => {
+    const pixels = new Uint8Array(w * h * 3)
+    for (let row = 0, to = 0; row < h; row++) {
+      let i = ((at[n].top + y + row) * wide + at[n].left + x) * each
+      for (let k = 0; k < w; k++, i += each) for (let c = 0; c < 3; c++) pixels[to++] = from[i + c]
+    }
+    return { w, h, each: 3, pixels }
+  })
+}
+
+const FEW = 1 / 200
+/** Whether more than a few pixels of `a` are clearly unlike everything in `b` that is within a pixel of their place. */
+function strays({ w, h, pixels: a }: Picture, { pixels: b }: Picture): boolean {
+  const alone = (x: number, y: number, c: number) => {
+    const own = a[(y * w + x) * 3 + c]
+    if (Math.abs(own - b[(y * w + x) * 3 + c]) <= CLEARLY) return false
+    let low = 255, high = 0
+    for (let j = Math.max(0, y - 1); j <= Math.min(h - 1, y + 1); j++) {
+      for (let i = Math.max(0, x - 1); i <= Math.min(w - 1, x + 1); i++) {
+        const near = b[(j * w + i) * 3 + c]
+        low = Math.min(low, near)
+        high = Math.max(high, near)
+      }
+    }
+    return own < low - CLEARLY || own > high + CLEARLY
+  }
+  let some = 0
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((alone(x, y, 0) || alone(x, y, 1) || alone(x, y, 2)) && ++some > w * h * FEW) return true
+  return false
+}
+
+/**
+ * Whether the second picture has another drawing there. One that stands part of a pixel off, or is part of a pixel smaller, is drawn afresh: its
+ * lines come out up to a pixel away, and thin ones paler. For that alone, the same map has had 1,977 pixels clearly off, where 10 are allowed. So there
+ * it has to be more than a few that are off both ways: in the same plan, one pixel lower, they were 1 in 700.
+ */
+export function redrawn(before: Picture, after: Picture, { was, is }: Drawing): boolean {
+  const [a, b] = cutOut([before, after], [was, is])
+  const same = (n: number, m: number) => Math.abs(n - m) < 0.005
+  const exactly = [0, 1].every((i) => same(was[i] - is[i], Math.round(was[i] - is[i]))) && [2, 3].every((i) => same(was[i], is[i]))
+  return exactly ? differs(a.pixels, b.pixels, 3) : strays(a, b) && strays(b, a)
 }
 
 export const WIDTHS = ['phone', 'tablet', 'desktop'] as const
@@ -112,6 +196,7 @@ export const SCREENS = {
   set: 'Set as it opens',
   settings: 'the settings of everything in the gear list',
   lists: 'the lists behind the gear buttons',
+  menu: 'the Set-ups menu',
   location: 'Location',
   card: 'the shot card',
   place: 'the 3D place',
@@ -122,43 +207,58 @@ export const called = (view: View) => `${view.name} at ${view.width} width, ${vi
 export const kinds = Object.keys(SCREENS) as View['of'][]
 export const inTurn = (a: View, b: View) => kinds.indexOf(a.of) - kinds.indexOf(b.of) || WIDTHS.indexOf(a.width) - WIDTHS.indexOf(b.width)
 
-/** What a view showed: in the usual window, and in one as tall as its picture. Or why it showed nothing that can be judged. */
-export type Got = { seen: Seen; tall: Seen; outgrown?: boolean } | { trouble: string; kind: 'shut' | 'restless' | 'unsteady' | 'map' | 'untried' | 'lost' }
+export type Side = 'before' | 'after'
+/** Why a view showed nothing that can be judged: it didn't open, was still at work, or still moved. `by` is the version that kept both from being looked at. */
+interface None { trouble: string; kind: 'shut' | 'busy' | 'restless' | 'unsteady' | 'map' | 'untried' | 'lost'; by?: Side }
+/** What a view showed: in the usual window, and in one as tall as its picture. */
+export type Got = { seen: Seen; tall: Seen; outgrown?: boolean } | None
 
-export const MISSED = {
-  shut: 'doesn’t open any more',
-  'shut both': 'doesn’t open, and didn’t before this job either',
-  'shut now': 'doesn’t open',
-  gone: 'isn’t there any more',
-  new: 'is new, so there was nothing to compare it with',
-  old: 'couldn’t be compared, as only the new version opens it',
-  untried: 'wasn’t tried, as one before it couldn’t be looked at',
-  lost: 'couldn’t be found',
-  restless: 'never came to rest, so it wasn’t looked at',
-  unsteady: 'couldn’t be looked at in the same way twice',
-  map: 'wasn’t checked, because a map service gave no answer. Trying again may be enough',
-  outgrown: 'is taller than its picture, so only its parts were compared',
+/** Why a view couldn't be compared, or only in part. `by` is the version that is the reason, where it is only one. */
+export interface Miss {
+  verdict: 'fault' | 'not checked'
+  kind: None['kind'] | 'shut both' | 'shut new' | 'shut now' | 'endless' | 'gone' | 'new' | 'old' | 'outgrown' | 'unread'
+  words: string
+  by?: Side
 }
-export interface Miss { verdict: 'fault' | 'not checked'; kind: keyof typeof MISSED; words: string }
 /** What came of a view in one browser. */
-export interface Result { view: View; engine: Engine; changes: Changes; alike: boolean; taller?: boolean; outgrown?: boolean; miss?: Miss }
+export interface Result {
+  view: View
+  engine: Engine
+  changes: Changes
+  alike: boolean
+  drawn?: string[] // the big drawings that are others now, by where they stand
+  taller?: boolean
+  outgrown?: boolean
+  unread?: string // why its pictures couldn't be compared
+  miss?: Miss
+  again?: Partial<Record<Side, string>> // what the first try said, where it took a second
+}
 type Judged = Pick<Result, 'changes' | 'taller' | 'outgrown' | 'miss'>
 
 /** Sets the new version's view beside the old one's. None is for a version that has no such thing. */
 export function judge(before: Got | null, after: Got | null): Judged {
-  const miss = (kind: Miss['kind'], words = '', verdict: Miss['verdict'] = 'not checked'): Judged => ({ changes: NONE, miss: { verdict, kind, words } })
+  const [was, is] = [before, after].map((got) => (got && 'kind' in got ? got : null))
+  // It may have been wrong before as well, but nobody can tell
+  const wrong = after && 'seen' in after ? after.seen.wrong : []
+  const miss = (kind: Miss['kind'], words = '', by?: Side, verdict: Miss['verdict'] = 'not checked'): Judged => ({ changes: { ...NONE, wrong }, miss: { verdict, kind, words, ...(by && { by }) } })
   // First of all, as without the map nobody can tell why it didn't open
-  if ([before, after].some((got) => got && 'kind' in got && got.kind === 'map')) return miss('map')
-  if (!after) return miss('gone', '', 'fault')
-  const was = before && 'kind' in before ? before.kind : null
-  if ('kind' in after) {
-    if (after.kind !== 'shut') return miss(after.kind, after.trouble)
-    return miss(was === 'shut' ? 'shut both' : !before || was === 'untried' ? 'shut now' : 'shut', after.trouble, 'fault')
+  const without = [was, is].filter((got) => got?.kind === 'map')
+  if (without.length) return miss('map', [...new Set(without.flatMap((got) => got!.trouble.split(' ')))].join(' '), without.length > 1 ? undefined : was === without[0] ? 'before' : 'after')
+  if (!after) return miss('gone', '', undefined, 'fault')
+  if (is?.kind === 'shut') {
+    if (!before) return miss('shut new', is.trouble, undefined, 'fault')
+    if (was?.kind === 'shut') return miss('shut both', is.trouble)
+    if (was?.kind === 'untried' || was?.kind === 'lost') return miss('shut now', is.trouble)
+    return miss('shut', is.trouble, undefined, 'fault')
   }
-  if (!before) return { ...miss('new'), changes: { ...NONE, wrong: after.seen.wrong } }
-  if ('kind' in before) return miss(before.kind === 'shut' ? 'old' : before.kind, before.trouble)
-  const usual = compare(before.seen, after.seen), taller = !changed(usual)
+  // It had finished before. What only still moves may do so on purpose.
+  if (is?.kind === 'busy' && before && !was) return miss('endless', is.trouble, undefined, 'fault')
+  if (is) return miss(is.kind, is.trouble, was?.kind === is.kind ? is.by : 'after')
+  if (!before) return miss('new')
+  if (was) return was.kind === 'shut' ? miss('old', was.trouble) : miss(was.kind, was.trouble, 'before')
+  const [a, b] = [before, after] as Exclude<Got, None>[]
+  const usual = compare(a.seen, b.seen), taller = !changed(usual)
   // Faults are for windows that people have
-  const changes = taller ? { ...compare(before.tall, after.tall), wrong: [] } : usual
-  return { changes, taller: taller && changed(changes), outgrown: before.outgrown || after.outgrown }
+  const changes = taller ? { ...compare(a.tall, b.tall), wrong: [] } : usual
+  return { changes, taller: taller && changed(changes), outgrown: a.outgrown || b.outgrown }
 }
