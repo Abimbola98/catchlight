@@ -77,7 +77,7 @@ The photo and the readings today, in stops, at 120 passes in Chrome (camera righ
 | `photo.ts`, `turn.ts`, `sets.json`, `drawing/` | The standard sets, the drawing page, and taking turns at the graphics chip |
 | `speed.ts`, `ipad.ts`, `today.json` | Time and size, the simulated iPad, and the figures as they stand |
 | `faults.ts` | Plants the six faults and one harmless change |
-| `sums/` | Everything with no Node and no browser in it: `needed`, `report`, `rules`, `site` (what a version's own `vercel.json` says), `layout`, `compare`, `speed`. Tested by `npm test`, type-checked by `npm run build` |
+| `sums/` | Everything with no Node and no browser in it: `needed`, `report`, `rules`, `site` (what a version's own `vercel.json` says), `layout`, `tell` (what came of the screens, in words), `compare`, `speed`. Tested by `npm test`, type-checked by `npm run build` |
 
 Tests that need this Mac are named `*.mac.ts` and run with `CHECK_MAC=1 npx vitest run scripts/check --no-file-parallelism`.
 
@@ -326,9 +326,9 @@ export async function serve(folder: string, posted?: (body: unknown) => void): P
 ### Task 5: Every screen at phone, tablet and desktop width
 
 **Files:**
-- Create: `scripts/check/screens.ts`, `scripts/check/layouts.json`, `scripts/check/pictures.ts`, `scripts/check/sums/layout.ts`
+- Create: `scripts/check/screens.ts`, `scripts/check/layouts.json`, `scripts/check/pictures.ts`, `scripts/check/sums/layout.ts`, `scripts/check/sums/tell.ts`
 - Modify: `scripts/check/inPage.js`, `scripts/check/run.ts`, and `scripts/check/browsers.ts` and `scripts/check/safari.swift`, which had never had this many pages open
-- Test: `scripts/check/sums/layout.test.ts`, `scripts/check/screens.mac.ts`, `scripts/check/pictures.mac.ts`
+- Test: `scripts/check/sums/layout.test.ts`, `scripts/check/sums/tell.test.ts`, `scripts/check/screens.mac.ts`, `scripts/check/pictures.mac.ts`
 
 **Interfaces:**
 - Consumes: `visit`, `build`, `Finding`.
