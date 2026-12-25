@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { additions, addresses, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
+import { additions, addresses, blocked, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
 
 const now = (path: string, after: string, before = ''): Changed => ({ path, before, after }), shape = 'AIza' + 'x'.repeat(35)
 
@@ -283,3 +283,24 @@ it.each([['…', 14], ['{}', 14], ['$a', 14], ['**/$a', 12]])('doesn’t take fo
   const path = `src/${blank.repeat(times)}/gone.ts`
   expect(beside(path)).toEqual([path])
 }, 5000)
+
+// Its own policy is what the live site sends, and a browser goes by nothing else
+const allowing = (...hosts: string[]) => JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: `default-src 'self'; connect-src 'self' ${hosts.map((host) => `https://${host}`).join(' ')}` }] }] })
+
+it('finds an address that the site has stopped allowing while the code still has it', () => {
+  const uses = (path: string, ...hosts: string[]) => ({ path, text: hosts.map((host) => `fetch('https://${host}/x')`).join('\n') })
+  const code = [uses('src/a.ts', 'maps.org'), uses('src/b.ts', 'tiles.org', 'maps.org'), uses('src/c.ts', 'tiles.org', 'tiles.org'), uses('src/d.ts', 'tiles.org', 'never.org', 'sun.org')]
+  expect(blocked(code, allowing('maps.org', 'tiles.org', 'sun.org'), allowing()).map((f) => [f.check, f.verdict, f.says])).toEqual([
+    ['rules', 'fault', 'vercel.json no longer allows maps.org, which src/a.ts and 1 more file still have, so the live site would block it.'],
+    ['rules', 'fault', 'vercel.json no longer allows tiles.org, which src/b.ts and 2 more files still have, so the live site would block it.'],
+    ['rules', 'fault', 'vercel.json no longer allows sun.org, which src/d.ts still has, so the live site would block it.'],
+  ])
+  // Still let through, by its own name or by another
+  expect(blocked(code, allowing('maps.org', 'tiles.org', 'sun.org'), allowing('*')).concat(blocked(code, allowing('maps.org'), allowing('maps.org')))).toEqual([])
+})
+
+it('says nothing of an address that has gone from the code as well, or that is only a source in a comment', () => {
+  const code = ['', '// From https://maps.org', '/* https://maps.org */', 'the maps.org map', 'https://tiles.maps.org'].map((text, n) => ({ path: `src/${n}.ts`, text }))
+  expect(blocked(code, allowing('maps.org'), allowing())).toEqual([])
+  expect(blocked([{ path: 'src/a.ts', text: "'https://maps.org'" }], allowing('maps.org'), '')).toEqual([])
+})

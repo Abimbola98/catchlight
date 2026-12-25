@@ -1,6 +1,7 @@
 /** The working rules that a computer can check, and whether the guides still name things that are there. */
 
 import type { Finding } from './report.ts'
+import { lets, literal } from './site.ts'
 
 export interface Changed { path: string; before: string; after: string } // '' where a version hasn't got it
 export interface Added { commit: string; path: string; lines: string[] } // what one commit added to one file
@@ -95,7 +96,6 @@ const OUTSIDE = (host: string) => !/(^|\.)w3\.org$|^127\./.test(host)
 // In the page's own markup a `{` stands before it.
 const uncommented = (text: string) => text.replace(/(?<=^|\s)\/\/.*|(?<=^|[\s{])\/\*[\s\S]*?\*\//gm, '')
 const hosts = (text: string) => new Set([...uncommented(text).matchAll(/\b(?:https?|wss?):\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)].map((m) => m[1].toLowerCase()).filter(OUTSIDE))
-const literal = (words: string) => words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // The whole address, not the end of a longer one or the start of one
 const listed = (host: string, text: string) => new RegExp(`(^|[^\\w.-])${literal(host)}(?![\\w-]|\\.\\w)`, 'i').test(text)
 
@@ -117,6 +117,16 @@ export function addresses(files: Changed[], vercel: string, readme: string, old 
   return files
     .filter(({ path }) => shipped(path))
     .flatMap(({ path, after }) => [...hosts(after)].filter((host) => !had.has(host)).flatMap((host) => address(path, host, vercel, readme)))
+}
+
+/** Addresses that the old version's site let a page ask and the new one's doesn't, though the code it is made of still has them. */
+export function blocked(code: { path: string; text: string }[], before: string, after: string): Finding[] {
+  const could = lets(before), can = lets(after), still = new Map<string, string[]>()
+  for (const { path, text } of code) for (const host of hosts(text)) if (could(host) && !can(host)) still.set(host, [...(still.get(host) ?? []), path])
+  return [...still].map(([host, [first, ...more]]) => {
+    const have = more.length ? ` and ${more.length} more ${more.length === 1 ? 'file' : 'files'} still have` : ' still has'
+    return rule('fault', `vercel.json no longer allows ${host}, which ${first}${have}, so the live site would block it.`)
+  })
 }
 
 /** Every file and folder, under each way of writing its end: `a/b.ts` is also `b.ts`, `a/b`, `b` and `a`. */

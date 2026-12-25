@@ -13,7 +13,7 @@ import { HOME, ROOT, made, run, start, stop, temporary, why } from './versions.t
 export type { Engine }
 export interface Step { w: number; h: number; code: string; shot?: string } // code runs in the page and returns something JSON can hold; shot is a picture to write
 export interface Visit { folder: string; kept?: unknown; before?: string; steps: Step[] } // kept: what the app finds under `catchlight:1`
-export type Answer = { ok: unknown[]; noMap: string[] } | { failed: string } // noMap: outside addresses that gave no answer
+export type Answer = { ok: unknown[]; noMap: string[] } | { failed: string } // noMap: outside addresses that a step had to do without
 
 const file = (name: string) => fileURLToPath(new URL(name, import.meta.url))
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -44,7 +44,7 @@ async function within<T>(seconds: number, words: string, work: (wind: () => void
 
 interface Line {
   ask(method: string, more?: object): Promise<any>
-  ears: Map<string, (message: { method: string }) => void> // for what comes unasked, by Chrome's name for the page
+  ears: Map<string, (message: { method: string; params: any }) => void> // for what comes unasked, by Chrome's name for the page
   said(): string
   over(): boolean
   stop(): void
@@ -130,7 +130,7 @@ async function started(name: string, command: string, args: string[], hello: str
 }
 
 function chromePage(browser: Line): Page {
-  let context = '', session = '', end = (_: Lost) => {}
+  let context = '', session = '', end = (_: Lost) => {}, leave = () => {}
   const over = new Promise<never>((_, no) => { end = no })
   over.catch(() => {}) // it may end while nobody is asking it anything
   const ask = (method: string, params = {}) => Promise.race([browser.ask(method, { params, ...(session && { sessionId: session }) }), over])
@@ -143,9 +143,11 @@ function chromePage(browser: Line): Page {
       await ask('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: context })
       const { targetId } = await ask('Target.createTarget', { url: 'about:blank', browserContextId: context, width, height })
       session = (await ask('Target.attachToTarget', { targetId, flatten: true })).sessionId
-      browser.ears.set(session, ({ method }) => {
+      browser.ears.set(session, ({ method, params }) => {
         // Whatever was being run in it will never answer
         if (method === 'Inspector.targetCrashed') end(new Lost('the page crashed'))
+        // Nor may a picture of it, once another page has taken its place
+        if (method === 'Page.frameNavigated' && !params.frame.parentId) leave()
         // Nor would anything until somebody pressed a button. Safari's engine takes it for a no by itself.
         if (method === 'Page.javascriptDialogOpening') ask('Page.handleJavaScriptDialog', { accept: false }).catch(() => {})
       })
@@ -161,7 +163,10 @@ function chromePage(browser: Line): Page {
         throw e
       }
     },
-    picture: async () => (await ask('Page.captureScreenshot', { format: 'png' })).data,
+    picture: () => new Promise((yes, no) => {
+      leave = () => yes(null)
+      ask('Page.captureScreenshot', { format: 'png' }).then(({ data }) => yes(data), no)
+    }),
     async close() {
       end(new Lost('the page was closed'))
       browser.ears.delete(session)
@@ -184,8 +189,8 @@ async function compiled(): Promise<string> {
   const source = file('safari.swift'), about = file('safari.plist')
   const at = join(HOME, `safari-${createHash('sha256').update(readFileSync(source)).update(readFileSync(about)).digest('hex').slice(0, 12)}`)
   await made(at, async (part) => {
-    const inside = ['-sectcreate', '__TEXT', '__info_plist', about].flatMap((word) => ['-Xlinker', word])
-    const { ok, out } = await run('swiftc', ['-O', '-swift-version', '5', source, '-o', join(part, 'catchlight-check'), ...inside], { cwd: part, limit: 300 })
+    const withPlist = ['-sectcreate', '__TEXT', '__info_plist', about].flatMap((word) => ['-Xlinker', word])
+    const { ok, out } = await run('swiftc', ['-O', '-swift-version', '5', source, '-o', join(part, 'catchlight-check'), ...withPlist], { cwd: part, limit: 300 })
     if (!ok) throw new Error(`Safari’s engine didn’t compile: ${why(out)}`)
   })
   return join(at, 'catchlight-check')
@@ -205,7 +210,8 @@ function safariPage(browser: Line): Page {
 }
 
 async function safari(folder: string, limit: number): Promise<Browser> {
-  const browser = await started('Safari’s engine', await compiled(), [String(limit), folder], 'hello')
+  // Or a page would be narrower on a day when a mouse is plugged in
+  const browser = await started('Safari’s engine', await compiled(), [String(limit), folder, '-AppleShowScrollBars', 'WhenScrolling'], 'hello')
   return { ...browser, page: () => safariPage(browser), slack: SLACK }
 }
 
@@ -248,10 +254,12 @@ async function one(browser: Browser, v: Visit, limit: number, drawing: boolean):
       const trouble = await page.open(web.at, ahead(v, drawing), v.steps[0].w, v.steps[0].h)
       if (trouble) throw new Error(`The page didn’t open: ${trouble}`)
       await loaded(page, web.at)
-      const ok: unknown[] = []
+      const ok: unknown[] = [], without = new Set<string>()
+      const note = () => web.noMap().forEach((url) => without.add(url))
       for (const step of v.steps) {
         await page.size(step.w, step.h)
         const said = await page.run(inside(step))
+        note() // an answer that comes later is too late for this step
         if (said === null) return LEFT
         const answer = JSON.parse(said)
         if (!Array.isArray(answer)) return { failed: answer.threw }
@@ -260,10 +268,11 @@ async function one(browser: Browser, v: Visit, limit: number, drawing: boolean):
         await loaded(page, web.at)
         if (!step.shot) continue
         const picture = await page.picture()
+        note()
         if (picture === null) return LEFT
         writeFileSync(step.shot, picture, 'base64')
       }
-      return { ok, noMap: web.noMap() }
+      return { ok, noMap: [...without] }
     })
   } finally {
     // A browser that can't even do that is stuck itself

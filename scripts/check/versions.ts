@@ -230,12 +230,13 @@ export async function build(v: Version): Promise<string> {
   return to
 }
 
-/** Deletes what hasn't been used for 14 days: copies, builds, reports, packages, and anything left half made. */
+/** Deletes what hasn't been used for 14 days: copies, builds, reports, packages, the programs for Safari's engine, and anything left half made. */
 export function tidy() {
-  for (const kind of ['copies', 'built', 'reports', 'packages', 'scratch']) {
-    const folder = join(HOME, kind)
+  for (const folder of [HOME, ...['copies', 'built', 'reports', 'packages', 'scratch'].map((kind) => join(HOME, kind))]) {
     if (!existsSync(folder)) continue
     for (const name of readdirSync(folder)) {
+      // The programs stand in `HOME` itself, beside what the map services said, which is kept for good
+      if (folder === HOME && !name.includes('safari-')) continue
       try {
         if (Date.now() - statSync(join(folder, name)).mtimeMs <= UNUSED) continue
         // Out of the way in one step first, so that a check cut short here can't leave half of it under its name

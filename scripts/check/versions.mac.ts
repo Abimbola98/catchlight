@@ -70,6 +70,20 @@ describe('two versions', () => {
     tidy()
     expect([existsSync(old), existsSync(used), readdirSync(join(HOME, 'packages'))]).toEqual([false, true, []])
   })
+  it('forgets the older programs for Safari’s engine too, but nothing that a map service said', () => {
+    const then = new Date(Date.now() - 15 * 24 * 3600 * 1000)
+    const put = (name: string, at?: Date) => {
+      mkdirSync(join(HOME, name), { recursive: true })
+      writeFileSync(join(HOME, name, 'a'), '')
+      if (at) for (const path of [join(HOME, name, 'a'), join(HOME, name)]) utimesSync(path, at, at)
+    }
+    for (const name of ['safari-0ld', '.safari-0ld-x1', 'map']) put(name, then)
+    for (const name of ['safari-new', '.safari-new-x2']) put(name)
+    tidy()
+    expect(readdirSync(HOME).filter((name) => /safari|map|going/.test(name)).sort()).toEqual(['.safari-new-x2', 'map', 'safari-new'])
+    expect(readdirSync(join(HOME, 'map'))).toEqual(['a'])
+    for (const name of ['.safari-new-x2', 'map', 'safari-new']) rmSync(join(HOME, name), { recursive: true })
+  })
 })
 
 // The project's own packages, installed as the tool installs them, and Vite itself

@@ -219,7 +219,7 @@ describe('the command, in a made-up project', () => {
     expect(report).toContain('- This job changes syncing between devices, which no check here tries.')
     expect(report).toContain('- The screens: Not run this time')
     expect(report).toContain('- The names in the guides: CLAUDE.md isn’t there, so its names weren’t checked')
-    expect(report).toContain('## Passed\n\nThe tests pass. The app builds. No keys or photos, and no new outside address written out in the code that isn’t listed.')
+    expect(report).toContain('## Passed\n\nThe tests pass. The app builds. No keys or photos, no new outside address written out in the code that isn’t listed, and none that vercel.json no longer allows.')
     expect(report).toContain('Not needed for this change: the photo, how long the photo takes, the simulated iPad.')
     expect(JSON.parse(readFileSync(join(at, 'findings.json'), 'utf8')).length).toBeGreaterThan(2)
   }, 60_000)
@@ -263,6 +263,21 @@ describe('the command, in a made-up project', () => {
     expect(out).toContain('CLAUDE.md names src/vanished.ts, which isn’t in the app.')
     expect(out).toMatch(/^# 5 faults found/m)
     expect(out).not.toContain(shape)
+  }, 60_000)
+  // The file that uses it hasn't changed
+  it('names an address that the site has stopped allowing, and says so when it can’t tell', async () => {
+    const site = (asks: string, more = {}) => JSON.stringify({ headers: [{ source: '/(.*)', ...more, headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${asks}` }] }] })
+    git('checkout', '-qb', 'site')
+    const base = commit({ 'vercel.json': site('https://tiles.example.org'), 'src/map.ts': "fetch('https://tiles.example.org')" })
+    const after = commit({ 'vercel.json': site('') })
+    const unclear = commit({ 'vercel.json': site('', { has: [{ type: 'host', value: 'example.org' }] }), 'docs/me.jpg': 'a photo' })
+    git('checkout', '-q', 'main')
+
+    const [stopped, partly] = await Promise.all([after, unclear].map((to) => command('rules', '--before', base, '--after', to)))
+    expect([stopped.code, stopped.out]).toEqual([1, expect.stringContaining('- The working rules: vercel.json no longer allows tiles.example.org, which src/map.ts still has, so the live site would block it.\n')])
+    // The rest of the rules are still looked at
+    expect(partly.out).toContain('- The working rules: docs/me.jpg is a photo')
+    expect(partly.out).toContain('## Not checked\n\n- The working rules: vercel.json gives the headers for /(.*) to some visits only')
   }, 60_000)
   // Settings that change how git prints its log
   it('finds what came and went however git is set up, also in a commit’s message', async () => {

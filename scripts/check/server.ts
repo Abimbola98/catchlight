@@ -1,11 +1,12 @@
 /** A version's folder as a website on this Mac, and what the map services say to a page in it. */
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join, resolve, sep } from 'node:path'
 import { json } from 'node:stream/consumers'
+import { headersFor } from './sums/site.ts'
 import { HOME } from './versions.ts'
 
 // The only addresses outside this Mac that a check may ask. Pages are sent to the check's own server for them, under `OUTSIDE`.
@@ -21,8 +22,13 @@ const MAP = 20 // seconds for a map service to answer
 interface Said { status: number; type: string; body: Buffer }
 
 function keep(path: string, data: string | Buffer) {
-  writeFileSync(`${path}.${process.pid}`, data)
-  renameSync(`${path}.${process.pid}`, path)
+  const part = `${path}.${process.pid}`
+  try {
+    writeFileSync(part, data)
+    renameSync(part, path)
+  } finally {
+    rmSync(part, { force: true })
+  }
 }
 
 function known(path: string): Said | null {
@@ -33,49 +39,45 @@ function known(path: string): Said | null {
   }
 }
 
-async function fromMap(url: string): Promise<Said | null> {
-  const path = join(HOME, 'map', createHash('sha1').update(url).digest('hex'))
-  const before = known(path)
-  if (before) return before
+async function ask(url: string): Promise<Said | null> {
   // A service that sends us on to another address might send us anywhere
   const r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(MAP * 1000) })
   // To the app a 404 says that nothing is there. Anything else that isn't a success says nothing.
   if (!r.ok && r.status !== 404) return null
-  const about = { url, status: r.status, type: r.headers.get('content-type') ?? 'application/octet-stream' }
-  const body = Buffer.from(await r.arrayBuffer())
-  mkdirSync(join(HOME, 'map'), { recursive: true })
-  keep(`${path}.json`, JSON.stringify(about))
-  keep(path, body)
-  return { ...about, body }
+  return { status: r.status, type: r.headers.get('content-type') ?? 'application/octet-stream', body: Buffer.from(await r.arrayBuffer()) }
+}
+
+async function fromMap(url: string): Promise<Said | null> {
+  const path = join(HOME, 'map', createHash('sha1').update(url).digest('hex'))
+  const before = known(path)
+  if (before) return before
+  const said = await ask(url).catch(() => null)
+  if (!said) return null
+  try {
+    mkdirSync(join(HOME, 'map'), { recursive: true })
+    keep(`${path}.json`, JSON.stringify({ url, status: said.status, type: said.type }))
+    keep(path, said.body)
+  } catch (e) {
+    console.error(`Couldn’t keep what ${url} answered: ${(e as Error).message}`) // it will do for now, and the next check asks again
+  }
+  return said
 }
 
 // Each address once while this check runs, whoever wants it and whatever came of it
 const asked = new Map<string, Promise<Said | null>>()
 function outside(url: string) {
-  if (!asked.has(url)) asked.set(url, fromMap(url).catch(() => null))
+  if (!asked.has(url)) asked.set(url, fromMap(url))
   return asked.get(url)!
-}
-
-/** The headers that this version's own `vercel.json` has for a path: those of every block whose `source` fits. */
-function rules(folder: string): (path: string) => Record<string, string> {
-  const at = join(folder, 'vercel.json')
-  const written: { source: string; headers: { key: string; value: string }[] }[] = existsSync(at) ? (JSON.parse(readFileSync(at, 'utf8')).headers ?? []) : []
-  const blocks = written.map(({ source, headers }) => ({
-    // A regular expression already, but for `:name`, one part of the path, which `*` makes any number of them
-    fits: new RegExp(`^${source.replace(/\/:\w+([*+?]?)/g, '(?:/[^/]*)$1')}$`),
-    headers: Object.fromEntries(headers.map(({ key, value }) => [key.toLowerCase(), value])),
-  }))
-  return (path) => Object.assign({}, ...blocks.filter(({ fits }) => fits.test(path)).map(({ headers }) => headers))
 }
 
 export async function site(where: string, posted?: (body: unknown) => void) {
   const folder = resolve(where)
   if (!existsSync(join(folder, 'index.html'))) throw new Error(`There is no page to open in ${folder}`)
-  const headers = rules(folder), noMap = new Set<string>()
+  const rules = join(folder, 'vercel.json'), noMap = new Set<string>()
+  const headers = headersFor(existsSync(rules) ? readFileSync(rules, 'utf8') : '')
   let at = ''
 
   function read(path: string) {
-    if (path.startsWith('/api/') || path === '/sw.js') return null // the store, and the copy for no signal
     try {
       const wanted = join(folder, path === '/' ? 'index.html' : decodeURIComponent(path))
       return wanted.startsWith(folder + sep) ? readFileSync(wanted) : null
@@ -88,6 +90,8 @@ export async function site(where: string, posted?: (body: unknown) => void) {
     const { pathname, search } = new URL(request.url!, 'http://127.0.0.1')
     const send = (status: number, type: string, body: string | Buffer = '') => response.writeHead(status, { ...headers(pathname), 'content-type': type }).end(body)
 
+    // The store, and the copy for no signal: out of reach whatever is sent to them, so ahead of everything else
+    if (pathname.startsWith('/api/') || pathname === '/sw.js') return send(404, 'application/json', '{}')
     if (request.method === 'POST' && posted) {
       posted(await json(request))
       return send(200, 'application/json', '{}')
@@ -108,14 +112,19 @@ export async function site(where: string, posted?: (body: unknown) => void) {
     return body ? send(200, TYPES[extname(pathname)] ?? 'application/octet-stream', body) : send(404, 'application/json', '{}')
   }
 
-  const server = createServer((request, response) => { answer(request, response).catch(() => response.destroy()) })
+  const server = createServer((request, response) => {
+    answer(request, response).catch((e: Error) => {
+      console.error(`The check’s own server couldn’t answer ${request.url}: ${e.message}`)
+      response.destroy()
+    })
+  })
   await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
   at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
-  const stop = () => {
+  const shut = () => {
     server.close()
     server.closeAllConnections()
   }
-  return { at, stop, noMap: () => [...noMap] }
+  return { at, stop: shut, noMap: () => [...noMap] }
 }
 
 /** The folder as a website on this Mac, with its own version's rules. `posted` hears what a page posts. */

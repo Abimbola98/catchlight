@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { additions, addresses, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
+import { additions, addresses, blocked, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -165,6 +165,15 @@ function at(commit: string) {
   return { tracked, has: (path: string) => has.has(path), read: (path: string) => (has.has(path) ? git(ROOT, 'show', `${commit}:${path}`) : '') }
 }
 
+/** Reads the whole of the new version, as a file that still has the address needn't have changed. */
+function noLongerAllowed(old: ReturnType<typeof at>, now: ReturnType<typeof at>): Finding[] {
+  try {
+    return blocked(now.tracked.filter(shipped).map((path) => ({ path, text: now.read(path) })), old.read('vercel.json'), now.read('vercel.json'))
+  } catch (e) {
+    return [{ check: 'rules', verdict: 'not checked', says: oneLine(e) }] // and what the other rules found still stands
+  }
+}
+
 async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
   const old = at(before), now = at(after)
   const changed = files.map((path) => ({ path, before: old.read(path), after: now.read(path) }))
@@ -178,8 +187,9 @@ async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
     // Messages only: asking how to show merges would bring their lines too
     ...inMessages(log('--no-diff-merges', '--format=%x01%h%x00%B')),
     ...addresses(changed, now.read('vercel.json'), now.read('README.md'), old.tracked.filter(shipped).map(old.read)),
+    ...noLongerAllowed(old, now),
   ]
-  return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, and no new outside address written out in the code that isn’t listed' }]
+  return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, no new outside address written out in the code that isn’t listed, and none that vercel.json no longer allows' }]
 }
 
 async function guideNames({ after }: Job): Promise<Finding[]> {

@@ -1,12 +1,13 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { inflateSync } from 'node:zlib'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Engine, Step, Visit } from './browsers.ts'
 
 // Before the module loads: it must never touch the real folder in the owner's Library
@@ -24,6 +25,7 @@ const late = () => new Promise<Response>((r) => setTimeout(() => r(new Response(
 const SAID: Record<string, (how: RequestInit) => Response | Promise<Response>> = {
   'https://tiles.openfreemap.org/styles/made-up': () => Response.json({ tiles: 'https://tiles.openfreemap.org/tile one.pbf', about: 'https://www.openfreemap.org/' }),
   'https://tiles.openfreemap.org/tile one.pbf': () => new Response('a tile'),
+  'https://tiles.openfreemap.org/unkept.pbf': () => new Response('a tile'),
   'https://tiles.mapterhorn.com/7/0/0.webp': () => new Response('', { status: 404 }),
   'https://postpass.geofabrik.de/api/interpreter?data=busy': () => new Response('', { status: 500 }),
   'https://postpass.geofabrik.de/api/interpreter?data=moved': (how) => (how.redirect === 'error' ? Promise.reject(new Error('sent on')) : new Response('from who knows where')),
@@ -65,6 +67,8 @@ function folder(name: string, files: Record<string, string>) {
   return join(temp, name)
 }
 const plain = folder('plain', { 'index.html': '<!doctype html><p>One line</p>' })
+/** The app's own code, for the names that what runs in its pages goes by. */
+const appCode = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8')
 const step = (code: string, more: Partial<Step> = {}): Step => ({ w: 390, h: 800, code, ...more })
 const one = (code: string, more: Partial<Visit> = {}): Visit => ({ folder: plain, steps: [step(code)], ...more })
 
@@ -82,7 +86,11 @@ function pages(engine: Engine): number[] {
 }
 
 /** Those that are working flat out. */
-const busy = (engine: Engine) => pages(engine).filter((pid) => Number(execFileSync('ps', ['-o', '%cpu=', '-p', String(pid)], { encoding: 'utf8' })) > 50)
+function busy(engine: Engine): number[] {
+  // Asked about by itself, one that has gone in the meantime would be an error
+  const shares = new Map(execFileSync('ps', ['-axo', 'pid=,%cpu='], { encoding: 'utf8' }).trim().split('\n').map((line) => line.trim().split(/\s+/).map(Number) as [number, number]))
+  return pages(engine).filter((pid) => (shares.get(pid) ?? 0) > 50)
+}
 
 /** A picture's size, and the colour of its first corner, which is the same however its rows are packed. */
 function picture(file: string) {
@@ -146,6 +154,14 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     expect(await open([one(code)])).toEqual([{ ok: [null], noMap: [url] }])
   })
 
+  it('names an address that one step had to do without, though the next one has it', async () => {
+    const url = `https://postpass.geofabrik.de/api/interpreter?data=between-${engine}`
+    // It answers only once the second step has begun
+    SAID[url] = () => new Promise((r) => { hooks[`${engine}-second`] = () => r(new Response('at last')) })
+    const steps = [`window.said = fetch('${url}').then((r) => r.text()); ${wait(300)} return 'first'`, `${tell('second')} return said`].map((code) => step(code))
+    expect(await open([{ folder: plain, steps }])).toEqual([{ ok: ['first', 'at last'], noMap: [url] }])
+  })
+
   it('hands on what a map service said, to the map’s own worker too', async () => {
     const code = `
       const style = await (await fetch(new Request('https://tiles.openfreemap.org/styles/made-up'))).json()
@@ -159,11 +175,12 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
       one(`${tell('busy')} while (true) {}`),
       one(`${tell('wrong')} throw new Error('too dark')`),
       one(`${tell('left')} location.reload(); ${wait(1500)} return 1`),
-      { folder: plain, steps: [wait(1500), `${wait(1500)} ${tell('well')} return 'well'`].map((code) => step(code)) }, // still going when the first has run out of time
+      // Still going when the first has run out of time, but with plenty to spare in each step, as this Mac may be busy
+      { folder: plain, steps: [...Array(4).fill(wait(600)), `${wait(600)} ${tell('well')} return 'well'`].map((code) => step(code)) },
     ]
     let still: number[] | undefined
     hooks[`${engine}-well`] = () => { still = busy(engine) }
-    expect(await open(visits, { limit: 2 })).toEqual([{ failed: 'no answer in 2 s' }, { failed: 'too dark' }, { failed: 'the page was left before the step had finished' }, { ok: [null, 'well'], noMap: [] }])
+    expect(await open(visits, { limit: 2 })).toEqual([{ failed: 'no answer in 2 s' }, { failed: 'too dark' }, { failed: 'the page was left before the step had finished' }, { ok: [null, null, null, null, 'well'], noMap: [] }])
     expect([...['busy', 'wrong', 'left', 'well'].map(told), still]).toEqual([2, 1, 1, 1, []])
   })
 
@@ -189,10 +206,18 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     expect([tall, wide].map(({ corner }) => corner.indexOf(Math.max(...corner)))).toEqual([0, 1])
   })
 
+  // macOS shows them all the time when a mouse is plugged in, and they take their room from the page
+  it('gives no room to scroll bars, whatever this Mac does with them', async () => {
+    const at = folder('long', { 'index.html': '<!doctype html><body style="margin: 0"><div id="part" style="height: 99px; overflow-y: scroll"><p style="height: 5000px"></div><p style="height: 5000px">' })
+    expect(await open([{ folder: at, steps: [step('return [innerWidth, document.documentElement.clientWidth, part.clientWidth]')] }])).toEqual([{ ok: [[390, 390, 390]], noMap: [] }])
+  })
+
   it('finds what was kept, and after a reload what the page made of it', async () => {
     const look = step(`return localStorage.getItem('catchlight:1')`)
     const change = step(`localStorage.setItem('catchlight:1', 'changed'); location.reload()`, { shot: join(temp, `${engine}-reloaded.png`) })
     expect(await open([{ folder: plain, kept: { units: 'm' }, steps: [look, change, look] }, { folder: plain, steps: [look] }])).toEqual([{ ok: ['{"units":"m"}', null, 'changed'], noMap: [] }, { ok: [null], noMap: [] }])
+    // Where the app looks for it, or every set would open as the one it starts with
+    expect(appCode('state.ts')).toContain("'catchlight:1'")
   })
 
   it('runs `before` ahead of everything else, and says when it is broken', async () => {
@@ -222,7 +247,13 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     const asks = one(`return ['${PHOTO}', 'The map'].map((label) => { const c = document.createElement('canvas'); c.ariaLabel = label; return !!c.getContext('webgl2') })`)
     expect([await open([asks]), await open([asks], { drawing: true })]).toEqual([[{ ok: [[false, true]], noMap: [] }], [{ ok: [[true, true]], noMap: [] }]])
     // The app's own words for it, or every view would draw one
-    expect(readFileSync(new URL('../../src/studio/PhotoView.tsx', import.meta.url), 'utf8')).toContain(`aria-label="${PHOTO}"`)
+    expect(appCode('studio/PhotoView.tsx')).toContain(`aria-label="${PHOTO}"`)
+  })
+
+  it('has one page open at a time when the photo is drawn, however many are allowed', async () => {
+    const visits = Array.from({ length: 3 }, () => one(`${wait(300)} ${tell('drawn')}`, { before: `fetch('http://127.0.0.1:${bell}/${engine}-opened')` }))
+    await open(visits, { drawing: true, together: 4 })
+    expect(heard.filter((word) => [`${engine}-opened`, `${engine}-drawn`].includes(word))).toEqual(Array(3).fill([`${engine}-opened`, `${engine}-drawn`]).flat())
   })
 
   it('waits for the app, and says so when it has stopped', async () => {
@@ -231,6 +262,8 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     const stopped = folder('stopped', { 'index.html': app('<div role="alert"><strong>Catchlight has stopped.</strong> <span>Reload the page</span></div>') })
     const ready = step(`await M.ready(); return !!document.querySelector('.top')`)
     expect(await open([{ folder: well, steps: [ready] }, { folder: stopped, steps: [ready] }])).toEqual([{ ok: [true], noMap: [] }, { failed: 'Catchlight has stopped. Reload the page' }])
+    // The app's own names for them, or it would never be ready
+    for (const [path, name] of [['ui/TopBar.tsx', 'className="top"'], ['App.tsx', 'className="col-gear"'], ['ui/Boundary.tsx', 'role="alert"']]) expect(appCode(path)).toContain(name)
   })
 
   it('shows nothing on the screen, and has no place in the Dock', async ({ expect }) => {
@@ -246,20 +279,32 @@ describe.concurrent.each(['chrome', 'safari'] as const)('%s', (engine) => void d
     await going
   })
 
-  it.for([['is killed', 'SIGKILL'], ['leaves in the middle', 'SIGUSR2']] as const)('leaves nothing running when the check %s', async ([, signal], { expect }) => {
+  it.for([['is killed', 'SIGKILL'], ['leaves in the middle', 'SIGUSR2']] as const)('leaves nothing running when the check %s', async ([, signal], { expect, onTestFinished }) => {
+    const left = () => readdirSync(join(HOME, 'scratch')).filter((name) => name.startsWith(engine))
+    onTestFinished(() => left().forEach((name) => rmSync(join(HOME, 'scratch', name), { recursive: true, force: true }))) // or the tests after a failure here would fail as well
     const visits = [one(`${tell(signal)} while (true) {}`)]
     const code = `process.on('SIGUSR2', () => process.exit()); const { visit } = await import(${JSON.stringify(new URL('./browsers.ts', import.meta.url).href)}); await visit('${engine}', ${JSON.stringify(visits)})`
-    const check = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' })
+    const check = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' }), gone = once(check, 'exit')
     await expect.poll(() => told(signal), { timeout: 20_000 }).toBe(1)
     const held = [...ours(engine).map(number), ...pages(engine)]
     check.kill(signal)
-    await expect.poll(() => held.filter(alive), { timeout: 5000 }).toEqual([])
-    const left = readdirSync(join(HOME, 'scratch')).filter((name) => name.startsWith(engine))
-    // Nobody can tidy up after being killed. `tidy` does, two weeks later.
-    expect([held.length > 1, left.length]).toEqual([true, signal === 'SIGKILL' ? 1 : 0])
-    for (const name of left) rmSync(join(HOME, 'scratch', name), { recursive: true })
+    await gone
+    // A check that was killed can't stop its browser, which then leaves by itself: at once, or in several seconds when this Mac is busy
+    await expect.poll(() => held.filter(alive), { timeout: 30_000 }).toEqual([])
+    // Nor can it tidy up. `tidy` does, two weeks later.
+    expect([held.length > 1, left().length]).toEqual([true, signal === 'SIGKILL' ? 1 : 0])
   })
 }))
+
+// Safari's engine lets no page go before its picture is done, but Chrome does, and then it may never answer
+it('names a page at once that is left while Chrome takes its picture', async () => {
+  // Enough on it that a picture takes a while. From the end of the step it reloads over and over, so that one of them always falls within that.
+  const blurred = '<style>i { display: inline-block; width: 40px; height: 40px; filter: blur(2px); box-shadow: 0 0 20px black }</style>' + '<i></i>'.repeat(2500)
+  const at = folder('leaving', { 'index.html': `<!doctype html>${blurred}<script>const leave = () => setTimeout(() => location.reload(), 100); if (sessionStorage.done) onload = leave</script>` })
+  const from = performance.now()
+  expect(await visit('chrome', [{ folder: at, steps: [step(`await ${ring('posed')}; sessionStorage.done = 'yes'; leave()`, { w: 1280, h: 3200, shot: join(temp, 'left.png') })] }], { limit: 10 })).toEqual([{ failed: 'the page was left before the step had finished' }])
+  expect([count('posed'), performance.now() - from < 9000]).toEqual([1, true])
+})
 
 describe('time', () => {
   it('counts only while this Mac is awake', async () => {
@@ -290,6 +335,12 @@ describe('the server', () => {
     const { at, stop } = await serve(`${site}/`, posted) // it may be written either way
     try { return await work(at) } finally { stop() }
   }
+  /** What is said on stderr from here to the end of the test, instead of being shown. */
+  function complaints() {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => said.mockRestore())
+    return said.mock.calls
+  }
 
   it('gives every path all the headers that this version’s own rules have for it', () => served(async (at) => {
     const of = async (path: string) => { const { headers } = await inside(at + path); return ['x-all', 'cache-control', 'x-other', 'content-type'].map((name) => headers.get(name)) }
@@ -300,10 +351,16 @@ describe('the server', () => {
     expect(await Promise.all(paths.map(async (path) => (await inside(at + path)).status))).toEqual(paths.map(() => 404))
     expect(asked('https://example.com/')).toBe(0)
   }))
-  it('passes on what a page posts', async () => {
+  it('passes on what a page posts, but nothing meant for the store', async () => {
     const posts: unknown[] = []
-    await served((at) => inside(`${at}answer`, { method: 'POST', body: '{"shown":[1]}' }), (body) => posts.push(body))
-    expect(posts).toEqual([{ shown: [1] }])
+    const post = async (to: string) => (await inside(to, { method: 'POST', body: JSON.stringify({ to: new URL(to).pathname }) })).status
+    const statuses = await served((at) => Promise.all(['answer', 'api/sync', 'sw.js'].map((path) => post(at + path))), (body) => posts.push(body))
+    expect([statuses, posts]).toEqual([[200, 404, 404], [{ to: '/answer' }]])
+  })
+  it('says why it gave no answer, and doesn’t only hang up', async () => {
+    const said = complaints()
+    await expect(served((at) => inside(`${at}answer?1`, { method: 'POST', body: 'no JSON' }), () => {})).rejects.toThrow('fetch failed')
+    expect(said).toEqual([[expect.stringMatching(/\/answer\?1: .*JSON/)]])
   })
 
   const at = (url: string) => join(HOME, 'map', createHash('sha1').update(url).digest('hex'))
@@ -315,6 +372,12 @@ describe('the server', () => {
     writeFileSync(`${at(url)}.json`, JSON.stringify({ url, status: 200, type: 'application/x-protobuf' }))
     const said = await served(async (here) => { const r = await inside(`${here}_outside/tiles.openfreemap.org/fonts/Noto%20Sans%20Bold/0-255.pbf?a=%28b%29`); return [r.status, r.headers.get('content-type'), await r.text()] })
     expect([said, asked(url)]).toEqual([[200, 'application/x-protobuf', 'letters'], 0])
+  })
+  it('hands on an answer that it can’t keep, and says so', async () => {
+    const url = 'https://tiles.openfreemap.org/unkept.pbf', said = complaints()
+    mkdirSync(`${at(url)}.json`, { recursive: true }) // a folder stands where it would go
+    expect(await served(async (here) => { const r = await inside(`${here}_outside/tiles.openfreemap.org/unkept.pbf`); return [r.status, await r.text()] })).toEqual([200, 'a tile'])
+    expect(said).toEqual([[expect.stringContaining(url)]])
   })
   it('keeps a success and a 404, and nothing else', async () => {
     const urls = ['https://tiles.openfreemap.org/tile one.pbf', 'https://tiles.mapterhorn.com/7/0/0.webp', 'https://postpass.geofabrik.de/api/interpreter?data=busy', 'https://postpass.geofabrik.de/api/interpreter?data=moved']
@@ -333,6 +396,8 @@ describe('this computer', () => {
   })
   it('is not to blame on the app: what can’t be opened at all is an error', async () => {
     await expect(visit('chrome', [{ folder: join(temp, 'nowhere'), steps: [step('')] }])).rejects.toThrow('nowhere')
+    const unclear = folder('unclear', { 'index.html': '<!doctype html>', 'vercel.json': '{ "headers": [{ "source": "/(.*)", "has": [{ "type": "host", "value": "a.b" }], "headers": [] }] }' })
+    await expect(visit('chrome', [{ folder: unclear, steps: [step('')] }])).rejects.toThrow('vercel.json gives the headers for /(.*) to some visits only')
     await expect(visit('chrome', [{ folder: plain, steps: [step('', { shot: join(temp, 'nowhere', 'a.png') })] }])).rejects.toThrow('ENOENT')
     await expect(visit('chrome', [{ folder: plain, steps: [step(''), step('', { w: -1 })] }])).rejects.toThrow('Chrome couldn’t do “Emulation.setDeviceMetricsOverride”')
   })
