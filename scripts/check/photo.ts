@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { missing, visit, type Answer, type Engine, type Step } from './browsers.ts'
+import type { Figures } from './figures.ts'
 import { read, sideBySide } from './pictures.ts'
 import { ENGINES, GRAIN, LIMIT, apart, judgeEngines, judgePicture, once, readings, type About, type Drawing } from './sums/compare.ts'
 import type { Finding, Verdict } from './sums/report.ts'
@@ -136,7 +137,7 @@ function compared(engine: Engine, before: Drawn, after: Drawn) {
     }
   })
   if (after.second && !before.second) looks.push({ key: 'second', finding: found('look', `The new version’s photo only drew at the second try. The first time: ${after.second}`) })
-  return { notes, gaps, looks, fine }
+  return { notes, gaps, looks, fine, limit }
 }
 
 /** Where the two browsers draw the new version differently. What they did before the job too isn't the job’s fault. */
@@ -219,6 +220,24 @@ async function pictured(told: Told[], folder: string): Promise<Finding[]> {
   return told.map(({ finding, show }) => (show && made.has(show.file) ? { ...finding, see: [show.file] } : finding))
 }
 
+/**
+ * The new version's gaps in Chrome, to set against the figures kept with the project. A spot that the comparison with
+ * the old version has spoken about, or couldn't compare, is marked, so that it isn't said twice.
+ */
+function measure(figures: Figures, old: Drawn | undefined, fresh: Drawn | undefined, results: { gaps: Told[]; limit: number; browser: string }[]) {
+  if (!fresh) return
+  const compared = new Set<string>()
+  figures.measured.gaps = Object.fromEntries(SETS.flatMap(({ name }, i) => {
+    const is = fresh.drawings[forReadings(i)]
+    if (is.failed) return [[name, {}]] // there with nothing in it, so that `--keep` sees the hole
+    if (old && !old.drawings[forReadings(i)].failed) compared.add(name)
+    return [[name, Object.fromEntries(is.spots.map((spot) => [spot.where, spot.used > 0 ? spot.gap ?? NaN : NaN]))]]
+  }))
+  const said = new Set(results.flatMap((r) => r.gaps.map((about) => about.key)))
+  figures.told = (set, spot) => (SETS.some(({ name }) => name === set) && !compared.has(set)) || said.has(`${set}: ${spot}`)
+  figures.limit = results.find((r) => r.browser === BROWSER.chrome)?.limit
+}
+
 /** One finding for what passed: it names the sets that did in every browser that compared them. */
 function passed(fine: number[][], words: (where: string) => string, browsers: string[] = []): Finding[] {
   const sets = SETS.flatMap(({ name }, i) => (fine.length && fine.every((in_) => in_.includes(i)) ? [name] : []))
@@ -227,7 +246,7 @@ function passed(fine: number[][], words: (where: string) => string, browsers: st
   return [found('passed', words(browsers.length ? `${where}, in ${browsers.join(' and in ')}` : where))]
 }
 
-async function check(before: Version, after: Version, folder: string): Promise<Finding[]> {
+async function check(before: Version, after: Version, folder: string, figures?: Figures): Promise<Finding[]> {
   let page: string
   try {
     page = await buildDrawing(after)
@@ -263,6 +282,7 @@ async function check(before: Version, after: Version, folder: string): Promise<F
     }
   }
 
+  if (figures) measure(figures, olds.chrome, news.chrome, results)
   const said = (kind: 'gaps' | 'looks') => once(results.map((r) => ({ browser: r.browser, all: r[kind] }))).map(({ about }) => about)
   const engines = between(olds, news)
   const told = [...said('gaps'), ...said('looks'), ...engines.all]
@@ -278,5 +298,5 @@ async function check(before: Version, after: Version, folder: string): Promise<F
 }
 
 /** Holds the turn at the graphics chip throughout, building included, so that no other check draws beside it. */
-export const photo = (before: Version, after: Version, folder: string): Promise<Finding[]> =>
-  alone(() => check(before, after, folder), (words) => console.log(words))
+export const photo = (before: Version, after: Version, folder: string, figures?: Figures): Promise<Finding[]> =>
+  alone(() => check(before, after, folder, figures), (words) => console.log(words))

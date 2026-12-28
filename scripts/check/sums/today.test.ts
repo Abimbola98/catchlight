@@ -16,6 +16,8 @@ describe('judgeToday', () => {
   })
   it('says which way it has gone, and from what', () =>
     expect(judgeToday(today(), { gaps: today(-0.2).gaps })[0].says).toContain(`at ${SPOT}, the photo is 0.20 of a stop darker than the reading. The figure kept with the project is 0.17 of a stop brighter.`))
+  it('calls the backdrop by its name', () =>
+    expect(judgeToday(today(0.1, { gaps: { x: { backdrop: 0.05 } } }), { gaps: { x: { backdrop: 0.2 } } })[0].says).toContain('x: at the backdrop, the photo'))
   it('takes a wider limit where two drawings of one version differ by more', () => expect(verdicts({ gaps: today(0.23).gaps }, { limit: 0.08 })).toEqual(['passed']))
   it('leaves alone a spot that has been spoken for', () => expect(verdicts({ gaps: today(0.9).gaps }, { told: () => true })).toEqual([]))
   it('asks about a download a tenth bigger than the kept one', () => {
@@ -52,6 +54,13 @@ describe('holes', () => {
     expect(holes(today(0.1, { gaps: { 'One soft light': {} } }))).toEqual(['photo'])
     expect(holes(today(0.1, { ms: { chrome: 24 } as Today['ms'] }))).toEqual(['time'])
     expect(holes(today(0.1, { sizes: { first: 3.7e6, all: 0 } }))).toEqual(['size'])
+  })
+})
+
+describe('holes, going by what the checks said', () => {
+  it('won’t keep the figures of a check that was in any doubt', () => {
+    expect(holes(today(), [{ check: 'time', verdict: 'not checked', says: '' }, { check: 'screens', verdict: 'not checked', says: '' }])).toEqual(['time'])
+    expect(holes(today(), [{ check: 'size', verdict: 'ask', says: '' }, { check: 'photo', verdict: 'fault', says: '' }])).toEqual([])
   })
 })
 

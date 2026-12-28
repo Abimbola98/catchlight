@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, write
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { KEPT, todays, type Figures } from './figures.ts'
 import { keepFile, oldSets } from './oldSets.ts'
 import { photo } from './photo.ts'
 import { screens } from './screens.ts'
@@ -24,6 +25,7 @@ export interface Job {
   unpack(commit: string): Promise<Version>
   build(version: Version): Promise<string>
   broken?: boolean // the new version doesn't build
+  figures: Figures
 }
 
 const EVERY = Object.keys(CALLED) as Check[]
@@ -216,16 +218,20 @@ async function savedSets({ before, after, folder, unpack, build }: Job): Promise
   return oldSets(await build(await unpack(before)), await build(await unpack(after)), folder)
 }
 
-async function thePhoto({ before, after, folder, unpack }: Job): Promise<Finding[]> {
-  return photo(await unpack(before), await unpack(after), folder)
+async function thePhoto({ before, after, folder, unpack, figures }: Job): Promise<Finding[]> {
+  return photo(await unpack(before), await unpack(after), folder, figures)
 }
 
-async function theTime({ before, after, unpack }: Job): Promise<Finding[]> {
-  return (await time(await unpack(before), await unpack(after))).findings
+async function theTime({ before, after, unpack, figures }: Job): Promise<Finding[]> {
+  const { findings, ms } = await time(await unpack(before), await unpack(after))
+  figures.measured.ms = ms as Record<'chrome' | 'safari', number>
+  return findings
 }
 
-async function theSize({ before, after, unpack, build }: Job): Promise<Finding[]> {
-  return [judgeSize(sizes(await build(await unpack(before))), sizes(await build(await unpack(after))))]
+async function theSize({ before, after, unpack, build, figures }: Job): Promise<Finding[]> {
+  const old = sizes(await build(await unpack(before))), now = sizes(await build(await unpack(after)))
+  figures.measured.sizes = now
+  return [judgeSize(old, now)]
 }
 
 // A check with no line here counts as one that wasn't run
@@ -233,14 +239,14 @@ const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests
 
 function asked(args: string[]) {
   const text = { type: 'string' } as const
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: text, before: text, 'keep-set': text } })
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: text, before: text, 'keep-set': text, keep: { type: 'boolean' } } })
   const keep = values['keep-set']
   if (keep !== undefined && args.length > (args.includes('--keep-set') ? 2 : 1)) throw new Error('--keep-set goes by itself, with the release’s commit and nothing else')
   const check = (name: string): Check => {
     if (!(EVERY as string[]).includes(name)) throw new Error(`There is no check called “${name}”. The checks are: ${EVERY.join(', ')}`)
     return name as Check
   }
-  return { keep, named: positionals.map(check), also: (values.also ?? []).map(check), after: values.after, before: values.before }
+  return { keep, today: !!values.keep, named: positionals.map(check), also: (values.also ?? []).map(check), after: values.after, before: values.before }
 }
 
 function newReport(commit: string): string {
@@ -288,9 +294,9 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
   started = true
   tidy()
   keepAwake()
-  const job: Job = { before, after, files, folder: newReport(after), unpack, build }
+  const job: Job = { before, after, files, folder: newReport(after), unpack, build, figures: { measured: {} } }
   const needs = [...ALWAYS, ...needed(files)]
-  const wanted = [...(want.named.length ? want.named : needs), ...want.also]
+  const wanted = [...(want.named.length ? want.named : needs), ...want.also, ...(want.today ? KEPT : [])]
 
   const findings: Finding[] = []
   const ran = new Set<Check>()
@@ -304,6 +310,7 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
     const says = job.broken && NEEDS_BUILD.includes(check) ? 'Not run, because the app doesn’t build' : 'Not run this time'
     findings.push({ check, verdict: 'not checked', says })
   }
+  findings.push(...todays(job.figures, findings, { before, after }, want.today))
   for (const part of unseen(files)) findings.push({ verdict: 'not checked', says: `This job changes ${part}, which no check here tries.` })
 
   const written = report(findings, { before, after, files, skipped: EVERY.filter((c) => !needs.includes(c) && !wanted.includes(c)) })

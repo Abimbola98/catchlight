@@ -38,7 +38,7 @@ function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told }: 
       continue
     }
     for (const spot of spots) {
-      const where = `${set}: at ${spot}`
+      const where = `${set}: at ${spot === 'backdrop' ? 'the backdrop' : spot}`
       if (!(spot in was) || !(spot in is)) found.push(unmatched(`${set}, ${spot}`, spot in was))
       else if (!Number.isFinite(was[spot]) || !Number.isFinite(is[spot])) {
         found.push({ check: 'photo', verdict: 'not checked', says: `${where}, couldn’t compare the photo with the figure kept with the project.` })
@@ -71,15 +71,16 @@ export function judgeToday(kept: Today, measured: Partial<Today>, how: How = {})
   ]
 }
 
-/** What `--keep` wouldn't have the whole of. A file with holes in it would switch a check off without a word. */
-export function holes(measured: Partial<Today>): Check[] {
+/** What `--keep` wouldn't have the whole of, or has a doubt about. A file with holes in it would switch a check off without a word. */
+export function holes(measured: Partial<Today>, findings: Finding[] = []): Check[] {
+  const unsure = new Set(findings.flatMap((f) => (f.verdict === 'not checked' ? [f.check] : [])))
   const sets = Object.values(measured.gaps ?? {})
   const found: [Check, boolean][] = [
     ['photo', !sets.length || sets.some((spots) => !Object.keys(spots).length || !Object.values(spots).every(Number.isFinite))],
     ['time', !ENGINES.every((engine) => Number.isFinite(measured.ms?.[engine]) && measured.ms![engine] > 0)],
     ['size', !weighed(measured.sizes)],
   ]
-  return found.filter(([, holed]) => holed).map(([check]) => check)
+  return found.filter(([check, holed]) => holed || unsure.has(check)).map(([check]) => check)
 }
 
 /** Every figure, by name, as it is printed. */
