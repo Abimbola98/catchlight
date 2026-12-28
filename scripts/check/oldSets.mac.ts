@@ -68,17 +68,19 @@ const app = (name: string, change = '') => folder(name, {
     let listed = (saved) => saved
     let rows = (all) => all
     let face = (scene) => 'f/8'
+    let shut = (panel) => panel.remove()
+    let label = (name) => name
     ${change}
     const row = ([name, small, read, letter]) => '<button class="gear-row">' + (letter ? '<b class="letter">' + letter + '</b>' : '') + '<span class="gear-name">' + name + (small ? '<small>' + small + '</small>' : '') + '</span>' + (read ? '<span class="gear-read">' + read + '</span>' : '') + '</button>'
     const draw = (scene) => {
       document.querySelector('main').innerHTML = rows([
         ...scene.lights.map((l) => ['AD200 Pro II', l.small, l.power, l.tag]),
-        ...scene.panels.map((p) => [p.name, 'white side']),
+        ...scene.panels.map((p) => p.name.split(', ')),
         ['Camera', '', '85 mm'],
         ...(scene.second ? [['Person 1'], ['Person 2']] : [['Subject']]),
         ['Backdrop and room'],
       ]).map(row).join('')
-      document.querySelector('dl').innerHTML = '<div><dt>Face</dt><dd>' + face(scene) + '</dd></div>'
+      document.querySelector('dl').innerHTML = face ? '<div><dt>Face</dt><dd>' + face(scene) + '</dd></div>' : ''
     }
     draw(load(kept?.scene))
     const button = document.querySelector('.setups-btn')
@@ -87,8 +89,8 @@ const app = (name: string, change = '') => folder(name, {
       if (open) return open.remove()
       const panel = Object.assign(document.createElement('div'), { className: 'pop-panel' })
       for (const set of [...listed(kept?.saved ?? []), { name: 'Rembrandt', scene: first }]) {
-        const one = Object.assign(document.createElement('button'), { className: 'setup', textContent: set.name })
-        one.onclick = () => { draw(pick(set.scene)); panel.remove() }
+        const one = Object.assign(document.createElement('button'), { className: 'setup', textContent: label(set.name) })
+        one.onclick = () => { draw(pick(set.scene)); shut(panel) }
         panel.append(one)
       }
       button.after(panel)
@@ -97,7 +99,7 @@ const app = (name: string, change = '') => folder(name, {
 })
 
 const light = (tag: string, small = 'Softbox') => ({ tag, small, power: '1/4' })
-const SCENE = { lights: [light('A'), light('B', 'Strip'), light('C')], panels: [{ name: 'V-flat' }] }
+const SCENE = { lights: [light('A'), light('B', 'Strip'), light('C')], panels: [{ name: 'V-flat, white side' }] }
 const KEPT_SET = JSON.stringify({ scene: SCENE, saved: [{ name: 'To check with', scene: SCENE }] })
 const sets = folder('sets', { 'f618ada.json': KEPT_SET })
 const two = folder('two-sets', { 'f618ada.json': KEPT_SET, '425af59.json': KEPT_SET, '782df8e.json': KEPT_SET })
@@ -202,6 +204,32 @@ describe('older sets in two made-up versions', () => {
     const found = await check(good, app('no-picture', `listed = () => []`), sets, without)
     expect(found).toMatchObject([{ verdict: 'fault', says: `${One} is no longer in the Set-ups menu.` }, { verdict: 'not checked', says: 'Not every picture could be put together: no room' }])
     expect(found[0]).not.toHaveProperty('see')
+  })
+  const BOARD = `first.panels.push({ name: 'V-flat, white side' })`
+  const PASSED = [expect.stringMatching(/^passed: 1 set saved by past releases shows|^passed: All 1 sets? saved/)]
+  it('passes where only the set that the app starts on has a board or a second person', async () => {
+    expect(await said(good, app('starts-board', BOARD))).toEqual(PASSED)
+    expect(await said(good, app('starts-two', 'first.second = true'))).toEqual(PASSED)
+    const both = app('both-start-board', BOARD)
+    expect(await said(both, both)).toEqual(PASSED)
+  })
+  it('has a board that is shown under another name looked at', async () => {
+    const renamed = app('renamed-board', `rows = (all) => all.map(([name, ...more]) => (name === 'V-flat' ? ['Folding panel', ...more] : [name, ...more]))`)
+    expect(await said(good, renamed)).toEqual([expect.stringMatching(/^look: A set saved on 22 December opens differently: .*“Folding panel, white side”/)])
+  })
+  it('still sees that both versions fall back, where the set they start on has a board', async () => {
+    const lost = app('fall-back-board', `${BOARD}; load = () => first; pick = () => first`)
+    expect(await said(lost, lost)).toEqual([`not checked: The version this job started from doesn’t open ${one} either: it shows 2 lights where the set has 3.`])
+  })
+  it('does not call readings the same where there are none', async () => {
+    const none = app('no-readings', 'face = null')
+    expect(await said(none, none)).toEqual(['old', 'new'].map((side) => expect.stringMatching(new RegExp(`^not checked: The ${side} version’s gear list couldn’t be read .+: A reading under the picture never came`))))
+  })
+  it('closes a menu that stays open after a set is pressed', async () => {
+    expect(await said(good, app('stays-open', 'shut = () => {}'))).toEqual(PASSED)
+  })
+  it('finds a saved set by its name anywhere in its button', async () => {
+    expect(await said(good, app('words-ahead', `label = (name) => '★ ' + name`))).toEqual(PASSED)
   })
   it('says when there is nothing to try', async () => {
     expect(await said(good, good, folder('no-sets', {}))).toEqual([expect.stringMatching(/^not checked: /)])

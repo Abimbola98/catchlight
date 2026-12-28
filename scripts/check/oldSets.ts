@@ -97,6 +97,7 @@ const GEAR = `
     return [...found.values()].map((one) => one.trim()).filter(Boolean)
   }
   await M.until('The gear list', () => document.querySelector('.gear-row .gear-name'))
+  await M.until('A reading under the picture', () => document.querySelector('.meter > *'))
   await M.rest(${QUIET})
   await M.up() // or it stopped while the list was being drawn
   const rows = [...document.querySelectorAll('.gear-row')].map((row) => {
@@ -124,8 +125,10 @@ const MENU = `
   }
   const press = async (one) => {
     one.click()
-    await M.until('The menu, closing,', () => !document.querySelector('.pop-panel'))
     await M.settle()
+    // It needn't close by itself
+    if (document.querySelector('.pop-panel')) button.click()
+    await M.until('The menu, closing,', () => !document.querySelector('.pop-panel'))
   }`
 
 // With nothing saved there is nothing to press: only whether the menu opens
@@ -136,7 +139,7 @@ const OPENS = attempt(`${MENU}
 
 /** Once more, from the Set-ups menu. Something else goes on first, or a press that did nothing would leave the set there, and look right. */
 const fromMenu = (name: string) => attempt(`${MENU}
-    const theirs = (one) => one.textContent.startsWith(${JSON.stringify(name)})
+    const theirs = (one) => one.textContent.includes(${JSON.stringify(name)})
     const all = await open()
     if (!all.some(theirs)) return { trouble: 'It isn’t in the menu', kind: 'unlisted' }
     await press(all.find((one) => !theirs(one)))
@@ -215,20 +218,33 @@ function kept(file: string): Kept {
   return set
 }
 
+// What the gear list calls whoever is on set: one of them alone, or the first and the second of two.
+// Where a job gives one another name, the new one goes beside the old.
+const PEOPLE = [['Subject'], ['Person 1'], ['Person 2']]
+const [, , SECOND] = PEOPLE
+
+const isPerson = (row: Row) => PEOPLE.flat().includes(row.name[0])
+// Releases have split a board's name in two in different places
+const plainly = (words: string) => words.replaceAll(',', '').replace(/\s+/g, ' ').trim()
+
 /** How much less the gear list shows than the file holds, in words, or nothing. `plain` is the list with nothing saved, in the same version. */
 function short(holds: Scene, { rows }: Shown, plain: Shown): string | null {
-  const unlettered = (all: Row[]) => all.filter((row) => !row.letter)
   const lights = rows.filter((row) => row.letter).length
-  // What isn't a light, and is more than every page has: the reflectors and flags, and the second person
-  const added = unlettered(rows).length - unlettered(plain.rows).length
-  const want = holds.panels.length + (holds.second ? 1 : 0)
+  const others = rows.filter((row) => !row.letter)
+  // Each row can be one board only, as two may have the same name
+  const boards = holds.panels.flatMap((board) => {
+    const at = others.findIndex((row) => plainly(row.name.join(' ')) === plainly(board.name))
+    if (at < 0) return [`no ${board.name.split(',')[0]}`]
+    others.splice(at, 1)
+    return []
+  })
+  const person = holds.second && !others.some((row) => SECOND.includes(row.name[0])) ? ['1 person where the set has 2'] : []
+  const missing = [...boards, ...person]
+  // What is missing by name may only have another name now. A row that nothing else explains stands in for one.
+  const unexplained = others.filter((row) => !isPerson(row) && !plain.rows.some((other) => other.name[0] === row.name[0])).length
+
   const said = lights < holds.lights.length ? [`${many(lights, 'light')} where the set has ${holds.lights.length}`] : []
-  const missing = want - added
-  if (missing > 0) {
-    const boards = holds.panels.filter((board) => !rows.some((row) => row.name.length && board.name.startsWith(row.name[0]))).map((board) => `no ${board.name.split(',')[0]}`)
-    const person = holds.second && missing === boards.length + 1 ? ['1 person where the set has 2'] : []
-    said.push(...(boards.length + person.length === missing ? [...boards, ...person] : [`${missing} fewer reflectors, flags and people than the set has`]))
-  }
+  if (missing.length > unexplained) said.push(...(unexplained ? [`${missing.length - unexplained} fewer of its reflectors, flags and people than it has`] : missing))
   return said.length ? `it shows ${list(said)}` : null
 }
 
@@ -291,7 +307,7 @@ function fault(old: Shown, now: Shown, plain: Shown, less: string): Said {
   const everywhere = (row: Row) => !row.letter && plain.rows.some((other) => other.name[0] === row.name[0])
   const gone = list(lost.filter((row) => !everywhere(row)).map((row) => row.name[0]))
   // Where a row that every page has turns up in another's place, as “Subject” does for two people, the names would mislead
-  if (gone && !extra.some(everywhere)) return say('fault', `{} opens without its ${gone}`, `{} open without their ${gone}`)
+  if (gone && !extra.some((row) => everywhere(row) || isPerson(row))) return say('fault', `{} opens without its ${gone}`, `{} open without their ${gone}`)
   return say('fault', `{} opens with less than it holds: ${less}`, `{} open with less than they hold: ${less}`)
 }
 

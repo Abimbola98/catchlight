@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import scene from '../../../src/engine/scene.ts?raw'
 import inPage from '../inPage.js?raw'
 import oldSets from '../oldSets.ts?raw'
 import screens from '../screens.ts?raw'
@@ -40,6 +41,14 @@ it('goes by names that the app has, to read the gear list of a saved set', () =>
   expect(gone(read, app, 'scripts/check/oldSets.ts', 'The check of older saved sets')).toEqual([])
   const names = asked(read).flatMap((one) => one.names)
   expect(['.gear-row .gear-name', '.gear-row', '.letter', '.meter > *', '.setups-btn', '.pop-panel .setup'].filter((name) => !names.includes(name))).toEqual([])
+})
+
+it('goes by names that the app has, to tell one person from two', () => {
+  const written = /const PEOPLE = (.*)/.exec(oldSets)?.[1] ?? ''
+  const people = [...written.matchAll(/\[([^[\]]+)\]/g)].map(([, names]) => [...names.matchAll(/'([^']+)'/g)].map(([, name]) => name))
+  expect(people).toHaveLength(3)
+  // Of several names for one of them, one is enough
+  expect(people.filter((names) => !names.some((name) => (app + scene).includes(`'${name}'`))), 'Add the app’s new name beside the old one in PEOPLE, in scripts/check/oldSets.ts').toEqual([])
 })
 
 it('says which name has gone, and what to do about it', () => {
