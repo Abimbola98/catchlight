@@ -1,12 +1,13 @@
 /** Draws the standard sets with both versions, in Chrome and in Safari's engine, and sets each photo against its readings and against the other. */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { missing, visit, type Engine, type Step } from './browsers.ts'
 import type { Figures } from './figures.ts'
+import { older, oneLine } from './older.ts'
 import { differences, sideBySide } from './pictures.ts'
-import { once, readings } from './sums/compare.ts'
-import { AGAIN, EMPTY, between, compared, found, measure, passed, stepsFor, together, twice, type Drawn, type Told } from './sums/photo.ts'
+import { once } from './sums/compare.ts'
+import { AGAIN, between, compared, drawnWith, found, measure, pagesToTry, passed, stepsFor, together, twice, unmatched, type Drawn, type Told } from './sums/photo.ts'
 import type { Finding } from './sums/report.ts'
 import { BROWSER } from './sums/tell.ts'
 import { alone } from './turn.ts'
@@ -37,29 +38,6 @@ async function drawn(engine: Engine, folder: string, old: boolean, again = true)
   return twice(async () => (await visit(engine, [{ folder, steps }], { drawing: true, limit: SECONDS }))[0], steps.length, again)
 }
 
-const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
-
-/** The page to draw the old version with: this job's, or the old one's own where this job's doesn't work with it. */
-interface Older extends Drawn { own: boolean }
-async function older(engine: Engine, v: Version): Promise<Older | { failed: string }> {
-  const tries = [undefined, join(v.folder, 'scripts/check')].filter((tools) => !tools || existsSync(join(tools, 'drawing')))
-  let why = '', again = true // a second try for one page only, so that a version that never draws is soon named
-  for (const tools of tries) {
-    let page: string
-    try {
-      page = await buildDrawing(v, tools)
-    } catch (e) {
-      why ||= oneLine(e)
-      continue
-    }
-    const got = await drawn(engine, page, true, again)
-    again = false
-    if (!got.drawings[0].failed) return { ...got, own: !!tools }
-    why ||= got.drawings[0].failed
-  }
-  return { failed: why }
-}
-
 /** One picture for each set and pair that a finding shows: before, after, and where they differ. */
 async function pictured(told: Told[], folder: string): Promise<Finding[]> {
   const shows = new Map(told.flatMap(({ show }) => (show ? [[show.file, show] as const] : [])))
@@ -80,7 +58,7 @@ async function pictured(told: Told[], folder: string): Promise<Finding[]> {
   return told.map(({ finding, show }) => (show && made.has(show.file) ? { ...finding, see: [show.file] } : finding))
 }
 
-async function check(before: Version, after: Version, folder: string, figures?: Figures): Promise<Finding[]> {
+async function check(before: Version, after: Version, folder: string, files: string[], figures?: Figures): Promise<Finding[]> {
   let page: string
   try {
     page = await buildDrawing(after)
@@ -98,19 +76,22 @@ async function check(before: Version, after: Version, folder: string, figures?: 
         continue
       }
       console.log(`Drawing the photo in ${browser}…`)
-      const old = await older(engine, before)
+      const order = pagesToTry(files)
+      const old = await older(before, order, async (at, again) => {
+        const got = await drawn(engine, at, true, again)
+        return { ...got, failed: got.drawings[0].failed }
+      })
       const fresh = await drawn(engine, page, false)
       news[engine] = fresh
       if ('failed' in old) {
         notes.push(found('not checked', `The version this job started from (${before.commit.slice(0, 7)}) couldn’t be drawn in ${browser}, so there is nothing to compare with: ${old.failed}`))
         // Whether the new one draws is still worth telling
-        const k = fresh.drawings.findIndex((d) => d.failed)
-        if (k >= 0) notes.push(...readings(names[stepsFor(names.length)[k].set], EMPTY, fresh.drawings[k]).map(({ finding }) => ({ ...finding, says: `In ${browser}, ${finding.says}` })))
+        notes.push(...unmatched(names, fresh, old.drew, browser))
         continue
       }
-      olds[engine] = old
-      if (old.own) notes.push(found('passed', `The version this job started from was drawn in ${browser} with its own drawing page, as this job’s doesn’t work with it`))
-      results.push({ browser, ...compared(names, engine, old, fresh) })
+      olds[engine] = old.got
+      notes.push(...drawnWith(old.used, order, browser))
+      results.push({ browser, ...compared(names, engine, old.got, fresh) })
     } catch (e) {
       notes.push(found('not checked', `The photo couldn’t be drawn in ${browser}: ${oneLine(e)}`))
     }
@@ -138,5 +119,5 @@ async function check(before: Version, after: Version, folder: string, figures?: 
 }
 
 /** Holds the turn at the graphics chip throughout, building included, so that no other check draws beside it. */
-export const photo = (before: Version, after: Version, folder: string, figures?: Figures): Promise<Finding[]> =>
-  alone(() => check(before, after, folder, figures), (words) => console.log(words))
+export const photo = (before: Version, after: Version, folder: string, files: string[], figures?: Figures): Promise<Finding[]> =>
+  alone(() => check(before, after, folder, files, figures), (words) => console.log(words))

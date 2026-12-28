@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { once, type Drawing } from './compare.ts'
-import { EMPTY, between, compared, measure, passed, stopped, together, twice, type Answered, type Drawn } from './photo.ts'
+import { EMPTY, between, compared, drawnWith, measure, pagesToTry, passed, stopped, together, unmatched, twice, type Answered, type Drawn } from './photo.ts'
 
 const NAMES = ['One', 'Two', 'Three'] // the second has the rim light
 const STEPS = 5 // a warm-up, the three sets, and the second without its rim
@@ -161,4 +161,42 @@ describe('what is set against the figures kept with the project', () => {
     expect(measured(undefined, drawn()).told!('A set since renamed', 'backdrop')).toBe(false)
     expect(measured(undefined, drawn()).before.gaps).toBeUndefined()
   })
+})
+
+describe('which page draws the old version', () => {
+  const PAGE = 'scripts/check/drawing/main.ts'
+  it.each(['src/render/pathtracer.ts', 'src/render/shaders.ts'])('is its own first where the job changes %s and the drawing page', (renderer) => {
+    expect(pagesToTry([renderer, PAGE])).toEqual(['own', 'job'])
+  })
+  it('is this job’s first otherwise', () => {
+    for (const files of [[], [PAGE], ['src/render/shaders.ts'], ['src/render/figure.ts', PAGE]]) expect(pagesToTry(files)).toEqual(['job', 'own'])
+  })
+  it('says how it was drawn, wherever that wasn’t the usual way', () => {
+    expect(drawnWith('job', ['job', 'own'], 'Chrome')).toEqual([])
+    expect(drawnWith('own', ['job', 'own'], 'Chrome')).toMatchObject([{ verdict: 'passed', says: expect.stringContaining('doesn’t work with it') }])
+    expect(drawnWith('own', ['own', 'job'], 'Chrome')).toMatchObject([{ verdict: 'passed', says: expect.stringContaining('changes both') }])
+    expect(drawnWith('job', ['own', 'job'], 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringContaining('may be read wrongly') }])
+  })
+})
+
+describe('where the version before didn’t draw a set either', () => {
+  const told = (old: number, fresh: number) => stopped(NAMES, drawn(failedFrom(old)).drawings, drawn(failedFrom(fresh)).drawings).filter(({ key }) => key.endsWith('new version stopped'))
+  it.each([[2, 2], [1, 2]])('is not this job’s fault (old stopped at step %i, new at %i)', (old, fresh) => {
+    expect(told(old, fresh)).toMatchObject([{ finding: { verdict: 'look', says: expect.stringContaining('didn’t draw it either') } }])
+  })
+  it('is a fault where the old version did draw it', () => expect(told(3, 2)).toMatchObject([{ finding: { verdict: 'fault' } }]))
+  it('goes for an old version that couldn’t be drawn at all, but not for one whose page didn’t build', () => {
+    expect(unmatched(NAMES, drawn(failedFrom(2)), true, 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/In Chrome, .*didn’t draw it either/) }])
+    expect(unmatched(NAMES, drawn(failedFrom(2)), false, 'Chrome')).toMatchObject([{ verdict: 'fault' }])
+    expect(unmatched(NAMES, drawn(), true, 'Chrome')).toEqual([])
+  })
+})
+
+describe('a second try is always told', () => {
+  it('where the old version needed one as well', () => {
+    const all = compared(NAMES, 'chrome', { ...drawn(undefined, true), second: 'no passes' }, { ...drawn(), second: 'no passes' })
+    expect(all.looks.map(({ key }) => key)).toContain('second')
+  })
+  it('where the old version couldn’t be drawn', () =>
+    expect(unmatched(NAMES, { ...drawn(), second: 'no passes' }, true, 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringContaining('only drew at the second try') }]))
 })

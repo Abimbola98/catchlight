@@ -6,6 +6,8 @@ import { join, relative } from 'node:path'
 import { setTimeout as rest } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import { missing, visit, type Answer, type Engine } from './browsers.ts'
+import { older } from './older.ts'
+import { pagesToTry } from './sums/photo.ts'
 import type { Finding } from './sums/report.ts'
 import { BROWSER, type Chip, type Sizes, type Turn, beforeOpen, busiest, judgeTurns } from './sums/speed.ts'
 import { alone } from './turn.ts'
@@ -65,12 +67,23 @@ async function turns(engine: Engine, pages: string[], count: number, got: Turn[]
 }
 
 /** `busy`: the chip was never quiet, so the answer is known: nothing is drawn, and the next browser needn't wait to hear the same. */
-async function inBrowser(engine: Engine, pages: string[], busy: boolean): Promise<{ findings: Finding[]; ms?: number; busy?: boolean }> {
+/** One short drawing, to find which page draws the old version. */
+async function probe(engine: Engine, page: string, again: boolean): Promise<{ failed: string }> {
+  const [answer] = await visit(engine, [{ folder: page, steps: [step({ passes: 3 })] }], { drawing: true, limit: SECONDS })
+  const failed = 'failed' in answer ? answer.failed : (answer.ok[0] as Drawn).failed
+  // One bad moment isn't the page's fault
+  return failed && again ? probe(engine, page, false) : { failed }
+}
+
+async function inBrowser(engine: Engine, before: Version, page: string, order: ReturnType<typeof pagesToTry>, busy: boolean): Promise<{ findings: Finding[]; ms?: number; busy?: boolean }> {
   const lacks = await missing(engine)
   if (lacks) return { findings: [{ check: 'time', verdict: 'not checked', says: `In ${BROWSER[engine]}, the photo wasn’t timed: ${lacks}` }] }
   const got: Turn[][] = [[], []]
   const free = busy ? 'shared' : (console.log(`Timing the photo in ${BROWSER[engine]}…`), await watch(LONGEST))
   if (free === 'shared') return { ...judgeTurns(engine, got, free), busy: true }
+  const old = await older(before, order, (at, again) => probe(engine, at, again))
+  if ('failed' in old) return { findings: [{ check: 'time', verdict: 'not checked', says: `In ${BROWSER[engine]}, the photo couldn’t be timed, as the version this job started from didn’t draw it: ${old.failed}` }] }
+  const pages = [old.folder, page]
   await turns(engine, pages, TURNS, got)
   // One more round before saying that something is slower, or that there is no telling
   if (drew(got) && judgeTurns(engine, got, 'quiet').findings[0].verdict !== 'passed') await turns(engine, pages, MORE_TURNS, got)
@@ -78,22 +91,19 @@ async function inBrowser(engine: Engine, pages: string[], busy: boolean): Promis
   return judgeTurns(engine, got, free === 'unwatched' ? free : await watch(AFTERWARDS))
 }
 
-async function timed(before: Version, after: Version) {
-  const pages: string[] = []
-  for (const [v, version] of [before, after].entries()) {
-    try {
-      pages.push(await buildDrawing(version))
-    } catch (e) {
-      const which = v ? 'the new version' : 'the version this job started from'
-      const why = `The photo wasn’t timed, as this job’s drawing page didn’t build with ${which}: ${(e as Error).message}`
-      return { findings: [{ check: 'time', verdict: 'not checked', says: why } satisfies Finding], ms: {} }
-    }
+async function timed(before: Version, after: Version, files: string[]) {
+  let page: string
+  try {
+    page = await buildDrawing(after)
+  } catch (e) {
+    const why = `The photo wasn’t timed, as this job’s drawing page didn’t build with the new version: ${(e as Error).message}`
+    return { findings: [{ check: 'time', verdict: 'not checked', says: why } satisfies Finding], ms: {} }
   }
   const findings: Finding[] = [], ms: Partial<Record<Engine, number>> = {}
   let busy = false
   for (const engine of BOTH) {
     try {
-      const one = await inBrowser(engine, pages, busy)
+      const one = await inBrowser(engine, before, page, pagesToTry(files), busy)
       busy ||= !!one.busy
       findings.push(...one.findings)
       if (one.ms !== undefined) ms[engine] = one.ms
@@ -105,7 +115,7 @@ async function timed(before: Version, after: Version) {
 }
 
 /** Holds the turn at the graphics chip throughout, so that nothing of ours draws beside what is timed. */
-export const time = (before: Version, after: Version) => alone(() => timed(before, after), (words) => console.log(words))
+export const time = (before: Version, after: Version, files: string[]) => alone(() => timed(before, after, files), (words) => console.log(words))
 
 // Counted as gzip sends it. Fonts and `figure.bin` are squeezed already, and `.wasm` is counted whole.
 const TEXT = /\.(html|m?js|css|json|svg|webmanifest|txt)$/

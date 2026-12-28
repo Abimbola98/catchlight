@@ -227,12 +227,12 @@ async function savedSets({ before, after, folder, unpack, build }: Job): Promise
   return oldSets(await build(await unpack(before)), await build(await unpack(after)), folder)
 }
 
-async function thePhoto({ before, after, folder, unpack, figures }: Job): Promise<Finding[]> {
-  return photo(await unpack(before), await unpack(after), folder, figures)
+async function thePhoto({ before, after, files, folder, unpack, figures }: Job): Promise<Finding[]> {
+  return photo(await unpack(before), await unpack(after), folder, files, figures)
 }
 
-async function theTime({ before, after, unpack, figures }: Job): Promise<Finding[]> {
-  const { findings, ms } = await time(await unpack(before), await unpack(after))
+async function theTime({ before, after, files, unpack, figures }: Job): Promise<Finding[]> {
+  const { findings, ms } = await time(await unpack(before), await unpack(after), files)
   figures.measured.ms = ms as Record<'chrome' | 'safari', number>
   return findings
 }
