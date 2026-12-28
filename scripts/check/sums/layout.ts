@@ -72,6 +72,18 @@ export function apart(line: string) {
 }
 type Fault = ReturnType<typeof apart>
 
+// The hours and compass letters that the map and the 3D place put where the sun and north are
+const MARK = /\.(city-marks|event-time|dial-point)\b/
+// The two views that people turn and move, by the names of what is in them
+const VIEWS = [/\.city\b/, /\.(map|pinpoint|event-time|dial-point)\b|\.maplibregl-/]
+
+/** Whether a fault may only be where the scene has put a mark: cut off by its view's edge, or lying over something in that view. */
+export function placed({ kind, paths }: Fault): boolean {
+  if (!paths.some((path) => MARK.test(path))) return false
+  if (kind === 'cut' || kind === 'hidden altogether') return true
+  return kind === 'over each other' && VIEWS.some((view) => paths.every((path) => view.test(path)))
+}
+
 /** Faults that weren't there before. One of before excuses one of now: the same kind, with the same whole words in either order. */
 function fresh(before: string[], after: string[], reworded: [Part, Part][]): string[] {
   const old = before.map(apart)

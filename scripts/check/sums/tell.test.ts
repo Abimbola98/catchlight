@@ -26,6 +26,26 @@ describe('tell', () => {
     expect(all.filter((says) => says.startsWith('fault'))).toEqual(['fault: The reading in the gear list runs off the window in Set at phone width, as it first opens: “1/4 +0.3”, and 1 more like it. The same in 1 more view'])
   })
 
+  it('only points to a mark that the view cuts off, apart from the faults', () => {
+    const wrong = ['cut | div.city>div.city-marks>span.hour | 10:00', 'cut | div.city>div.city-tools>button.btn | Look round']
+    const changes = { ...nothing, wrong, resized: ['div.city>div.city-marks>span.hour | 10:00'] }
+    const all = results((v) => (v === two ? { changes } : undefined))
+    expect(said(all).slice(0, 2)).toEqual([
+      'look: A mark in the 3D place is cut off in Set at phone width, with two people: “10:00”. It stands where the view puts it, so it may only have moved',
+      'fault: A button in the 3D place is cut off in Set at phone width, with two people: “Look round”',
+    ])
+    expect(tell(all, VIEWS)[0]).toMatchObject({ view: two, engine: 'chrome' })
+    expect(inFull(all)).toContain('  to look at: cut | div.city>div.city-marks>span.hour | 10:00\n  fault: cut | div.city>div.city-tools>button.btn | Look round\n')
+  })
+
+  it('has words for the marks on the map', () => {
+    const changes = { ...nothing, wrong: ['cut | svg>g>text.event-time | 18:42', 'cut | div.pinpoint>svg>text.dial-point | N'] }
+    expect(said(results((v) => (v === two ? { changes } : undefined))).slice(0, 2)).toEqual([
+      expect.stringMatching(/^look: A time on the map is cut off/),
+      expect.stringMatching(/^look: A compass letter on the map is cut off/),
+    ])
+  })
+
   it('names a browser only where the other doesn’t agree', () => {
     const wrong = { changes: { ...nothing, wrong: [off('1/1')] } }
     const [both, one] = [results((v) => (v === first ? wrong : undefined)), results((v, engine) => (v === first && engine === 'safari' ? wrong : undefined))].map(said)

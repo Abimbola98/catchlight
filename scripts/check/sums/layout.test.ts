@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Got, type Part, type Picture, type Seen, type View, compare, differs, drawings, inTurn, judge, pairUp, redrawn } from './layout.ts'
+import { type Got, type Part, type Picture, type Seen, type View, apart, compare, differs, drawings, inTurn, judge, pairUp, placed, redrawn } from './layout.ts'
 
 const part = (words: string, y = 0, more: Partial<Part> = {}): Part => ({ path: 'ul.menu>li>button', box: [10, y, 80, 20], words, ...more })
 const seen = (parts: Part[], wrong: string[] = []): Seen => ({ parts, wrong })
@@ -208,5 +208,29 @@ describe('judge', () => {
     const tall = (y: number): Got => ({ seen: seen([part('Plan')]), tall: seen([part('Plan', y)]) })
     expect(judge(tall(0), tall(9))).toMatchObject({ changes: { shifted: 1 }, taller: true })
     expect(judge(shown([part('Plan')]), shown([part('Plan', 9)]))).toMatchObject({ changes: { shifted: 1 }, taller: false })
+  })
+})
+
+describe('marks that a scene puts in place', () => {
+  const soft = (line: string) => placed(apart(line))
+  const over = (a: string, b: string) => `over each other | ${a} / ${b} | “10:00” over “N”`
+  const [hour, compass, tool, credit] = ['div.city>div.city-marks>span.hour', 'div.city>div.city-marks>span.point', 'div.city-tools>div.seg>button.on', 'div.city>p.city-credit>span']
+  const [time, dial, control] = ['svg>g>text.event-time', 'div.pinpoint>svg>text.dial-point', 'div.maplibregl-ctrl>div.maplibregl-ctrl-attrib-inner>a']
+
+  it('are only to be looked at where the view’s edge cuts them, or they lie over something in it', () => {
+    expect([
+      `cut | ${hour} | 10:00`, `hidden altogether | ${hour} | 18:00`, `cut | ${time} | 18:42`, `cut | ${dial} | N`,
+      over(hour, compass), over(hour, tool), over(credit, hour), over(dial, time), over(control, time),
+    ].filter((line) => !soft(line))).toEqual([])
+  })
+
+  it('are faults in every other way, as the rest of those views and of the page are', () => {
+    expect([
+      // The buttons and credits by themselves, the plan's labels and words anywhere else
+      `cut | ${tool} | 3D`, `cut | ${credit} | © OpenStreetMap`, `cut | ${control} | © Mapterhorn`, over(tool, credit),
+      'cut | div.plan>svg>text.tag | Key', over('g.note>text', 'g.tag>text'), 'cut | li>button.gear-row>span.gear-read | 1/4',
+      // Over something outside the view, or the view itself being out of the window
+      over(hour, 'div.photo-bar>div.seg>button'), over(dial, hour), `off the window | ${hour} | 10:00`, `out of reach | ${hour} | 10:00`,
+    ].filter(soft)).toEqual([])
   })
 })

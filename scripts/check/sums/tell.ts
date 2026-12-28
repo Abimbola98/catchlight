@@ -1,6 +1,6 @@
 /** Puts into words what came of the screens, each thing said once. `layout.ts` finds it. */
 
-import { type Miss, type Result, type Side, type View, type Width, SCREENS, WIDTHS, apart, called, changed, kinds, whole } from './layout.ts'
+import { type Miss, type Result, type Side, type View, type Width, SCREENS, WIDTHS, apart, called, changed, kinds, placed, whole } from './layout.ts'
 import type { Engine, Verdict } from './report.ts'
 
 /** A finding, and the view and browser whose picture shows it, or every view that passed. */
@@ -46,6 +46,7 @@ const PLACES: Record<string, string> = {
   plan: 'something on the plan', item: 'a label on the plan', tag: 'a label on the plan', note: 'a label on the plan', 'iso-label': 'a label on the plan', scalebar: 'the scale of the plan',
   date: 'something beside the date', 'day-now': 'something beside the time of day', 'day-band': 'something in the strip of the day', 'day-hours': 'an hour in the strip of the day', 'day-sun': 'the sun beside the strip of the day', 'day-counts': 'what the shade counts', counted: 'what the shade counts', place: 'the name of the place',
   map: 'something on the map', 'maplibregl-ctrl': 'something on the map', city: 'something in the 3D place', 'city-marks': 'a mark in the 3D place', 'city-tools': 'a button in the 3D place', 'city-credit': 'the credits in the 3D place', card: 'something in the shot card', 'card-sheet': 'something in the shot card',
+  'event-time': 'a time on the map', 'dial-point': 'a compass letter on the map',
 }
 const VAGUE = 'something'
 const classes = (path: string) => path.split('>').map((tag) => tag.split('.')[1])
@@ -68,17 +69,18 @@ function blamed(faults: Fault[]): (fault: Fault) => string {
   return ({ paths }) => paths.reduce((a, b) => (count(b) > count(a) ? b : a))
 }
 
-/** What is wrong, and wasn't before. Where there was nothing to compare, it may have been, so that is only pointed to. */
+/** What is wrong, and wasn't before. Where there was nothing to compare, it may have been, so that is only pointed to, as a mark that the scene puts in place is. */
 function faults(results: Result[]): Said[] {
   const all = results.flatMap((result) => result.changes.wrong.map((line): Fault => ({ result, ...apart(line) })))
   const blame = blamed(all)
-  return grouped(all, (fault) => (WHOLE[fault.kind] ? fault.kind : `${fault.kind} | ${sorts(blame(fault))}`)).map((group) => {
+  return grouped(all, (fault) => (WHOLE[fault.kind] ? fault.kind : `${fault.kind} | ${sorts(blame(fault))} | ${placed(fault)}`)).map((group) => {
     // Those that could be compared speak for the others
     const sure = group.filter(({ result }) => !result.miss), told = [...sure, ...group.filter(({ result }) => result.miss)]
     const [first] = told, { kind, words } = first, where = called(first.result.view), others = new Set(group.map((fault) => fault.words)).size - 1
     const what = WHOLE[kind]?.(where) ?? `${capital(named(blame(first)))} ${WRONG[kind]} in ${where}`
-    const says = `${what}${words && `: ${quoted(words)}`}${others ? `, and ${others} more like it` : ''}${sure.length ? '' : '. There was nothing to compare that with'}`
-    return finding(sure.length ? 'fault' : 'look', says, told.map(({ result }) => result), results)
+    const why = !sure.length ? '. There was nothing to compare that with' : placed(first) ? '. It stands where the view puts it, so it may only have moved' : ''
+    const says = `${what}${words && `: ${quoted(words)}`}${others ? `, and ${others} more like it` : ''}${why}`
+    return finding(sure.length && !placed(first) ? 'fault' : 'look', says, told.map(({ result }) => result), results)
   })
 }
 
@@ -236,7 +238,7 @@ export const tell = (results: Result[], all: View[]): Said[] => [...faults(resul
 export function inFull(results: Result[]): string {
   const text = (result: Result) => [
     ...(result.miss ? [`${result.miss.verdict}: ${inWhole(result.miss)}`] : []),
-    ...result.changes.wrong.map((fault) => `${result.miss ? 'wrong, with nothing to compare' : 'fault'}: ${fault}`),
+    ...result.changes.wrong.map((fault) => `${result.miss ? 'wrong, with nothing to compare' : placed(apart(fault)) ? 'to look at' : 'fault'}: ${fault}`),
     ...KINDS.flatMap((kind) => lines(result, kind).map((line) => `${CHANGES[kind].toLowerCase()}: ${line}`)),
     ...(result.changes.shifted ? [`moved: ${result.changes.shifted}`] : []),
     ...(result.alike ? [] : ['the pictures differ']),
