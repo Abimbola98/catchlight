@@ -643,7 +643,7 @@ it('asks about a download a tenth bigger', () => {
 
 > - The renderer paces itself by screen refreshes. Out of sight that goes wrong: the same version took 24 to 80 ms a pass. Time it only with `npm run check -- time`, which holds its pace, and with nothing else using the graphics chip.
 > - A check has a Chrome of its own, out of sight. If the owner's was closed when it started, Chrome won't open from the Dock and links they click go nowhere until that part of the check is over: macOS hands both to the copy that started first. Nothing is broken, and it passes by itself.
-> - `npm run check` presses the app's buttons by their words, and finds things on the page by their class names. When a job renames one on purpose, `npm test` says which has gone: put the new name beside the old one in `scripts/check/screens.ts` or `scripts/check/oldSets.ts`, because the version before still has the old one.
+> - `npm run check` presses the app's buttons by their words, and finds things on the page by their class names. When a job renames one on purpose, `npm test` says which has gone and from which file: put the new name beside the old one there, because the version before still has the old one.
 
 - [ ] **Step 5: Add to `README.md`,** under "Changing it", as step 2, moving the others down:
 
@@ -681,8 +681,8 @@ You're given a commit, what the owner asked for, what changed, and what should l
 
 1. Your copy starts from main. Go to the job with `git checkout --detach <commit>`. There's nothing to install.
 2. Read the whole change with `git diff <start> <commit>`. If you weren't told the start, it's what `git merge-base origin/main <commit>` prints. Set the change against what the owner asked for. Something missing is a fault. So is something changed that they didn't ask for and the note doesn't mention.
-3. Run `npm run check -- --before <start>` once, in the background. It picks its checks from the files that changed. Add one with `--also <check>` if you were asked to, or if the change could affect it another way. It takes up to ten minutes, and longer if another chat is drawing. Wait until it prints a line starting with `Finished`, and don't answer before then.
-4. Read the report it names. For each "look", open the pictures and set them against the note. What the note explains is fine. What it doesn't explain is a fault.
+3. Run `npm run check -- --before <start>` once, in the background. It picks its checks from the files that changed. Add one with `--also <check>` if you were asked to, or if the change could affect it another way. The checks are `tests`, `rules`, `names`, `screens`, `sets`, `photo`, `time`, `size` and `ipad`. It takes up to ten minutes, and longer if another chat is drawing. Wait until it prints a line starting with `Finished`, and don't answer before then.
+4. Read the whole report it names. Where a list ends in "And 3 more", or another number, the rest are in `findings.json` beside it. For each thing under "To look at", open the pictures or files it names and set them against the note. What the note explains is fine. What it doesn't explain is a fault. A photo of a real person among the job's files is always a fault.
 5. Read every word the app now shows that it didn't before. The subject is "they", and two of them are "Person 1" and "Person 2". Anything a photographer wouldn't say is a fault.
 
 Don't change a file, commit, push, or open a pull request. Don't open the live site, a test link or the owner's own browser. Draw the photo only through `npm run check`, which makes chats take turns.
@@ -693,10 +693,13 @@ Answer in this shape and add nothing:
 
 **Passed**, **Faults found** or **Not fully checked**
 - Each fault on a line: what's wrong, where, and how to see it, with the file or picture.
+- If the report says that this job changes the checks themselves, that line, with the files it names.
 - Each thing for the owner to decide, on a line.
 - What you checked, on one line.
 - What you couldn't check, on one line. Always include Google's real city, a real phone and a real older iPad.
 - The report's folder.
+
+Which of the three: **Faults found** if there is any fault. If there is none, **Not fully checked** if the report lists anything as not checked, or you didn't look at something it asked you to. Otherwise **Passed**. What the report calls not needed, Google's real city, a real phone and a real older iPad don't stand in its way.
 ```
 
 - [ ] **Step 2: Commit.** `git commit -m "Add the Checker"`

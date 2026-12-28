@@ -60,7 +60,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - The live site and every test link share one store and its 2,000 free writes a month. Going over closes it for 30 days. Keep the pauses in `src/sync/client.ts`, and never save to a test link in a loop.
 - The renderer paces itself by screen refreshes. Out of sight that goes wrong: the same version took 24 to 80 ms a pass. Time it only with `npm run check -- time`, which holds its pace, and with nothing else using the graphics chip.
 - A check has a Chrome of its own, out of sight. If the owner's was closed when it started, Chrome won't open from the Dock and links they click go nowhere until that part of the check is over: macOS hands both to the copy that started first. Nothing is broken, and it passes by itself.
-- `npm run check` presses the app's buttons by their words, and finds things on the page by their class names. When a job renames one on purpose, `npm test` says which has gone: put the new name beside the old one in `scripts/check/screens.ts` or `scripts/check/oldSets.ts`, because the version before still has the old one.
+- `npm run check` presses the app's buttons by their words, and finds things on the page by their class names. When a job renames one on purpose, `npm test` says which has gone and from which file: put the new name beside the old one there, because the version before still has the old one.
 
 ## Known limits
 
