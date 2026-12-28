@@ -2,7 +2,7 @@
 
 import { type ChildProcess, type ChildProcessByStdio, type SpawnOptions, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { Readable } from 'node:stream'
@@ -230,9 +230,36 @@ export async function build(v: Version): Promise<string> {
   return to
 }
 
-/** Deletes what hasn't been used for 14 days: copies, builds, reports, packages, the programs for Safari's engine, and anything left half made. */
+const TOOLS = fileURLToPath(new URL('.', import.meta.url))
+
+/**
+ * The page that draws the standard sets (`drawing/`), built with `@app` meaning that version's `src`. `tools` is the
+ * folder that holds the page: the one that is running, or an older version's own where that one's renderer needs it.
+ */
+export async function buildDrawing(v: Version, tools = TOOLS): Promise<string> {
+  const page = join(tools, 'drawing'), sets = join(tools, 'sets.json')
+  // Named for the page as well as the version, or a change to the page would go unnoticed
+  const hash = createHash('sha256')
+  for (const file of [...readdirSync(page).sort().map((name) => join(page, name)), sets]) hash.update(basename(file)).update(readFileSync(file))
+  const to = join(HOME, 'drawing', `${v.commit}-${hash.digest('hex').slice(0, 12)}`)
+  await made(to, (part) => scratch(v, async (folder) => {
+    const at = join(folder, 'check-page')
+    for (const kind of ['drawing', 'sums']) cpSync(join(tools, kind), join(at, kind), { recursive: true })
+    const config = {
+      root: join(at, 'drawing'), base: './', resolve: { alias: { '@app': join(folder, 'src') } },
+      build: { outDir: part, emptyOutDir: true, target: 'es2023', chunkSizeWarningLimit: 5000, assetsInlineLimit: 0 },
+    }
+    writeFileSync(join(at, 'vite.config.mjs'), `export default ${JSON.stringify(config)}\n`)
+    const { ok, out } = await run('npx', ['--no-install', 'vite', 'build', '--config', join(at, 'vite.config.mjs')], { cwd: folder, limit: 600 })
+    if (!ok) throw new Error(`The page that draws the photo didn’t build with version ${v.commit.slice(0, 7)}: ${why(out)}`)
+    copyFileSync(sets, join(part, 'sets.json'))
+  }))
+  return to
+}
+
+/** Deletes what hasn't been used for 14 days: copies, builds, drawing pages, reports, packages, the programs for Safari's engine, and anything left half made. */
 export function tidy() {
-  for (const folder of [HOME, ...['copies', 'built', 'reports', 'packages', 'scratch'].map((kind) => join(HOME, kind))]) {
+  for (const folder of [HOME, ...['copies', 'built', 'drawing', 'reports', 'packages', 'scratch'].map((kind) => join(HOME, kind))]) {
     if (!existsSync(folder)) continue
     for (const name of readdirSync(folder)) {
       // The programs stand in `HOME` itself, beside what the map services said, which is kept for good

@@ -450,9 +450,9 @@ it('measures blocks in stops, and calls black black', () => {
 
   Also: `judgePicture` is "passed" for identical blocks and for a worst block of 0.06, and "look" for 0.3. `judgeEngines` is "passed" at 0.24 and "fault" at 0.6.
 
-- [ ] **Step 2: Write the failing tests for `alone`:** `one at a time` (two started together never overlap, and the second says "Waiting for another check to finish drawing"), and `takes over from a check that has gone` (a turn held by a process number that isn't running is taken within 2 seconds).
+- [ ] **Step 2: Write the failing tests for `alone`:** `one at a time` (two started together never overlap, and the second says "Waiting for another check to finish drawing"), `takes over from a check that has gone` (a real process takes the turn and is killed, and the turn is had within 2 seconds), and two separate processes wait for each other.
 
-- [ ] **Step 3: Run them, see them fail, implement `compare.ts` and `turn.ts`, and see them pass.** `apart` is `log2((b + f) / (a + f))` for each block, with `f` at 0.18 ÷ 64, where the photo is black, and `share` is how much of the photo is over `GRAIN`. The turn is the folder `HOME/turn`, made with `mkdir`, which only one process can do, with its process number inside.
+- [ ] **Step 3: Run them, see them fail, implement `compare.ts` and `turn.ts`, and see them pass.** `apart` is `log2((b + f) / (a + f))` for each block, with `f` at 0.18 ÷ 64, where the photo is black, and `share` is how much of the photo is over `GRAIN`. The turn is the file `HOME/turn`, opened with macOS's `O_EXLOCK` (`0x20`) and `O_NONBLOCK`, which locks it in one step and throws `EAGAIN` while another has it. The system lets go when the process ends, however it ends, so nothing is left behind. The file is never deleted.
 
 - [ ] **Step 4: Make `sets.json`** by running this once from the project folder. The sets are kept as files, not built by each version, so that both draw the same thing.
 
@@ -476,7 +476,7 @@ const sets = [
 - [ ] **Step 5: Write `drawing/spots.ts`.** This worked in the trial, in both engines, and type-checks against the app. Its imports come from `@app/engine/` (`color`, `meter`, `scene`, `vec`) and `@app/render/` (`assemble`, `figure`), with `Spot` from `../sums/compare.ts`.
 
 ```ts
-/** What the renderer keeps for each pixel, row by row from the bottom left, four numbers each: light; which way the surface faces, and how far off it is; its colour. */
+/** What the renderer keeps for each pixel, row by row from the bottom left, four numbers each: light; which way the surface faces, and how far ahead of the lens it is; its colour. */
 export interface Kept { w: number; h: number; light: Float32Array; facing: Float32Array; colour: Float32Array }
 
 const at3 = (a: Float32Array, i: number): Vec3 => [a[i * 4], a[i * 4 + 1], a[i * 4 + 2]]
@@ -496,7 +496,8 @@ export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k:
     for (let i = 0; i < p.w * p.h; i++) {
       const far = p.facing[i * 4 + 3], raw = at3(p.facing, i), l = len(raw)
       if (far <= 0 || far > 30 || l < 0.97) continue // sky, or an edge that mixes two surfaces
-      const d = way(i % p.w, Math.floor(i / p.w)), spot = add(view.pos, scale(d, far / len(d))), facing = scale(raw, 1 / l)
+      // `far` is measured straight ahead of the lens, and `way` goes one metre that way
+      const spot = add(view.pos, scale(way(i % p.w, Math.floor(i / p.w)), far)), facing = scale(raw, 1 / l)
       const [x, y, z] = onHead(sub(own(scale(sub(spot, [who.x, 0, who.z]), 1 / big)), head.o)).map((v) => v * 100) // centimetres
       const [a, b, c] = onHead(own(facing)), round = (Math.atan2(a, c) * 180) / Math.PI, rise = (Math.asin(b) * 180) / Math.PI
       const skin = (y > -4.5 && y < -1.2) || (y > 3.8 && y < 6) // cheeks and forehead, clear of eyes, brows, lips and hair
@@ -511,7 +512,7 @@ export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k:
   const seen = paper(s).flatMap((q) => {
     const v = sub(q, view.pos), z = dot(v, view.fwd), near: number[] = []
     const x0 = Math.round(((dot(v, view.right) / z / view.tan[0] + 1) / 2) * p.w), y0 = Math.round(((dot(v, view.up) / z / view.tan[1] + 1) / 2) * p.h)
-    for (let y = y0 - 4; y <= y0 + 4; y++) for (let x = x0 - 4; x <= x0 + 4; x++) if (x >= 0 && y >= 0 && x < p.w && y < p.h && Math.abs(p.facing[(y * p.w + x) * 4 + 3] - len(v)) < 0.12) near.push(falling(p, y * p.w + x))
+    for (let y = y0 - 4; y <= y0 + 4; y++) for (let x = x0 - 4; x <= x0 + 4; x++) if (x >= 0 && y >= 0 && x < p.w && y < p.h && Math.abs(p.facing[(y * p.w + x) * 4 + 3] - z) < 0.12) near.push(falling(p, y * p.w + x))
     return near.length < 60 ? [] : [{ photo: mean(near), meter: lightOn(k, q, [0, 0, 1], null) }] // otherwise someone stands in front of it
   })
   if (paper(s).length) out.push({ where: 'backdrop', used: seen.length, gap: stops(seen.map((x) => x.photo), seen.map((x) => x.meter)) })

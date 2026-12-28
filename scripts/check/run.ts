@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { keepFile, oldSets } from './oldSets.ts'
+import { photo } from './photo.ts'
 import { screens } from './screens.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
@@ -214,8 +215,12 @@ async function savedSets({ before, after, folder, unpack, build }: Job): Promise
   return oldSets(await build(await unpack(before)), await build(await unpack(after)), folder)
 }
 
+async function thePhoto({ before, after, folder, unpack }: Job): Promise<Finding[]> {
+  return photo(await unpack(before), await unpack(after), folder)
+}
+
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets, photo: thePhoto }
 
 function asked(args: string[]) {
   const text = { type: 'string' } as const
