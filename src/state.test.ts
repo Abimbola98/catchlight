@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { changes, mainChange } from './engine/boards.ts'
 import { buildEmitter } from './engine/emitter.ts'
 import { readSet } from './engine/meter.ts'
+import { focusDistanceOf } from './engine/optics.ts'
 import { outdoorLight } from './engine/outdoors.ts'
 import { buildRecipe, panelAround, personBeside } from './engine/presets.ts'
 import { FRAMINGS, frameSubject, middle, withSecond, without } from './engine/scene.ts'
@@ -169,5 +170,63 @@ describe('reflectors and flags', () => {
     expect(isScene(file)).toBe(true)
     expect(readSet(file).boards).toEqual(old.panels)
     expect(readSet(file).panels).toHaveLength(2)
+  })
+})
+
+describe('camera focus and optics compatibility', () => {
+  const old = JSON.parse(JSON.stringify(buildRecipe('rembrandt')))
+
+  it('opens legacy sets with no focus or blade fields and focuses on the face', () => {
+    expect('focus' in old.camera).toBe(false)
+    expect('focusDistance' in old.camera).toBe(false)
+    expect('blades' in old.camera).toBe(false)
+    expect(isScene(old)).toBe(true)
+    expect(focusDistanceOf(old)).toBeGreaterThan(0.5)
+  })
+
+  it('accepts valid focus modes and blade counts', () => {
+    for (const camera of [
+      { ...old.camera, focus: 'subject' },
+      { ...old.camera, focus: 'second' },
+      { ...old.camera, focus: 'both' },
+      { ...old.camera, focus: 'manual', focusDistance: 2.1 },
+      { ...old.camera, blades: 0 },
+      { ...old.camera, blades: 5 },
+      { ...old.camera, blades: 9 },
+      { ...old.camera, blades: 11 },
+      { ...old.camera, blades: 15 },
+    ]) expect(isScene({ ...old, camera })).toBe(true)
+  })
+
+  it('rejects damaged camera focus, distance, blade, or lens values', () => {
+    for (const bad of [
+      { ...old.camera, focus: 'bogus' },
+      { ...old.camera, focus: 'manual' },
+      { ...old.camera, focus: 'manual', focusDistance: 0 },
+      { ...old.camera, focus: 'manual', focusDistance: -1.5 },
+      { ...old.camera, focus: 'manual', focusDistance: Number.NaN },
+      { ...old.camera, focusDistance: -2 },
+      { ...old.camera, blades: 3 },
+      { ...old.camera, blades: 4 },
+      { ...old.camera, blades: 16 },
+      { ...old.camera, blades: 6.5 },
+      { ...old.camera, blades: -7 },
+      { ...old.camera, aperture: 0 },
+      { ...old.camera, focal: -50 },
+      { ...old.camera, sensor: 0 },
+    ]) expect(isScene({ ...old, camera: bad })).toBe(false)
+  })
+
+  it('clears person-targeted focus when a second person leaves, while keeping manual focus', () => {
+    const pair = withSecond(old, personBeside(old))
+    for (const focus of ['subject', 'second', 'both'] as const) {
+      const back = without({ ...pair, camera: { ...pair.camera, focus } }, 'second')
+      expect('focus' in back.camera).toBe(false)
+      expect(isScene(JSON.parse(JSON.stringify(back)))).toBe(true)
+    }
+    const manual = without({ ...pair, camera: { ...pair.camera, focus: 'manual', focusDistance: 2.35 } }, 'second')
+    expect(manual.camera.focus).toBe('manual')
+    expect(manual.camera.focusDistance).toBe(2.35)
+    expect(isScene(JSON.parse(JSON.stringify(manual)))).toBe(true)
   })
 })

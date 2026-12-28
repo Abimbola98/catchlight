@@ -168,10 +168,17 @@ function firstStamps(plan: OutdoorPlan, kit = FIRST_KIT, custom: CustomLight[] =
 export function isScene(v: unknown): v is SetScene {
   const s = v as SetScene
   const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  const pos = (x: unknown) => num(x) && (x as number) > 0
   const person = (p: Subject) => num(p.x) && num(p.z) && num(p.tall)
+  const c = s?.camera
+  const camOk =
+    !!c && typeof c === 'object' && num(c.x) && num(c.z) && pos(c.aperture) && pos(c.focal) && (c.sensor === undefined || pos(c.sensor)) &&
+    (c.focus === undefined || c.focus === 'subject' || c.focus === 'second' || c.focus === 'both' || (c.focus === 'manual' && pos(c.focusDistance))) &&
+    (c.focusDistance === undefined || pos(c.focusDistance)) &&
+    (c.blades === undefined || (Number.isInteger(c.blades) && (c.blades === 0 || (c.blades >= 5 && c.blades <= 15))))
   return (
-    !!s && typeof s === 'object' && Array.isArray(s.lights) && Array.isArray(s.panels) && !!s.subject && !!s.camera && !!s.backdrop && !!s.room &&
-    person(s.subject) && (!s.second || person(s.second)) && num(s.camera.x) && num(s.camera.z) && num(s.camera.aperture) && num(s.camera.focal) &&
+    !!s && typeof s === 'object' && Array.isArray(s.lights) && Array.isArray(s.panels) && !!s.subject && camOk && !!s.backdrop && !!s.room &&
+    person(s.subject) && (!s.second || person(s.second)) &&
     s.lights.every((l) => typeof l.id === 'string' && typeof l.specId === 'string' && num(l.x) && num(l.z) && num(l.height) && num(l.power)) &&
     s.panels.every((p) => typeof p.id === 'string' && num(p.x) && num(p.z) && num(p.w) && num(p.h))
   )

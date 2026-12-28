@@ -2,6 +2,7 @@ import { type PointerEvent as RPointerEvent, useCallback, useEffect, useLayoutEf
 import { mainChange, partName } from '../engine/boards.ts'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { bounces, faces, glance, metered, panelCard, standing } from '../engine/meter.ts'
+import { depthOfField, focusDistanceOf } from '../engine/optics.ts'
 import { exposureScale, formatAperture, formatStops, luxSecondsFor } from '../engine/photometry.ts'
 import { NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint, withPerson } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
@@ -226,12 +227,26 @@ export function PlanView() {
   const frame = cameraFrame(camera, mid)
   const [tanX] = frameTangents(camera)
   const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
-  const reach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - mid.x, camera.z - mid.z) + 1.5
+  const dof = depthOfField(camera, focusDistanceOf(scene))
+  const horiz = Math.hypot(frame.fwd[0], frame.fwd[2]) || 1
+  const floorRun = (d: number) => (d - (face - camera.height) * frame.fwd[1]) / horiz
+  const rFocus = Math.max(0.05, floorRun(dof.focus))
+  const baseReach = studio && backdrop.on ? Math.abs((camera.z + backdrop.distance) / Math.max(0.3, Math.abs(Math.cos(camYaw)))) : Math.hypot(camera.x - mid.x, camera.z - mid.z) + 1.5
+  const reach = Math.max(baseReach, rFocus + 0.5)
   const edge = (s: number): Vec3 => {
     const a = camYaw + Math.atan(tanX) * s
     const l = reach / Math.cos(Math.atan(tanX))
     return [camera.x + Math.sin(a) * l, 0, camera.z + Math.cos(a) * l]
   }
+  const uFwd: P2 = [Math.sin(camYaw), Math.cos(camYaw)]
+  const uRight: P2 = [Math.cos(camYaw), -Math.sin(camYaw)]
+  const slicePt = (r: number, side: number): P2 => [
+    X(camera.x + uFwd[0] * r + uRight[0] * side * r * tanX),
+    Y(camera.z + uFwd[1] * r + uRight[1] * side * r * tanX),
+  ]
+  const rNear = clamp(floorRun(dof.near), 0.05, reach)
+  const rFarRaw = Number.isFinite(dof.far) ? floorRun(dof.far) : Infinity
+  const rFar = clamp(rFarRaw, rNear, reach)
   const gridLines = useMemo(() => {
     const [x0, z0] = world(0, 0)
     const [x1, z1] = world(w, h)
@@ -309,6 +324,12 @@ export function PlanView() {
           </g>
         )}
         <path d={path([P(frame.pos), P(edge(-1)), P(edge(1))])} className="cone" />
+        <g className={`dof${is('camera') ? ' on' : ''}`}>
+          {rFar > rNear + 1e-4 && <path d={path([slicePt(rNear, -1), slicePt(rFar, -1), slicePt(rFar, 1), slicePt(rNear, 1)])} className="dof-band" />}
+          {rNear > 0.05 && rNear < reach && <path d={path([slicePt(rNear, -1), slicePt(rNear, 1)], false)} className="dof-edge" />}
+          {Number.isFinite(rFarRaw) && rFarRaw > 0.05 && rFarRaw < reach && <path d={path([slicePt(rFarRaw, -1), slicePt(rFarRaw, 1)], false)} className="dof-edge" />}
+          <path d={path([slicePt(rFocus, -1), slicePt(rFocus, 1)], false)} className="dof-focus" />
+        </g>
         {levels.map((l) => (
           <g key={l.f} className={l.own ? 'iso own' : 'iso'}>
             {l.lines.map((line, i) => <path key={i} d={path(line.map(([x, z]): P2 => [X(x), Y(z)]), false)} />)}
