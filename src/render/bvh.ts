@@ -4,6 +4,8 @@
  * A count of 0 means the child is another node; otherwise it is a run of triangles.
  */
 
+import type { Vec3 } from '../engine/vec.ts'
+
 export interface Bvh {
   nodes: Float32Array
   nodeCount: number
@@ -318,4 +320,78 @@ export function blockedBetween(b: Bvh, pos: Float32Array, idx: Uint32Array, o: A
     }
   }
   return false
+}
+
+/** Closest hit distance along a ray in `(1e-5, maxDist)`, or `-1` on miss. */
+export function rayHit(b: Bvh, pos: Float32Array, idx: Uint32Array, o: Vec3, d: Vec3, maxDist: number): number {
+  if (!b.nodeCount) return -1
+  const { nodes, order } = b
+  const inv = [1 / (d[0] || 1e-12), 1 / (d[1] || 1e-12), 1 / (d[2] || 1e-12)]
+  let best = maxDist
+  let hit = false
+  const stack = [0]
+  while (stack.length) {
+    const id = stack.pop()!
+    const n = id * 16
+    let n0 = 0, f0 = best
+    let n1 = 0, f1 = best
+    for (let a = 0; a < 3; a++) {
+      const p0 = (nodes[n + a] - o[a]) * inv[a], q0 = (nodes[n + 3 + a] - o[a]) * inv[a]
+      n0 = Math.max(n0, Math.min(p0, q0))
+      f0 = Math.min(f0, Math.max(p0, q0))
+      const p1 = (nodes[n + 6 + a] - o[a]) * inv[a], q1 = (nodes[n + 9 + a] - o[a]) * inv[a]
+      n1 = Math.max(n1, Math.min(p1, q1))
+      f1 = Math.min(f1, Math.max(p1, q1))
+    }
+    let h0 = n0 <= f0
+    let h1 = n1 <= f1
+    const i0 = nodes[n + 12], i1 = nodes[n + 13]
+    const c0 = nodes[n + 14], c1 = nodes[n + 15]
+    const testLeaf = (at: number, cnt: number) => {
+      for (let i = at; i < at + cnt; i++) {
+        const t = order[i] * 3
+        const A = idx[t] * 3, B = idx[t + 1] * 3, C = idx[t + 2] * 3
+        const e1x = pos[B] - pos[A], e1y = pos[B + 1] - pos[A + 1], e1z = pos[B + 2] - pos[A + 2]
+        const e2x = pos[C] - pos[A], e2y = pos[C + 1] - pos[A + 1], e2z = pos[C + 2] - pos[A + 2]
+        const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x
+        const det = e1x * px + e1y * py + e1z * pz
+        if (Math.abs(det) < 1e-16) continue
+        const sx = o[0] - pos[A], sy = o[1] - pos[A + 1], sz = o[2] - pos[A + 2]
+        const u = (sx * px + sy * py + sz * pz) / det
+        if (u < 0 || u > 1) continue
+        const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x
+        const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det
+        if (v < 0 || u + v > 1) continue
+        const h = (e2x * qx + e2y * qy + e2z * qz) / det
+        if (h > 1e-5 && h < best) {
+          best = h
+          hit = true
+        }
+      }
+    }
+    if (h0 && c0 > 0) {
+      testLeaf(i0, c0)
+      h0 = false
+    }
+    if (h1 && c1 > 0 && n1 <= best) {
+      testLeaf(i1, c1)
+      h1 = false
+    }
+    if (h0 && n0 > best) h0 = false
+    if (h1 && n1 > best) h1 = false
+    const go0 = h0 && i0 > id
+    const go1 = h1 && i1 > id
+    if (go0 && go1) {
+      if (n0 < n1) {
+        stack.push(i1, i0)
+      } else {
+        stack.push(i0, i1)
+      }
+    } else if (go0) {
+      stack.push(i0)
+    } else if (go1) {
+      stack.push(i1)
+    }
+  }
+  return hit ? best : -1
 }

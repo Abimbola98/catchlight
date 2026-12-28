@@ -10,6 +10,42 @@ export function formatLength(m: number, units: Units): string {
   return `${inches < 0 ? '−' : ''}${feet}′${rest ? ` ${rest}″` : ''}`
 }
 
+/** A depth span as photographers say it: 15 cm, 4.5 cm, 1.45 m, or 6″, 4′ 9″. */
+export function formatDepth(metres: number, units: Units): string {
+  if (!Number.isFinite(metres)) return 'infinity'
+  if (units === 'm') {
+    if (metres < 0.01) return `${Math.max(1, Math.round(metres * 1000))} mm`
+    if (metres < 0.1) return `${(metres * 100).toFixed(1)} cm`
+    if (metres < 1) return `${Math.round(metres * 100)} cm`
+    return `${metres.toFixed(metres < 10 ? 2 : 1)} m`
+  }
+  const inches = metres * 39.3700787
+  if (inches < 11.5) return `${inches < 6 ? inches.toFixed(1) : Math.round(inches)}″`
+  return formatLength(metres, 'ft')
+}
+
+/** Near to far sharp range in plain words: "1.94 to 2.09 m" or "1.85 m to infinity". */
+export function formatSharpRange(near: number, far: number, units: Units): string {
+  if (!Number.isFinite(far)) return `${formatLength(near, units)} to infinity`
+  if (units === 'm') return `${near.toFixed(2)} to ${far.toFixed(far < 10 ? 2 : 1)} m`
+  return `${formatLength(near, 'ft')} to ${formatLength(far, 'ft')}`
+}
+
+/** Compact sharp range for tight labels and shot cards: "1.9–2.1 m", "1.97–2.03 m", or "1.9 m–∞". */
+export function formatSharpCompact(near: number, far: number, units: Units): string {
+  if (!Number.isFinite(far)) {
+    if (units === 'm') return `${near.toFixed(near < 10 ? 1 : 0)} m–∞`
+    return `${formatLength(near, 'ft')}–∞`
+  }
+  if (units === 'm') {
+    const tight = far - near < 0.3 && far < 10
+    const a = near.toFixed(tight ? 2 : near < 10 ? 1 : 0)
+    const b = far.toFixed(tight ? 2 : far < 10 ? 1 : 0)
+    return `${a}–${b} m`
+  }
+  return `${formatLength(near, 'ft')}–${formatLength(far, 'ft')}`
+}
+
 /** Reads "1.35", "135cm", "4'5", "4 ft 5 in" or "53in" and gives metres. */
 export function parseLength(text: string, units: Units): number | null {
   const t = text.trim().toLowerCase().replaceAll('−', '-').replace(',', '.')

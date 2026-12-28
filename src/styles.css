@@ -171,6 +171,12 @@ summary:hover { color: var(--text); }
 .sweep { fill: #fff; fill-opacity: .035; }
 .roll { stroke: #0009; }
 .cone { fill: #fff; fill-opacity: .035; stroke: #fff; stroke-opacity: .28; stroke-dasharray: 5 4; }
+.dof { pointer-events: none; }
+.dof-band { fill: var(--index); fill-opacity: .09; }
+.dof.on .dof-band { fill-opacity: .16; }
+.dof-edge { fill: none; stroke: var(--index); stroke-opacity: .34; stroke-width: 1; stroke-dasharray: 2 3; }
+.dof-focus { fill: none; stroke: var(--index); stroke-opacity: .68; stroke-width: 1.3; }
+.dof.on .dof-focus { stroke-opacity: .95; stroke-width: 1.7; }
 .iso path { fill: none; stroke: #fff; stroke-opacity: .34; stroke-width: 1; }
 .iso.own path { stroke-opacity: .85; stroke-width: 1.5; }
 .iso-label text { paint-order: stroke; stroke: #000b; stroke-width: 4px; stroke-linejoin: round; fill: #e4e4e4; pointer-events: none; }
@@ -361,14 +367,17 @@ summary:hover { color: var(--text); }
 /* Some browsers turn a picture white when they stop drawing it, and the words over it could not be read */
 canvas:has(+ .photo-wait) { visibility: hidden; }
 .photo-progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: #fff; transform-origin: left; transform: scaleX(0); transition: opacity .6s; opacity: .8; }
-.photo-bar { display: flex; align-items: center; gap: 4px 10px; padding: 8px 12px; flex-wrap: wrap; }
+.photo-bar { display: flex; align-items: center; gap: 6px 8px; padding: 8px 12px; flex-wrap: wrap; }
 .photo-data { font: 500 14px var(--narrow); color: var(--text-2); margin-right: auto; white-space: nowrap; }
 .zones { display: flex; padding: 8px 12px 0; }
 .zones span { flex: 1; text-align: center; font: 600 12px/20px var(--narrow); color: #fff; text-shadow: 0 0 3px #000a; }
-.spot { position: absolute; pointer-events: none; }
+.spot, .focus-mark { position: absolute; pointer-events: none; }
 .spot i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0008, inset 0 0 0 1px #0008; }
-.spot span { position: absolute; left: 13px; top: -11px; background: #000c; border-radius: 5px; padding: 1px 7px; font: 600 13px/20px var(--narrow); white-space: nowrap; }
-.spot span.left { left: auto; right: 13px; }
+.spot span, .focus-mark span { position: absolute; left: 13px; top: -11px; background: #000c; border-radius: 5px; padding: 1px 7px; font: 600 13px/20px var(--narrow); white-space: nowrap; }
+.spot span.left, .focus-mark span.left { left: auto; right: 13px; }
+.focus-mark i { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border: 1.6px solid var(--index); border-radius: 3px; box-shadow: 0 0 0 1px #0008, inset 0 0 0 1px #0008; }
+.focus-mark span { left: 16px; color: #fff; }
+.focus-mark span.left { right: 16px; }
 
 .caption { padding: 2px 12px 12px; display: flex; gap: 12px; align-items: flex-start; }
 .caption > div { flex: 1; min-width: 0; }
@@ -382,6 +391,7 @@ canvas:has(+ .photo-wait) { visibility: hidden; }
 .meter dd small { display: block; font: 400 13px/1.3 var(--sans); color: var(--text-2); }
 .warn, .meter dd small.warn { color: var(--warn); }
 .ring-top small { font-size: 12.5px; order: 1; }
+.ring-top small.ring-note { color: var(--text-2); white-space: nowrap; }
 .ring-top .ring-read { order: 2; }
 .exposure.pair { grid-template-columns: minmax(390px, 1.6fr) repeat(3, minmax(0, 1fr)); }
 .pair .meter { grid-template-columns: repeat(4, auto); }

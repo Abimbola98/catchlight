@@ -87,6 +87,9 @@ export interface Subject {
   top: string
 }
 
+/** Whose face the lens focuses on, 'both' to split focus between two, or 'manual' for a set distance. */
+export type FocusMode = Who | 'both' | 'manual'
+
 export interface CameraRig {
   x: number
   z: number
@@ -107,6 +110,12 @@ export interface CameraRig {
   sync: number
   /** light lost on entering high-speed sync, stops */
   hssLoss: number
+  /** whose face the lens focuses on, 'both' to split focus between two, or 'manual' for a set distance. Left out, it focuses on the nearer face. */
+  focus?: FocusMode
+  /** metres along the lens axis when `focus` is 'manual' */
+  focusDistance?: number
+  /** aperture iris blade count; 0 or left out is round */
+  blades?: number
 }
 
 export interface Backdrop {
@@ -276,8 +285,8 @@ function framingNow(c: CameraRig, p: People): Framing['id'] {
 function reframe(next: SetScene, was: SetScene): SetScene {
   const from = middle(was)
   const to = middle(next)
-  const c = was.camera
-  return { ...next, camera: frameSubject({ ...c, x: c.x + to.x - from.x, z: c.z + to.z - from.z }, next, framingNow(c, was)) }
+  const c = next.camera
+  return { ...next, camera: frameSubject({ ...c, x: c.x + to.x - from.x, z: c.z + to.z - from.z }, next, framingNow(was.camera, was)) }
 }
 
 /** The same set with a second person on it. The camera steps back to take in both. */
@@ -289,7 +298,9 @@ export function without(s: SetScene, who: Who): SetScene {
   if (!second) return s
   const lights = s.lights.map((l): LightItem => (l.aim === 'free' ? l : { ...l, aim: 'subject' }))
   const panels = s.panels.map(({ onto: _, ...p }): PanelItem => p)
-  return reframe({ ...rest, lights, panels, subject: who === 'subject' ? second : s.subject }, s)
+  const { focus, ...camRest } = s.camera
+  const camera = focus === 'manual' ? s.camera : camRest
+  return reframe({ ...rest, lights, panels, camera, subject: who === 'subject' ? second : s.subject }, s)
 }
 
 /** How a board has to face so that it throws light from one point to another. */

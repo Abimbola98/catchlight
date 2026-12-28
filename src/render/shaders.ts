@@ -36,6 +36,7 @@ uniform float uWork;         // plain light so an unlit set can still be seen
 uniform vec3 uCamPos, uCamR, uCamU, uCamF;
 uniform vec2 uCamTan;
 uniform float uLens, uFocus;
+uniform vec4 uAperture;      // blades (0 or >= 3), roundness, rotation, cat's-eye clipping
 
 #define MAXF ${MAX_PEOPLE}
 uniform int uFigs, uPropRoot;
@@ -93,6 +94,39 @@ vec3 rnd(){ gSeed = mixBits(gSeed); return min(vec3(gSeed)*(1./4294967296.), vec
 vec2 even(int stream){
   vec3 h = vec3(mixBits(uvec3(uvec2(gl_FragCoord.xy), uint(stream)*7919u + 11u)))*(1./4294967296.);
   return min(fract(h.xy + float(uSample)*vec2(0.7548776662, 0.5698402910)), vec2(0.9999999));
+}
+/* XOR-scrambled 2D Sobol for aperture sampling: GLSL ES 3.00 safe and uncorrelated with R2 light streams. */
+vec2 sobol2(uint n, uvec2 scram){
+  uint x = 0u, y = 0u, vx = 0x80000000u, vy = 0x80000000u;
+  for (int i = 0; i < 12; i++) {
+    if (n == 0u) break;
+    if ((n & 1u) != 0u) { x ^= vx; y ^= vy; }
+    vx >>= 1u; vy ^= vy >> 1u;
+    n >>= 1u;
+  }
+  return min(vec2(x ^ scram.x, y ^ scram.y)*(1./4294967296.), vec2(0.9999999));
+}
+/* Area-uniform Shirley-Chiu disk mapped to a rounded N-blade iris. */
+vec2 sampleAperture(vec2 u){
+  vec2 a = 2.*u - 1.;
+  float r = 0., phi = 0.;
+  if (a.x != 0. || a.y != 0.) {
+    if (abs(a.x) > abs(a.y)) { r = a.x; phi = (PI*.25)*(a.y/a.x); }
+    else { r = a.y; phi = (PI*.5) - (PI*.25)*(a.x/a.y); }
+  }
+  if (r < 0.) { r = -r; phi += PI; }
+  vec2 pDisk = r*vec2(cos(phi), sin(phi));
+  if (uAperture.x < 2.9 || uAperture.y >= .999) return pDisk;
+  float blades = uAperture.x, halfA = PI/blades;
+  float ang = phi - uAperture.z;
+  float k = floor((ang + halfA)/(2.*halfA));
+  float t = (ang - 2.*halfA*k)/halfA;
+  float th = atan(t*tan(halfA));
+  float rPoly = cos(halfA)/cos(th);
+  float eq = sqrt(PI/(.5*blades*sin(2.*halfA)));
+  float pAng = 2.*halfA*k + th + uAperture.z;
+  vec2 pPoly = (r*rPoly*eq)*vec2(cos(pAng), sin(pAng));
+  return mix(pPoly, pDisk, clamp(uAperture.y, 0., 1.));
 }
 
 /* ---- triangles ---- */
@@ -583,24 +617,60 @@ void main(){
   vec2 ndc = ((gl_FragCoord.xy + tent*.75)/uRes*2. - 1.)*uCamTan;
   vec3 d = normalize(uCamF + uCamR*ndc.x + uCamU*ndc.y), o = uCamPos;
   if (uLens > 0.) {
-    vec3 fp = o + d*(uFocus/dot(d, uCamF)), r = rnd();
-    float q = sqrt(r.x)*uLens, f = 2.*PI*r.y;
-    o += uCamR*(q*cos(f)) + uCamU*(q*sin(f));
+    vec3 fp = o + d*(uFocus/dot(d, uCamF));
+    uvec2 scram = mixBits(uvec3(uvec2(gl_FragCoord.xy), 30u*7919u + 11u)).xy;
+    vec2 ap = sampleAperture(sobol2(uint(uSample), scram));
+    if (uAperture.w > 1e-4) {
+      vec2 fuv = (gl_FragCoord.xy/uRes*2. - 1.)*uCamTan/max(length(uCamTan), 1e-4);
+      float h = length(fuv), s = uAperture.w*h;
+      if (s > 1e-4) {
+        vec2 er = fuv/h, et = vec2(-er.y, er.x);
+        float pr = dot(ap, er), pt = dot(ap, et);
+        float prs = abs(pr) + s;
+        bool ok = prs*prs + pt*pt <= 1.;
+        for (int k = 0; k < 4; k++) {
+          if (ok) break;
+          ap = sampleAperture(rnd().xy);
+          pr = dot(ap, er); pt = dot(ap, et);
+          prs = abs(pr) + s;
+          ok = prs*prs + pt*pt <= 1.;
+        }
+        if (!ok) {
+          float maxT = sqrt(max(0., 1. - s*s));
+          pt = clamp(pt, -maxT, maxT);
+          float maxR = max(0., sqrt(max(0., 1. - pt*pt)) - s);
+          pr = clamp(pr, -maxR, maxR);
+          ap = er*pr + et*pt;
+        }
+      }
+    }
+    o += (uCamR*ap.x + uCamU*ap.y)*uLens;
     d = normalize(fp - o);
   }
 
+  float cocScale = uLens > 0. ? uLens*.5*uRes.x/max(uFocus*uCamTan.x, 1e-4) : 0.;
   vec3 L = vec3(0.), W = vec3(1.), gN = -d, gA = vec3(1.);
-  float gZ = 60.;
+  float gZ = 60., gCoc = min(cocScale, 256.);
   for (int b = 0; b <= uBounces; b++) {
     Hit h = trace(o, d, b == 0);
     if (h.mat < 0) { L += limit(W*sky(d), b == 0 ? 1e6 : 12.); break; }
     vec3 p = o + d*h.t;
-    if (h.mat == ${M.emit}) { if (b == 0) { L += W*glow(h.id, p, -d); gZ = h.t; } break; }
+    if (h.mat == ${M.emit}) {
+      if (b == 0) {
+        L += W*glow(h.id, p, -d);
+        float axZ = clamp(dot(p - uCamPos, uCamF), 1e-3, 60.);
+        gZ = axZ; gCoc = min(cocScale*abs(axZ - uFocus)/axZ, 256.);
+      }
+      break;
+    }
     vec3 v = -d, n = h.n;
     if (dot(n, v) < 0.) n = normalize(n - v*dot(n, v)*1.02);
     Surf s = surface(h, p, d);
     if (b == 0) {
-      gN = n; gZ = s.kind == 1 ? -h.t : h.t; gA = max(s.alb, vec3(.02)); // minus: leave the eyes unfiltered
+      float axZ = clamp(dot(p - uCamPos, uCamF), 1e-3, 60.);
+      gN = n; gZ = axZ; gA = max(s.alb, vec3(.02));
+      gCoc = min(cocScale*abs(axZ - uFocus)/axZ, 256.);
+      if (s.kind == 1 && gCoc < .5) gCoc = -1.; // in-focus eye: leave unfiltered
       for (int i = 0; i < uLights; i++) L += fromLight(i, p, n, v, s, even(i));
       if (uOutdoor > .5) L += fromSun(p, n, v, s, even(31));
       L += s.alb*uWork*(.55 + .3*n.y + .25*dot(n, v));
@@ -609,9 +679,13 @@ void main(){
         vec3 r = reflect(d, n);
         float F = .028 + .972*fifth(1. - max(dot(n, v), 0.));
         Hit k = trace(p + n*1e-3, r, false);
-        if (k.mat == ${M.emit}) L += F*glow(k.id, p + r*k.t, -r);
+        if (k.mat == ${M.emit}) {
+          vec3 glw = F*glow(k.id, p + r*k.t, -r);
+          L += uLens > 0. ? limit(glw, 48.) : glw;
+        }
         else if (k.mat < 0) L += F*sky(r);
       }
+      if (uLens > 0.) L = limit(L, 48.);
     } else {
       vec3 r = rnd(), add = vec3(0.);
       if (uLights > 0) {
@@ -642,7 +716,7 @@ void main(){
   ivec2 px = ivec2(gl_FragCoord.xy);
   float k = 1./float(uSample + 1), y = dot(L, vec3(.2126, .7152, .0722));
   // y*y, the second moment, is for judging noise. It sits beside the light because squares this big need full precision
-  vec4 c = vec4(L, y*y), g = vec4(gN, min(gZ, 60.)), a = vec4(gA, 1.);
+  vec4 c = vec4(L, y*y), g = vec4(gN, gZ), a = vec4(gA, gCoc);
   if (uSample > 0) {
     c = mix(texelFetch(uPrev0, px, 0), c, k);
     g = mix(texelFetch(uPrev1, px, 0), g, k);
@@ -658,40 +732,67 @@ precision highp sampler2D;
 layout(location=0) out vec4 oColor;
 uniform sampler2D uSrc, uGeom, uAlb;
 uniform int uStep, uFirst;
-uniform float uCount;
+uniform float uCount, uDof;
 const vec3 LUM = vec3(.2126, .7152, .0722);
+float fade(float a, float b, float x){ return 1. - smoothstep(a, b, x); }
+vec3 safeNorm(vec3 v){ float l = dot(v, v); return l > 1e-8 ? v*inversesqrt(l) : vec3(0., 0., 1.); }
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy), size = textureSize(uSrc, 0);
   vec4 g0 = texelFetch(uGeom, p, 0), a0 = texelFetch(uAlb, p, 0), s0 = texelFetch(uSrc, p, 0);
-  vec3 c0 = uFirst == 1 ? s0.rgb/a0.rgb : s0.rgb;
+  bool dof = uDof > .5;
+  vec3 alb0 = max(a0.rgb, vec3(.02));
+  vec3 c0 = (!dof && uFirst == 1) ? s0.rgb/alb0 : s0.rgb;
   float var = s0.a;
+  float al0 = max(dot(alb0, LUM), .02);
   if (uFirst == 1) {
     // Noise level from this pixel's own history, steadied by its neighbours.
-    float m1 = 0., m2 = 0., w = 0.;
+    float m1 = 0., m2 = 0., vSum = 0., w = 0.;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
       vec4 s = texelFetch(uSrc, q, 0);
-      m1 += dot(s.rgb, LUM); m2 += s.w; w += 1.;
+      float lq = dot(s.rgb, LUM);
+      m1 += lq; m2 += s.w; vSum += max(0., s.w - lq*lq); w += 1.;
     }
     m1 /= w; m2 /= w;
-    float al = max(dot(a0.rgb, LUM), .02);
-    var = max(0., m2 - m1*m1)/(al*al*max(1., uCount));
+    if (dof) var = mix(max(0., m2 - m1*m1), vSum/w, smoothstep(1.5, 4., uCount))/max(1., uCount);
+    else var = max(0., m2 - m1*m1)/(al0*al0*max(1., uCount));
   }
-  if (g0.w < 0.) { oColor = vec4(c0, var); return; }
-  float l0 = dot(c0, LUM), sl = 3.2*sqrt(var) + 1e-7;
+  if (a0.a < -.25) { oColor = vec4(c0, var); return; }
+  vec3 n0 = safeNorm(g0.xyz);
+  float z0 = max(g0.w, 1e-3), coc0 = max(0., a0.a);
+  float l0 = dot(c0, LUM), sl = 3.2*sqrt(max(0., var)) + 1e-7;
   vec3 sum = c0; float ws = 1., vs = var;
   const float K[3] = float[3](.375, .25, .0625);
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
     if (x == 0 && y == 0) continue;
     ivec2 q = p + ivec2(x, y)*uStep;
     if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
-    vec4 g = texelFetch(uGeom, q, 0), s = texelFetch(uSrc, q, 0);
-    vec3 c = uFirst == 1 ? s.rgb/texelFetch(uAlb, q, 0).rgb : s.rgb;
-    float wn = pow(max(0., dot(normalize(g.xyz + 1e-5), normalize(g0.xyz + 1e-5))), 48.);
-    float wz = exp(-abs(g.w - g0.w)/(.012*g0.w*float(uStep)*.5 + .004));
+    vec4 g = texelFetch(uGeom, q, 0), s = texelFetch(uSrc, q, 0), aq = texelFetch(uAlb, q, 0);
+    if (aq.a < -.25) continue;
+    vec3 c = s.rgb;
+    float rq = 1., relax = 0.;
+    if (dof) {
+      vec3 albq = max(aq.rgb, vec3(.02));
+      float cocq = max(0., aq.a);
+      float m = smoothstep(.5, 2., max(coc0, cocq));
+      c = s.rgb*mix(alb0/albq, vec3(1.), m);
+      float alq = max(dot(albq, LUM), .02);
+      rq = min(mix(al0/alq, 1., m), 20.);
+      float cPair = min(coc0, cocq);
+      float dpx = length(vec2(float(x), float(y)))*float(uStep);
+      relax = smoothstep(.5, 2.5, cPair)*fade(cPair*.7, cPair*1.4 + .5, dpx);
+    } else if (uFirst == 1) {
+      c = s.rgb/max(aq.rgb, vec3(.02));
+    }
+    float wn = pow(max(0., dot(safeNorm(g.xyz), n0)), 48.);
+    float wz = exp(-abs(max(g.w, 1e-3) - z0)/(.012*z0*float(uStep)*.5 + .004));
+    if (dof) {
+      wn = mix(wn, 1., relax);
+      wz = mix(wz, 1., relax);
+    }
     float wl = exp(-abs(dot(c, LUM) - l0)/sl);
     float w = K[abs(x)]*K[abs(y)]/.1406*wn*wz*wl;
-    sum += c*w; ws += w; vs += (uFirst == 1 ? var : s.a)*w*w;
+    sum += c*w; ws += w; vs += (uFirst == 1 ? var : s.a*rq*rq)*w*w;
   }
   oColor = vec4(sum/ws, vs/(ws*ws));
 }`
