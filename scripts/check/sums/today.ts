@@ -5,15 +5,22 @@
 
 import type { Check } from './needed.ts'
 import type { Engine, Finding } from './report.ts'
-import { BROWSER, type Sizes, bigger, megabytes, sizesInWords, weighed } from './speed.ts'
+import { BROWSER, type Sizes, bigger, megabytes, sizesInWords, tenthMore, weighed } from './speed.ts'
 
 export interface Today { gaps: Record<string, Record<string, number>>; ms: Record<Engine, number>; sizes: Sizes } // gaps: by set, then spot, in stops
+type Old = Partial<Pick<Today, 'gaps' | 'sizes'>> // the version this job started from, as this run measured it
 interface How {
   limit?: number // in stops: wider where two drawings of one version differ by more than a twentieth
   told?: (set: string, spot: string) => boolean // already a fault, or already "couldn't compare": not to be said twice
+  before?: Old
 }
+/** Filled in by the checks as they run. `told` and `limit` come from the comparison with the old version. */
+export interface Figures { measured: Partial<Today>; before: Old; told?: How['told']; limit?: number }
 
 const LIMIT = 0.05
+const FURTHER = 0.02 // in stops: how far a job has to take a gap from the kept one for that to be its own doing
+const GREW = 1000 // bytes: less is the names of a build's files, which change with every one
+const BEFORE = 'It was so before this job.'
 const KEEP = 'If that’s meant, run `npm run check -- --keep`.'
 const ENGINES: Engine[] = ['chrome', 'safari']
 
@@ -27,9 +34,19 @@ const unmatched = (what: string, kept: boolean): Finding => ({
     : `${what} was measured, but isn’t among the figures kept with the project. ${KEEP}`,
 })
 
-function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told }: How): Finding[] {
+/** A gap that is over the line is this job's fault only where the job took it further from the kept one. */
+function over(where: string, kept: number, now: number, old: number | undefined): Finding {
+  const says = `${where}, the photo is ${off(now)}. The figure kept with the project is ${off(kept).replace(' than the reading', '')}.`
+  const is = (verdict: Finding['verdict'], more: string): Finding => ({ check: 'photo', verdict, says: `${says}${more} ${KEEP}` })
+  if (!Number.isFinite(old)) return is('not checked', ' It isn’t known whether it was so before this job.')
+  // The allowance is for the computer's own rounding
+  if (Math.abs(now - kept) - Math.abs(old! - kept) > FURTHER + 1e-9) return is('fault', '')
+  return is('look', ` ${BEFORE}`)
+}
+
+function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told, before }: How): Finding[] {
   const found: Finding[] = []
-  let compared = 0, faults = 0
+  let within = 0, faults = 0
   for (const set of names(kept, now)) {
     const was = kept?.[set], is = now[set]
     const spots = names(was, is).filter((spot) => !told?.(set, spot))
@@ -43,33 +60,44 @@ function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told }: 
       else if (!Number.isFinite(was[spot]) || !Number.isFinite(is[spot])) {
         found.push({ check: 'photo', verdict: 'not checked', says: `${where}, couldn’t compare the photo with the figure kept with the project.` })
       } else {
-        compared++
-        if (Math.abs(is[spot] - was[spot]) <= limit) continue
-        faults++
-        found.push({ check: 'photo', verdict: 'fault', says: `${where}, the photo is ${off(is[spot])}. The figure kept with the project is ${off(was[spot]).replace(' than the reading', '')}. ${KEEP}` })
+        if (Math.abs(is[spot] - was[spot]) <= limit) {
+          within++
+          continue
+        }
+        const finding = over(where, was[spot], is[spot], before?.gaps?.[set]?.[spot])
+        if (finding.verdict === 'fault') faults++
+        found.push(finding)
       }
     }
   }
-  if (compared && !faults) {
-    found.push({ check: 'photo', verdict: 'passed', says: `The photo is within ${limit.toFixed(2)} of a stop of the figure kept with the project at ${compared === 1 ? '1 spot' : `${compared} spots`}.` })
+  if (within && !faults) {
+    found.push({ check: 'photo', verdict: 'passed', says: `The photo is within ${limit.toFixed(2)} of a stop of the figure kept with the project at ${within === 1 ? '1 spot' : `${within} spots`}.` })
   }
   return found
 }
 
-function sizes(kept: Sizes | undefined, now: Sizes): Finding {
-  const say = (verdict: Finding['verdict'], says: string): Finding => ({ check: 'size', verdict, says })
+function sizes(kept: Sizes | undefined, now: Sizes, old: Sizes | undefined): Finding[] {
+  const say = (verdict: Finding['verdict'], says: string): Finding[] => [{ check: 'size', verdict, says }]
   if (!weighed(kept) || !weighed(now)) return say('not checked', `The download couldn’t be set against the figures kept with the project. ${KEEP}`)
-  if (bigger(kept, now)) return say('ask', `The download is a tenth bigger or more than the figures kept with the project. ${sizesInWords(kept, now)} ${KEEP}`)
-  return say('passed', `The download hasn’t grown by a tenth over the figures kept with the project. ${sizesInWords(kept, now)}`)
+  if (!bigger(kept, now)) return say('passed', `The download hasn’t grown by a tenth over the figures kept with the project. ${sizesInWords(kept, now)}`)
+  const is = `The download is a tenth bigger or more than the figures kept with the project. ${sizesInWords(kept, now)}`
+  if (!weighed(old)) return say('not checked', `${is} It isn’t known whether it was so before this job. ${KEEP}`)
+  if (bigger(old, now)) return [] // set against the version before, it is asked already, and one growth is told once
+  const grew = (part: keyof Sizes) => tenthMore(kept[part], now[part]) && now[part] - old[part] > GREW
+  return grew('first') || grew('all') ? say('ask', `${is} ${KEEP}`) : say('look', `${is} ${BEFORE} ${KEEP}`)
 }
 
 /** Only what this run measured is judged. Times are left out: they depend on the Mac. */
 export function judgeToday(kept: Today, measured: Partial<Today>, how: How = {}): Finding[] {
   return [
     ...(measured.gaps ? gaps(kept.gaps, measured.gaps, how) : []),
-    ...(measured.sizes ? [sizes(kept.sizes, measured.sizes)] : []),
+    ...(measured.sizes ? sizes(kept.sizes, measured.sizes, how.before?.sizes) : []),
   ]
 }
+
+/** Why `--keep` mustn't run: what it writes has to be the figures of what is checked out, where it writes them. */
+export const keepRefused = (after: string, head: string): string | null =>
+  after === head ? null : '--keep writes down the figures of the version that is checked out, so --after can’t name another one. Check that one out first, or leave out --keep'
 
 /** What `--keep` wouldn't have the whole of, or has a doubt about. A file with holes in it would switch a check off without a word. */
 export function holes(measured: Partial<Today>, findings: Finding[] = []): Check[] {

@@ -4,14 +4,13 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALLED, type Check } from './sums/needed.ts'
 import type { Finding } from './sums/report.ts'
-import { type Today, changed, holes, judgeToday } from './sums/today.ts'
+import { type Figures, type Today, changed, holes, judgeToday } from './sums/today.ts'
 import { ROOT, git } from './versions.ts'
 
 const FILE = 'scripts/check/today.json'
 export const KEPT: Check[] = ['photo', 'time', 'size'] // the checks that `--keep` runs, as their figures are kept
 
-/** Filled in by the checks as they run. `told` and `limit` come from the comparison with the old version. */
-export interface Figures { measured: Partial<Today>; told?: (set: string, spot: string) => boolean; limit?: number }
+export type { Figures }
 
 function committed(commit: string): Today | null {
   return git(ROOT, 'ls-tree', '--name-only', commit, '--', FILE).trim() ? JSON.parse(git(ROOT, 'show', `${commit}:${FILE}`)) : null
@@ -44,7 +43,7 @@ function write(measured: Partial<Today>, findings: Finding[]): { written: boolea
   return { written: true, says: { verdict: 'look', says: `Today’s figures are written to ${FILE}, ready to commit. ${moved?.says ?? 'They are as they were.'}` } }
 }
 
-export function todays({ measured, told, limit }: Figures, findings: Finding[], commits: { before: string; after: string }, keep: boolean): Finding[] {
+export function todays({ measured, before, told, limit }: Figures, findings: Finding[], commits: { before: string; after: string }, keep: boolean): Finding[] {
   const out: Finding[] = []
   if (keep) {
     const { written, says } = write(measured, findings)
@@ -58,7 +57,7 @@ export function todays({ measured, told, limit }: Figures, findings: Finding[], 
     if (!measured.gaps && !measured.sizes) return out
     // By the new version's own file, so that a job which changes the app and the figures is judged by the new ones
     if (!now) return [...out, { verdict: 'not checked', says: 'No figures are kept with the project, so a slow drift wasn’t looked for.' }]
-    return [...out, ...judgeToday(now, measured, { told, limit })]
+    return [...out, ...judgeToday(now, measured, { told, limit, before })]
   } catch (e) {
     return [...out, { verdict: 'not checked', says: `The figures kept with the project couldn’t be read: ${(e as Error).message}` }]
   }

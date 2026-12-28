@@ -15,6 +15,7 @@ import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
 import { judgeSize } from './sums/speed.ts'
 import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, newFiles, pictures, shipped, inChecks, unkeyed, type Tree } from './sums/rules.ts'
+import { keepRefused } from './sums/today.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -238,6 +239,7 @@ async function theTime({ before, after, unpack, figures }: Job): Promise<Finding
 
 async function theSize({ before, after, unpack, build, figures }: Job): Promise<Finding[]> {
   const old = sizes(await build(await unpack(before))), now = sizes(await build(await unpack(after)))
+  figures.before.sizes = old
   figures.measured.sizes = now
   return [judgeSize(old, now)]
 }
@@ -299,10 +301,12 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
     return { words: (await keepFile(want.keep)).says, code: 0 }
   }
   const { after, before, files } = versions(want)
+  const refused = want.today ? keepRefused(after, git(ROOT, 'rev-parse', 'HEAD').trim()) : null
+  if (refused) throw new Error(refused)
   started = true
   tidy()
   keepAwake()
-  const job: Job = { before, after, files, folder: newReport(after), unpack, build, figures: { measured: {} } }
+  const job: Job = { before, after, files, folder: newReport(after), unpack, build, figures: { measured: {}, before: {} } }
   const needs = [...ALWAYS, ...needed(files)]
   const wanted = [...(want.named.length ? want.named : needs), ...want.also, ...(want.today ? KEPT : [])]
 

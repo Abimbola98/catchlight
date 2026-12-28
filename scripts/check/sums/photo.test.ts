@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { once, type Drawing } from './compare.ts'
-import { EMPTY, between, compared, passed, stopped, together, twice, type Answered, type Drawn } from './photo.ts'
+import { EMPTY, between, compared, measure, passed, stopped, together, twice, type Answered, type Drawn } from './photo.ts'
 
 const NAMES = ['One', 'Two', 'Three'] // the second has the rim light
 const STEPS = 5 // a warm-up, the three sets, and the second without its rim
@@ -136,5 +136,29 @@ describe('what passed', () => {
   it('names the sets that passed wherever they were compared', () => {
     expect(passed(NAMES, [[0, 1, 2], [0, 2]], (where) => `Fine ${where}`, ['Chrome', 'Safari’s engine'])).toEqual([{ check: 'photo', verdict: 'passed', says: 'Fine in “One”, “Three”, in Chrome and in Safari’s engine' }])
     expect(passed(NAMES, [], (where) => where)).toEqual([])
+  })
+})
+
+describe('what is set against the figures kept with the project', () => {
+  const gapsOf = (gap: number) => () => ({ spots: SPOTS.map((where) => ({ where, gap, used: 300 })) })
+  const measured = (old: Drawn | undefined, fresh: Drawn) => measure(NAMES, old, fresh, old ? [{ ...compared(NAMES, 'chrome', old, fresh), browser: 'Chrome' }] : [])
+
+  it('hands on both versions’ gaps, the set with the rim light by its drawing without it', () => {
+    const got = measured(drawn(gapsOf(0.1), true), drawn((step) => ({ spots: [{ where: 'backdrop', gap: step, used: 1 }] })))
+    expect(got.measured.gaps).toEqual({ One: { backdrop: 1 }, Two: { backdrop: 4 }, Three: { backdrop: 3 } })
+    expect(got.before.gaps!.One).toEqual({ 'Person 1, camera right': 0.1, 'Person 1, camera left': 0.1, backdrop: 0.1 })
+  })
+  it('leaves a set that didn’t draw there with nothing in it, and a spot with no pixels as no number', () => {
+    const got = measured(drawn(undefined, true), drawn((step) => (step === 3 ? { failed: 'no' } : { spots: [{ where: 'backdrop', gap: 0.1, used: 0 }] })))
+    expect(got.measured.gaps!.Three).toEqual({})
+    expect(got.measured.gaps!.One).toEqual({ backdrop: NaN })
+  })
+  it('marks what the comparison with the old version spoke of, or couldn’t compare', () => {
+    const got = measured(drawn(gapsOf(0.1), true), drawn(gapsOf(0.5)))
+    expect(got.told!('One', 'backdrop')).toBe(true)
+    expect(measured(drawn(gapsOf(0.1), true), drawn(gapsOf(0.1))).told!('One', 'backdrop')).toBe(false)
+    expect(measured(undefined, drawn()).told!('One', 'backdrop')).toBe(true)
+    expect(measured(undefined, drawn()).told!('A set since renamed', 'backdrop')).toBe(false)
+    expect(measured(undefined, drawn()).before.gaps).toBeUndefined()
   })
 })

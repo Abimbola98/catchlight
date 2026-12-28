@@ -3,6 +3,7 @@
 import { COLOUR, ENGINES, ENGINE_COLOUR, GRAIN, LIMIT, apart, apartColours, at, judgeEngines, judgePicture, readings, type About, type Drawing } from './compare.ts'
 import type { Engine, Finding, Verdict } from './report.ts'
 import { BROWSER } from './tell.ts'
+import type { Figures } from './today.ts'
 
 const RIMLESS = 1 // the set with a rim light, which the readings are compared without
 
@@ -144,6 +145,31 @@ export function together(said: Said[]): Told[] {
     const { finding, show = all.find((one) => one.about.show)?.about.show } = worst.about
     return { ...worst.about, show, finding: { ...finding, says: `${finding.says}${others.join('')}` } }
   })
+}
+
+const gapsOf = ({ spots }: Drawing) => Object.fromEntries(spots.map((spot) => [spot.where, spot.used > 0 ? spot.gap ?? NaN : NaN]))
+
+/**
+ * Both versions' gaps in Chrome, to set against the figures kept with the project. A spot that the comparison with
+ * the old version has spoken about, or couldn't compare, is marked, so that it isn't said twice.
+ */
+export function measure(names: string[], old: Drawn | undefined, fresh: Drawn, results: { gaps: Told[]; limit: number; browser: string }[]): Figures {
+  const compared = new Set<string>()
+  const gaps: Record<string, Record<string, number>> = {}, was: Record<string, Record<string, number>> = {}
+  names.forEach((name, i) => {
+    const is = fresh.drawings[forReadings(i, names.length)], before = old?.drawings[forReadings(i, names.length)]
+    // One that didn't draw is there with nothing in it, so that `--keep` sees the hole
+    gaps[name] = is.failed ? {} : gapsOf(is)
+    if (before && !before.failed) was[name] = gapsOf(before)
+    if (before && !before.failed && !is.failed) compared.add(name)
+  })
+  const said = new Set(results.flatMap((r) => r.gaps.map((about) => about.key)))
+  return {
+    measured: { gaps },
+    before: { gaps: old && was },
+    told: (set, spot) => (names.includes(set) && !compared.has(set)) || said.has(`${set}: ${spot}`),
+    limit: results.find((r) => r.browser === BROWSER.chrome)?.limit,
+  }
 }
 
 /** One finding for what passed: it names the sets that did in every browser that compared them. */

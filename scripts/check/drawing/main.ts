@@ -16,7 +16,7 @@ import type { Drawing } from '../sums/compare.ts'
 import { spots, type Kept } from './spots.ts'
 
 interface Saved { scene: SetScene; plan: OutdoorPlan | null }
-interface How { passes?: number; rims?: boolean; pace?: number; limit?: number }
+interface How { passes?: number; rims?: boolean; pace?: number; limit?: number; cold?: boolean }
 
 const W = 464, H = 694
 const SQUARE = 16 // pixels, for comparing one photo with another
@@ -34,6 +34,33 @@ function squares(at: (x: number, y: number) => number): number[] {
     out.push(sum / SQUARE ** 2)
   }
   return out
+}
+
+/**
+ * A compiler keeps what it has built, so only the first start of a version is slow. Until the function handed back is
+ * called, each of the photo's shaders gets a `main` that no compiler has seen: it does the same work, and then
+ * throws away any pixel left of a place that no pixel is left of. It answers whether every one of them got it.
+ */
+function unseen(): () => boolean {
+  const proto = WebGL2RenderingContext.prototype, real = proto.shaderSource
+  // Not from `Math.random`, which a check may have fixed
+  const nowhere = -1 - crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000
+  let shaders = 0, made = 0
+  proto.shaderSource = function (shader, source) {
+    if (this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER) {
+      shaders++
+      const renamed = source.replace(/\bvoid\s+main\s*\(/, 'void seenMain(')
+      if (renamed !== source) {
+        made++
+        source = `${renamed}\nvoid main(){ seenMain(); if (gl_FragCoord.x < ${nowhere}.) discard; }\n`
+      }
+    }
+    real.call(this, shader, source)
+  }
+  return () => {
+    proto.shaderSource = real
+    return made > 0 && made === shaders
+  }
 }
 
 /**
@@ -91,7 +118,7 @@ function kept(pt: PathTracer): Kept {
 }
 
 /** `whole` leaves out what needs the renderer's own images. */
-async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace = 4, limit = 20 }: How, whole: boolean): Promise<Drawing> {
+async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace = 4, limit = 20, cold = false }: How, whole: boolean): Promise<Drawing & { cold: boolean }> {
   // As the app opens a kept plan, so that a setting a job adds to it is filled in
   const opened = plan && reopen(plan, DAY)
   if (plan && !opened) throw new Error('the app can’t open the outdoor plan that the standard sets are drawn with')
@@ -105,10 +132,17 @@ async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace
   const s: SetScene = { ...scene, panels: readSet(scene, ambient, emitters).boards }
   const r = assemble(s, out), view = photoView(s), data = await loadFigure()
   const posed = people(s).map((p) => poseFigure(data, p.hair, p.headYaw, p.headPitch))
+  const canvas = document.body.appendChild(document.createElement('canvas'))
+  const made = cold ? unseen() : null
   // From here, as the renderer starts on its shaders the moment it is made
   const born = performance.now()
-  const canvas = document.body.appendChild(document.createElement('canvas')), pt = new PathTracer(canvas)
-  const empty = { failed: '', passes, ready: 0, ms: 0, layers: '', spots: [], blocks: [], shown: [], colours: [], across: Math.floor(W / SQUARE), picture: '' }
+  let pt: PathTracer, started = false
+  try {
+    pt = new PathTracer(canvas)
+  } finally {
+    started = !!made?.()
+  }
+  const empty = { failed: '', passes, ready: 0, ms: 0, layers: '', spots: [], blocks: [], shown: [], colours: [], across: Math.floor(W / SQUARE), picture: '', cold: started }
   try {
     let failed = ''
     pt.onError = (words) => { failed = words }
@@ -120,7 +154,8 @@ async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace
     await wait(SETTLE)
     const { ready, first } = await run(pt, pace, limit, () => !!failed)
     if (!failed && pt.count < passes) failed = `only ${pt.count} of ${passes} passes in ${limit} s`
-    const ms = (performance.now() - first) / Math.max(1, passes - 1)
+    // Of the passes it did get done, where it didn't finish
+    const ms = (performance.now() - first) / Math.max(1, failed ? pt.count : passes - 1)
     const known = { ...empty, failed, ready: Math.round(ready && ready - born), ms, layers: pt['layers'].join(' ') }
     if (failed) return known
     if (!whole) return { ...known, ...(await taken(pt)) }

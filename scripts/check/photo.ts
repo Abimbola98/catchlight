@@ -6,7 +6,7 @@ import { missing, visit, type Engine, type Step } from './browsers.ts'
 import type { Figures } from './figures.ts'
 import { differences, sideBySide } from './pictures.ts'
 import { once, readings } from './sums/compare.ts'
-import { AGAIN, EMPTY, between, compared, forReadings, found, passed, stepsFor, together, twice, type Drawn, type Told } from './sums/photo.ts'
+import { AGAIN, EMPTY, between, compared, found, measure, passed, stepsFor, together, twice, type Drawn, type Told } from './sums/photo.ts'
 import type { Finding } from './sums/report.ts'
 import { BROWSER } from './sums/tell.ts'
 import { alone } from './turn.ts'
@@ -80,24 +80,6 @@ async function pictured(told: Told[], folder: string): Promise<Finding[]> {
   return told.map(({ finding, show }) => (show && made.has(show.file) ? { ...finding, see: [show.file] } : finding))
 }
 
-/**
- * The new version's gaps in Chrome, to set against the figures kept with the project. A spot that the comparison with
- * the old version has spoken about, or couldn't compare, is marked, so that it isn't said twice.
- */
-function measure(figures: Figures, old: Drawn | undefined, fresh: Drawn | undefined, results: { gaps: Told[]; limit: number; browser: string }[]) {
-  if (!fresh) return
-  const compared = new Set<string>()
-  figures.measured.gaps = Object.fromEntries(SETS.flatMap(({ name }, i) => {
-    const is = fresh.drawings[forReadings(i, names.length)]
-    if (is.failed) return [[name, {}]] // there with nothing in it, so that `--keep` sees the hole
-    if (old && !old.drawings[forReadings(i, names.length)].failed) compared.add(name)
-    return [[name, Object.fromEntries(is.spots.map((spot) => [spot.where, spot.used > 0 ? spot.gap ?? NaN : NaN]))]]
-  }))
-  const said = new Set(results.flatMap((r) => r.gaps.map((about) => about.key)))
-  figures.told = (set, spot) => (SETS.some(({ name }) => name === set) && !compared.has(set)) || said.has(`${set}: ${spot}`)
-  figures.limit = results.find((r) => r.browser === BROWSER.chrome)?.limit
-}
-
 async function check(before: Version, after: Version, folder: string, figures?: Figures): Promise<Finding[]> {
   let page: string
   try {
@@ -134,7 +116,12 @@ async function check(before: Version, after: Version, folder: string, figures?: 
     }
   }
 
-  if (figures) measure(figures, olds.chrome, news.chrome, results)
+  if (figures && news.chrome) {
+    const got = measure(SETS.map(({ name }) => name), olds.chrome, news.chrome, results)
+    Object.assign(figures.measured, got.measured)
+    Object.assign(figures.before, got.before)
+    Object.assign(figures, { told: got.told, limit: got.limit })
+  }
   const looks = once(results.map((r) => ({ browser: r.browser, all: r.looks }))).map(({ about }) => about)
   const engines = between(names, olds, news)
   const gaps = together(once(results.map((r) => ({ browser: r.browser, all: r.gaps }))))

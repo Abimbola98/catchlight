@@ -7,7 +7,7 @@ import { setTimeout as rest } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import { missing, visit, type Answer, type Engine } from './browsers.ts'
 import type { Finding } from './sums/report.ts'
-import { BROWSER, type Sizes, type Turns, beforeOpen, busiest, judgeTime } from './sums/speed.ts'
+import { BROWSER, type Chip, type Sizes, type Turn, beforeOpen, busiest, judgeTurns } from './sums/speed.ts'
 import { alone } from './turn.ts'
 import { buildDrawing, type Version } from './versions.ts'
 
@@ -17,7 +17,8 @@ const BOTH: Engine[] = ['chrome', 'safari']
 const WINDOW = { w: 800, h: 800 }
 const SECONDS = 35 // for each drawing to answer in: the page itself gives up after 20
 const TURNS = 4, MORE_TURNS = 8 // of each version
-// The graphics chip is waited for: under so busy, in percent, for so many seconds. After the longest wait it is timed anyway.
+const COLD = 2 // the first turns of each version also time a start that no compiler has seen
+// The graphics chip is waited for: under so busy, in percent, for so many seconds
 const QUIET = 30, CALM = 5, LONGEST = 120, AFTERWARDS = 20
 
 function inUse(): number | null {
@@ -29,68 +30,52 @@ function inUse(): number | null {
 }
 
 /** Whether the chip went quiet within so many seconds. With our own pages closed, anything still using it is somebody else's. */
-async function quiet(longest: number): Promise<boolean> {
+async function watch(longest: number): Promise<Chip> {
   for (let second = 0, calm = 0; second < longest; second++) {
     const busy = inUse()
-    if (busy === null) return true
+    if (busy === null) return 'unwatched'
     calm = busy < QUIET ? calm + 1 : 0
-    if (calm > CALM) return true
+    if (calm > CALM) return 'quiet'
     await rest(1000)
   }
-  return false
+  return 'shared'
 }
 
-// A short drawing to warm the page up, which also says how long the first could take to start, then the one that is timed
-const step = (passes: number) => ({ ...WINDOW, code: `return await window.photo.draw(${JSON.stringify(TIMED)}, { passes: ${passes} })` })
-const STEPS = [step(3), step(60)]
+// A short drawing to warm the page up, which also times a cold start where it is asked to, then the one that is timed
+const step = (how: object) => ({ ...WINDOW, code: `return await window.photo.draw(${JSON.stringify(TIMED)}, ${JSON.stringify(how)})` })
+const stepsFor = (cold: boolean) => [step({ passes: 3, cold }), step({ passes: 60 })]
 
-interface Turn { failed: string; ms: number; ready: number }
-const turnOf = (answer: Answer): Turn => {
+interface Drawn { failed: string; ms: number; ready: number; cold: boolean }
+const turnOf = (answer: Answer, cold: boolean): Turn => {
   if ('failed' in answer) return { failed: answer.failed, ms: NaN, ready: NaN }
-  const [first, timed] = answer.ok as Turn[]
-  return { failed: first.failed || timed.failed, ms: timed.ms, ready: first.ready }
+  const [first, timed] = answer.ok as Drawn[]
+  return { failed: first.failed || timed.failed, ms: timed.ms, ready: cold && first.cold && !first.failed ? first.ready : NaN }
 }
 
-const good = (turns: Turn[]) => turns.filter((turn) => !turn.failed)
-const times = (turns: Turn[]): Turns => ({ ms: good(turns).map((turn) => turn.ms), ready: good(turns).map((turn) => turn.ready) })
-const inWords = (failed: string) => (/^only \d+ of /.test(failed) ? 'it wasn’t finished in time' : failed)
-const WHICH = ['the version this job started from', 'the new version']
+const drew = (got: Turn[][]) => got.every((version) => version.some((turn) => !turn.failed))
 
 /** Each turn is a fresh page for each version, and they take it in turns to go first. */
 async function turns(engine: Engine, pages: string[], count: number, got: Turn[][]) {
   while (got[0].length < count) {
-    const order = got[0].length % 2 ? [1, 0] : [0, 1]
-    const answers = await visit(engine, order.map((v) => ({ folder: pages[v], steps: STEPS })), { drawing: true, limit: SECONDS })
-    order.forEach((v, i) => got[v].push(turnOf(answers[i])))
-    if (got[0].length === 2 && got.some((version) => !good(version).length)) return // it doesn't draw, and more turns won't help
+    const order = got[0].length % 2 ? [1, 0] : [0, 1], cold = got[0].length < COLD
+    const answers = await visit(engine, order.map((v) => ({ folder: pages[v], steps: stepsFor(cold) })), { drawing: true, limit: SECONDS })
+    order.forEach((v, i) => got[v].push(turnOf(answers[i], cold)))
+    if (got[0].length >= COLD && !drew(got)) return // it doesn't draw, and more turns won't help
   }
 }
 
-async function inBrowser(engine: Engine, pages: string[]): Promise<{ findings: Finding[]; ms?: number }> {
-  const say = (words: string): Finding => ({ check: 'time', verdict: 'not checked', says: `In ${BROWSER[engine]}, ${words}` })
+/** `busy`: the chip was never quiet, so the answer is known: nothing is drawn, and the next browser needn't wait to hear the same. */
+async function inBrowser(engine: Engine, pages: string[], busy: boolean): Promise<{ findings: Finding[]; ms?: number; busy?: boolean }> {
   const lacks = await missing(engine)
-  if (lacks) return { findings: [say(`the photo wasn’t timed: ${lacks}`)] }
-  console.log(`Timing the photo in ${BROWSER[engine]}…`)
+  if (lacks) return { findings: [{ check: 'time', verdict: 'not checked', says: `In ${BROWSER[engine]}, the photo wasn’t timed: ${lacks}` }] }
   const got: Turn[][] = [[], []]
-  const free = await quiet(LONGEST)
-  if (!free) console.log(`The graphics chip is still busy after ${LONGEST / 60} minutes: timing anyway`)
+  const free = busy ? 'shared' : (console.log(`Timing the photo in ${BROWSER[engine]}…`), await watch(LONGEST))
+  if (free === 'shared') return { ...judgeTurns(engine, got, free), busy: true }
   await turns(engine, pages, TURNS, got)
-
-  const never = got.findIndex((version) => !good(version).length)
-  if (never >= 0) return { findings: [say(`the photo couldn’t be timed, as ${WHICH[never]} didn’t draw it: ${inWords(got[never].find((turn) => turn.failed)!.failed)}`)] }
   // One more round before saying that something is slower, or that there is no telling
-  const judged = (shared = false) => judgeTime(engine, times(got[0]), times(got[1]), shared)
-  if (free && judged().verdict !== 'passed') await turns(engine, pages, MORE_TURNS, got)
+  if (drew(got) && judgeTurns(engine, got, 'quiet').findings[0].verdict !== 'passed') await turns(engine, pages, MORE_TURNS, got)
   // Something that started to draw part way through is still at it now, more often than not
-  const shared = !free || !(await quiet(AFTERWARDS))
-
-  const uncounted = got.flatMap((version, v) => {
-    const failed = version.filter((turn) => turn.failed)
-    if (!failed.length) return []
-    return [say(`${failed.length} of ${version.length} drawings of ${WHICH[v]} didn’t come out, and weren’t counted: ${inWords(failed[0].failed)}`)]
-  })
-  const [, now] = got.map(times)
-  return { findings: [judged(shared), ...uncounted], ms: !shared && now.ms.length > 1 ? Math.min(...now.ms) : undefined }
+  return judgeTurns(engine, got, free === 'unwatched' ? free : await watch(AFTERWARDS))
 }
 
 async function timed(before: Version, after: Version) {
@@ -99,14 +84,17 @@ async function timed(before: Version, after: Version) {
     try {
       pages.push(await buildDrawing(version))
     } catch (e) {
-      const why = `The photo wasn’t timed, as this job’s drawing page didn’t build with ${WHICH[v]}: ${(e as Error).message}`
+      const which = v ? 'the new version' : 'the version this job started from'
+      const why = `The photo wasn’t timed, as this job’s drawing page didn’t build with ${which}: ${(e as Error).message}`
       return { findings: [{ check: 'time', verdict: 'not checked', says: why } satisfies Finding], ms: {} }
     }
   }
   const findings: Finding[] = [], ms: Partial<Record<Engine, number>> = {}
+  let busy = false
   for (const engine of BOTH) {
     try {
-      const one = await inBrowser(engine, pages)
+      const one = await inBrowser(engine, pages, busy)
+      busy ||= !!one.busy
       findings.push(...one.findings)
       if (one.ms !== undefined) ms[engine] = one.ms
     } catch (e) {

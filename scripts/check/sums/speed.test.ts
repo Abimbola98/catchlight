@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { beforeOpen, busiest, judgeSize, judgeTime, steady } from './speed.ts'
+import { type Turn, beforeOpen, busiest, judgeSize, judgeTime, judgeTurns, steady } from './speed.ts'
 
 const t = (ms: number[], ready = 300) => ({ ms, ready: ms.map(() => ready) })
 
@@ -23,7 +23,7 @@ describe('judgeTime', () => {
   it('asks about a photo that takes a third longer', () => {
     const f = judgeTime('chrome', t([24.4, 25.0, 31]), t([32.5, 33.1, 40]))
     expect(f).toMatchObject({ check: 'time', verdict: 'ask', says: expect.stringContaining('33% longer') })
-    expect(f.says).toMatch(/In Chrome.*32\.5 ms.*was 24\.4.*not how the app spreads it out/)
+    expect(f.says).toMatch(/In Chrome.*32\.5 ms.*was 24\.4.*more passes, or a bigger photo/)
   })
   it('asks about a tenth, and lets less through', () => {
     expect(judgeTime('chrome', t([25, 25]), t([27.5, 27.5])).verdict).toBe('ask')
@@ -54,6 +54,54 @@ describe('judgeTime', () => {
     expect(f.says).toContain('Safari’s engine')
   })
   it('lets 2 seconds more to start through', () => expect(judgeTime('safari', t([25, 25]), t([25, 25], 2300)).verdict).toBe('passed'))
+})
+
+describe('judgeTurns', () => {
+  const turn = (ms: number, ready = NaN, failed = ''): Turn => ({ failed, ms, ready })
+  const fine = [turn(25, 340), turn(25.5, 350), turn(26), turn(26)]
+  const slow = (done: number, ms: number) => turn(ms, NaN, `only ${done} of 60 passes in 20 s`)
+  const says = (after: Turn[], chip: Parameters<typeof judgeTurns>[2] = 'quiet', before = fine) => judgeTurns('chrome', [before, after], chip)
+
+  it('passes, and hands on the quickest pass', () => {
+    const { findings, ms } = says(fine)
+    expect(findings).toMatchObject([{ verdict: 'passed', says: expect.stringContaining('0.3 s, was 0.3') }])
+    expect(ms).toBe(25)
+  })
+  it('goes by the cold starts alone to say it is slower to start', () =>
+    expect(says([turn(25, 6340), turn(25, 6300), turn(25), turn(25)]).findings).toMatchObject([{ verdict: 'ask', says: expect.stringContaining('6.0 seconds slower to start') }]))
+  it('counts a cold start even where the drawing timed after it didn’t come out', () =>
+    expect(says([turn(3000, 6340, 'only 8 of 60 passes in 20 s'), turn(25, 6300), turn(25), turn(25)]).findings).toMatchObject([
+      { verdict: 'ask', says: expect.stringContaining('6.0 seconds slower to start') }, { verdict: 'not checked' },
+    ]))
+  it('doesn’t pass a start it has only one cold try of, or none', () => {
+    for (const after of [[turn(25), turn(25)], [turn(25, 340), turn(25)]]) {
+      expect(says(after).findings).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('to start wasn’t checked') }])
+    }
+  })
+  it('puts a photo too slow to finish to the owner, going by the passes it did', () => {
+    const { findings, ms } = says([slow(20, 990), slow(21, 960)])
+    expect(findings).toMatchObject([{ verdict: 'ask', says: expect.stringContaining('takes at least 38 times as long') }])
+    expect(ms).toBeUndefined()
+  })
+  it('can’t tell how much slower where the old version was unsteady, or no pass was timed', () => {
+    expect(says([slow(20, 990), slow(21, 960)], 'quiet', [turn(25), turn(60)]).findings[0].verdict).toBe('not checked')
+    expect(says([slow(0, NaN), slow(0, NaN)]).findings[0].verdict).toBe('not checked')
+  })
+  it('doesn’t call a photo slower that had to share the chip', () => {
+    for (const after of [fine, [slow(20, 990), slow(21, 960)], []]) {
+      const found = says(after, 'shared')
+      expect(found.findings).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('too busy to tell') }])
+      expect(found.ms).toBeUndefined()
+    }
+  })
+  it('judges the turns that came out, and owns up to the rest', () =>
+    expect(says([turn(25, 340), turn(25, 340), turn(26), slow(30, 600)]).findings).toMatchObject([
+      { verdict: 'passed' }, { verdict: 'not checked', says: expect.stringContaining('1 of 4 drawings of the new version') },
+    ]))
+  it('says when the chip couldn’t be watched', () =>
+    expect(says(fine, 'unwatched').findings[0].says).toContain('couldn’t be watched'))
+  it('says which version never drew', () =>
+    expect(says(fine, 'quiet', [turn(NaN, NaN, 'no context')]).findings).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('the version this job started from didn’t draw it: no context') }]))
 })
 
 describe('judgeSize', () => {

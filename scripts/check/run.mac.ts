@@ -207,6 +207,13 @@ describe('the command, in a made-up project', () => {
     expect([code, last.startsWith('Finished')]).toEqual([2, true])
     expect(last).toMatch(says)
   })
+  it('won’t --keep the figures of a version that isn’t checked out', async () => {
+    commit({ 'src/other.ts': '' })
+    const { code, out, last } = await command('--keep', '--after', first, '--before', 'HEAD')
+    expect([code, last.startsWith('Finished')]).toEqual([2, true])
+    expect(last).toMatch(/couldn’t start.*checked out/)
+    expect(out).not.toContain('Checking')
+  })
   it('writes a report, owning up to what it did not run', async () => {
     commit({ 'src/sync/client.ts': '' })
     const { code, out, last } = await command('tests', 'rules', 'names', '--before', first)
