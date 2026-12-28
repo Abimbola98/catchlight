@@ -45,12 +45,31 @@ describe('what the shade counts', () => {
     expect(notes.join(' ')).toContain('Woods within 600 m.')
     expect(notes.join(' ')).not.toContain('57 km')
   })
+  it('names the woods as missing with the buildings, as the two load together', () => {
+    const { line, notes } = counted(spot({ state: 'failed', houses: [], woods: [] }), 51.5)
+    expect(line).toBe('Buildings and woods did not load, so they are not counted.')
+    expect(notes).toContain('Not counted, because the data did not load: buildings and woods.')
+  })
+  it('names every part when nothing loads', () => {
+    const { line, notes } = counted(spot({ state: 'failed', hills: 'failed', trees: 'failed', houses: [], woods: [], singles: [], land: null, ridge: null }), 51.5)
+    expect(line).toBe('Buildings, hills, woods and single trees did not load, so they are not counted.')
+    expect(notes).toEqual([
+      'Not counted, because the data did not load: buildings, hills, woods and single trees.',
+      'Not known: trees nobody has mapped, hedges, awnings and new buildings. Check on site.',
+    ])
+  })
   it('never says there are no trees when it could not find out', () => {
     const { line, notes } = counted(spot({ trees: 'failed', singles: [], woods: [] }), 51.5)
     expect(line).toBe('Single trees did not load, so they are not counted.')
     expect(notes.join(' ')).not.toContain('No trees are on the map')
   })
-  it('says what is still on its way', () => expect(counted(spot({ hills: 'loading', trees: 'loading' }), 51.5).line).toBe('Adding hills and single trees…'))
+  it.each(['failed', 'loading'] as const)('never says there are no trees with the woods %s, though no single tree is mapped', (state) => {
+    expect(counted(spot({ state, houses: [], woods: [], singles: [] }), 51.5).notes.join(' ')).not.toContain('No trees')
+  })
+  it('says what is still on its way', () => {
+    expect(counted(spot({ hills: 'loading', trees: 'loading' }), 51.5).line).toBe('Adding hills and single trees…')
+    expect(counted(spot({ state: 'loading', houses: [], woods: [] }), 51.5).line).toBe('Adding buildings and woods…')
+  })
   it('warns that a survey from above can take a tall building for a hill', () => expect(counted(spot({ land: land(false) }), 51.5).notes[1]).toContain('tall buildings far off can pass for hills'))
   it('leaves winter out where trees keep their leaves', () => {
     expect(counted(spot({ singles: [tree({ drops: false })] }), 6.5).notes.join(' ')).not.toContain('bare')
