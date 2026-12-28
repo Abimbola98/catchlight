@@ -10,7 +10,7 @@ import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
 import { type Line, contour, lightField } from './field.ts'
 import { readLight, tagColor, useChanges, useNow } from './reading.ts'
-import { type Box, NOSE, type P2, type PlanFrame, SHOULDERS, around, beside, boardOutline, gearPoints, hull, labelSpot, noteSpot, path } from './silhouette.ts'
+import { type Box, NOSE, type P2, type PlanFrame, SHOULDERS, around, beside, boardOutline, gearPoints, hull, labelSpot, nearby, noteSpot, overlap, path } from './silhouette.ts'
 
 const tone = (v: number) => {
   const x = 0.2 * (v / 0.18) ** 1.18
@@ -272,9 +272,10 @@ export function PlanView() {
   }
 
   // What each board does goes beside it, where it covers nothing
+  const written = [...lightTags, ...tags].map(([x, y]): Box => [x, y, 34, 11])
   const busy: Box[] = [
     ...all.map((s): Box => [X(s.x), Y(s.z), (0.26 * v.k * s.tall) / 1.75, (0.16 * v.k * s.tall) / 1.75]), [X(camera.x), Y(camera.z), 14, 16],
-    ...[...lightTags, ...tags].map(([x, y]): Box => [x, y, 34, 11]), ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16]),
+    ...written, ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16]),
   ]
   const boards = scene.panels.map((p) => {
     const outline = boardOutline(panelCard(p), P)
@@ -284,9 +285,25 @@ export function PlanView() {
     const words = !isUp(p) ? 'off' : most ? `${formatStops(most.stops)}${on ? ` ${partName(most)}` : ''}` : list ? 'no change' : ''
     const half = 9 + words.length * 2.9
     const at = beside(outline, Math.atan2(p.x - mid.x, p.z - mid.z), half, 10, busy, [w, h])
-    if (words) busy.push([...at, half, 10])
+    if (words) for (const list of [written, busy]) list.push([...at, half, 10])
     return { p, outline, on, words, half, at, quiet: !most }
   })
+  // How far the chosen light is goes along its line, or as near there as it covers no other words
+  const note = (() => {
+    const i = scene.lights.findIndex((l) => is('light', l.id))
+    const target = i < 0 ? null : aimPoint(scene.lights[i].aim, scene)
+    if (!target) return null
+    const [from, to] = [P(emitters[i].pos), P(target)]
+    if (Math.hypot(from[0] - to[0], from[1] - to[1]) <= 70) return null
+    const r = readLight(now, i)
+    const words = [formatLength(r.distance, units), aside(r.fromLens)]
+    const half = Math.max(...words.map((t) => t.length)) * 2.4
+    const along = noteSpot(from, to, 0.5, [...pair, ...tags], 0.27 * v.k + 24)
+    const at = overlap(along, half, 14, written) ? nearby(along, half, 14, busy, [w, h]) : along
+    // A line's label keeps 5 pixels off a box, which bare words can do without
+    busy.push([...at, half - 5, 9])
+    return { words, at }
+  })()
   // Each line is labelled where there is room and nothing else is written, close to the subject if possible
   const taken: P2[] = [...all, camera, ...scene.lights, ...scene.panels].map((o) => [o.x, o.z])
   const labels = levels.map(({ lines }) => {
@@ -398,15 +415,12 @@ export function PlanView() {
               </g>
               <title>{`${l.tag}: ${spec.short}, ${mod.short}`}</title>
               {on && l.aim === 'free' && turnHandle({ kind: 'light', id: l.id }, l.x, l.z, l.yaw, 54)}
-              {on && target && (() => {
-                const [mx, my] = noteSpot([lx, ly], [sx, sy], 0.5, [...pair, ...tags], 0.27 * v.k + 24)
-                return Math.hypot(lx - sx, ly - sy) > 70 && (
-                  <g transform={`translate(${mx} ${my})`} className="note">
-                    <text textAnchor="middle" y={-3}>{formatLength(r.distance, units)}</text>
-                    <text textAnchor="middle" y={11}>{aside(r.fromLens)}</text>
-                  </g>
-                )
-              })()}
+              {on && note && (
+                <g transform={`translate(${note.at[0]} ${note.at[1]})`} className="note">
+                  <text textAnchor="middle" y={-3}>{note.words[0]}</text>
+                  <text textAnchor="middle" y={11}>{note.words[1]}</text>
+                </g>
+              )}
             </g>
           )
         })}

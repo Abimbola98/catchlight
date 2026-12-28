@@ -145,7 +145,10 @@ export class City {
 
     loadFigure().then((f) => {
       this.figure = f
-      if (this.shot) this.dress(this.shot)
+      if (!this.shot) return
+      this.dress(this.shot)
+      this.stale = true
+      this.renderer.shadowMap.needsUpdate = true
     }, () => {})
   }
 

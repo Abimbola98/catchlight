@@ -7,7 +7,7 @@ import { type Framing, type LightItem, type SetScene, frameSubject, headPoint, w
 import { outOfShot } from '../render/inShot.ts'
 import type { Units } from '../state.ts'
 import { type Now, evenness, inTheWay, lightsShown, movedOut, patternOf, readLight } from './reading.ts'
-import { labelSpot, noteSpot } from './silhouette.ts'
+import { type Box, labelSpot, nearby, noteSpot } from './silhouette.ts'
 
 const one = buildRecipe('hard')
 const bare = (angle: number) => lightAround('ad200proii', 'fresnel', angle, 2, 1.65, { tag: 'A' })
@@ -147,5 +147,32 @@ describe('labels on the plan', () => {
     const [x, y] = noteSpot([0, 0], [300, 0], 0.56, [[0, 0], [160, 0]], 50)
     expect(Math.hypot(x - 160, (y - 0) * 1.8)).toBeGreaterThan(45)
     expect(Math.abs(x - 168)).toBeLessThan(50)
+  })
+  describe('move off anything else that is there', () => {
+    const page: [number, number] = [390, 374]
+    const clear = ([x, y]: number[], w: number, h: number, busy: Box[]) => busy.every(([bx, by, bw, bh]) => Math.abs(x - bx) >= w + bw - 1e-6 || Math.abs(y - by) >= h + bh - 1e-6)
+    it('but stay when they cover nothing', () => expect(nearby([200, 100], 24, 14, [[200, 130, 34, 11]], page)).toEqual([200, 100]))
+    it('and go no further than they must', () => {
+      const tag: Box = [200, 120, 34, 11]
+      const at = nearby([200, 100], 24, 14, [tag], page)
+      expect(clear(at, 24, 14, [tag])).toBe(true)
+      expect(Math.hypot(at[0] - 200, at[1] - 100)).toBeLessThan(10)
+    })
+    it('on a phone with two people, four lights and four boards', () => {
+      // Light B's distance, among the labels, people, lights and camera of the set that the checks open
+      const busy: Box[] = [
+        [209.6, 101.8, 34, 11], [136.1, 148.7, 34, 11], [139.6, 203.6, 34, 11], [288.9, 27.5, 34, 11], [331.1, 199.4, 34, 11], [58.3, 101, 34, 11],
+        [293.3, 140.5, 20.6, 10], [310.1, 95.9, 35.1, 10], [210, 215, 20.6, 10], [208.2, 61.1, 20.6, 10],
+        [209.6, 129.3, 15, 9], [173.8, 129.3, 14, 9], [160, 175, 16, 16], [262.4, 61.5, 16, 16], [299, 180, 16, 16], [101, 110, 16, 16], [191.7, 343, 14, 16],
+      ]
+      expect(clear([243.4, 85.9], 24, 14, busy)).toBe(false)
+      const at = nearby([243.4, 85.9], 24, 14, busy, page)
+      expect(clear(at, 24, 14, busy)).toBe(true)
+    })
+    it('and stay on the page', () => {
+      const [x, y] = nearby([370, 20], 24, 14, [[350, 30, 34, 11]], page)
+      expect(x).toBeLessThanOrEqual(390 - 24)
+      expect(y).toBeGreaterThanOrEqual(14)
+    })
   })
 })

@@ -363,14 +363,25 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
   say(g, site ? `© OpenStreetMap contributors${site.land ? ', Mapterhorn' : ''}` : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
 }
 
-/** Small labels with large figures under them, spread evenly. */
-function row(g: G, cells: Cell[], x: number, y: number, w: number, px: number) {
-  const each = w / cells.length
+/** Small labels with large figures under them, in columns this wide. */
+function row(g: G, cells: Cell[], x: number, y: number, wide: number[], px: number) {
   cells.forEach(([label, value], i) => {
-    if (!value) return
-    say(g, label, x + i * each, y + 20, text(21), SOFT, each - 10)
-    say(g, value, x + i * each, y + 26 + px, figures(px), INK, each - 14)
+    if (value) {
+      say(g, label, x, y + 20, text(21), SOFT, wide[i] - 10)
+      say(g, value, x, y + 26 + px, figures(px), INK, wide[i] - 14)
+    }
+    x += wide[i]
   })
+}
+
+/** The camera's settings on one line. Each column is as wide as its words, so that none is cut, and the figures are smaller if they must be. */
+function cameraRow(g: G, cells: Cell[], x: number, y: number, w: number) {
+  const width = (words: string, font: string) => { g.font = font; return g.measureText(words).width }
+  const need = (px: number) => cells.map(([label, value]) => Math.max(width(label, text(21)), width(value, figures(px))))
+  const spare = (px: number) => (w - need(px).reduce((sum, n) => sum + n, 0)) / cells.length
+  let px = cells.length > 9 ? 34 : cells.length > 8 ? 36 : 42
+  while (spare(px) < 20 && px > 24) px -= 2
+  row(g, cells, x, y, need(px).map((n) => n + spare(px)), px)
 }
 
 const rule = (g: G, y: number) => { g.fillStyle = RULE; g.fillRect(M, y, IN, 2) }
@@ -399,7 +410,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))
   y += photo.h + 30
 
-  row(g, t.camera, M, y, IN, t.camera.length > 9 ? 34 : t.camera.length > 8 ? 36 : 42)
+  cameraRow(g, t.camera, M, y, IN)
   y += 96
 
   const names = 500
@@ -418,8 +429,8 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     }
     say(g, i.name, M + 72, y + 26, text(31, 600), INK, names - 90)
     const under = wrap(g, i.detail, M + 72, y + 36, 25, names - 90)
-    // With two people there is a reading for each, which takes one more column
-    row(g, i.cells, M + names, y - 4, IN - names, i.cells.length > 5 ? 30 : 34)
+    // Equal columns, so that each entry's figures stand under the last one's. With two people there is a reading for each, which takes one more.
+    row(g, i.cells, M + names, y - 4, i.cells.map(() => (IN - names) / i.cells.length), i.cells.length > 5 ? 30 : 34)
     y = Math.max(y + 84, under + 14)
   }
   t.people.forEach(entry)
