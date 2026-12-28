@@ -381,7 +381,7 @@ export async function screens(before: string, after: string, folder: string): Pr
 
 **Interfaces:**
 - Consumes: `visit`, `unpack`, `build`.
-- Produces: `keepSet(v: Version): Promise<unknown>` and `oldSets(before: string, after: string): Promise<Finding[]>`
+- Produces: `keepSet(v: Version): Promise<unknown>` and `oldSets(before: string, after: string, folder: string): Promise<Finding[]>` (two built folders, and where the pictures go)
 
 - [ ] **Step 1: Write the failing test:** `keepSet` on `f618ada` gives a file with three lights, one board that has no `aim`, and no `stamps`.
 

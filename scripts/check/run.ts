@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, write
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { keepFile, oldSets } from './oldSets.ts'
 import { screens } from './screens.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
@@ -209,16 +210,23 @@ async function everyScreen({ before, after, folder, unpack, build }: Job): Promi
   return screens(await build(await unpack(before)), await build(await unpack(after)), folder)
 }
 
+async function savedSets({ before, after, folder, unpack, build }: Job): Promise<Finding[]> {
+  return oldSets(await build(await unpack(before)), await build(await unpack(after)), folder)
+}
+
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets }
 
 function asked(args: string[]) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: { type: 'string' }, before: { type: 'string' } } })
+  const text = { type: 'string' } as const
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { also: { type: 'string', multiple: true }, after: text, before: text, 'keep-set': text } })
+  const keep = values['keep-set']
+  if (keep !== undefined && args.length > (args.includes('--keep-set') ? 2 : 1)) throw new Error('--keep-set goes by itself, with the release’s commit and nothing else')
   const check = (name: string): Check => {
     if (!(EVERY as string[]).includes(name)) throw new Error(`There is no check called “${name}”. The checks are: ${EVERY.join(', ')}`)
     return name as Check
   }
-  return { named: positionals.map(check), also: (values.also ?? []).map(check), after: values.after, before: values.before }
+  return { keep, named: positionals.map(check), also: (values.also ?? []).map(check), after: values.after, before: values.before }
 }
 
 function newReport(commit: string): string {
@@ -255,8 +263,13 @@ export async function runCheck(check: Check, job: Job, runs = CHECKS[check]): Pr
 
 let started = false
 
-async function main(args: string[]) {
+/** What there is to say at the end, and the code to end with. */
+async function main(args: string[]): Promise<{ words: string; code: number }> {
   const want = asked(args)
+  if (want.keep !== undefined) {
+    keepAwake()
+    return { words: `kept a set from that release in ${await keepFile(want.keep)}`, code: 0 }
+  }
   const { after, before, files } = versions(want)
   started = true
   tidy()
@@ -283,7 +296,7 @@ async function main(args: string[]) {
   keep(join(job.folder, 'findings.json'), `${JSON.stringify(findings, null, 2)}\n`)
   keep(join(job.folder, 'report.md'), written)
   console.log(`\n${written}`)
-  return { folder: job.folder, fault: findings.some((f) => f.verdict === 'fault') }
+  return { words: job.folder, code: findings.some((f) => f.verdict === 'fault') ? 1 : 0 }
 }
 
 /** Ends at once, taking with it everything it started. */
@@ -298,9 +311,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   for (const [signal, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const) process.on(signal, () => end('stopped before the end, so nothing is checked', code))
   process.on('uncaughtException', (e) => end(`it stopped on an error nobody expected: ${oneLine(e)}`, 2))
   try {
-    const { folder, fault } = await main(process.argv.slice(2))
-    console.log(`Finished: ${folder}`)
-    process.exitCode = fault ? 1 : 0
+    const { words, code } = await main(process.argv.slice(2))
+    console.log(`Finished: ${words}`)
+    process.exitCode = code
   } catch (e) {
     end(`couldn’t ${started ? 'finish' : 'start'}. ${oneLine(e)}`, 2)
   }
