@@ -116,6 +116,10 @@ export function boardOutline(c: Card, flat: (p: Vec3) => P2): P2[] {
 /** Something drawn that a label should keep clear of: its middle, and half its width and height. */
 export type Box = [x: number, y: number, w: number, h: number]
 
+/** How far a label lies over other things, added up. Nought when it covers none of them. */
+export const overlap = ([x, y]: P2, w: number, h: number, busy: Box[]) =>
+  busy.reduce((sum, [bx, by, bw, bh]) => sum + Math.max(0, Math.min(w + bw - Math.abs(x - bx), h + bh - Math.abs(y - by))), 0)
+
 /**
  * Where to put a label beside a shape: just outside it, in the first direction that is clear. `way` is the one to
  * try first, in radians round from down the page.
@@ -129,11 +133,28 @@ export function beside(shape: P2[], way: number, w: number, h: number, busy: Box
     const out = Math.max(...shape.map((p) => (p[0] - mid[0]) * ux + (p[1] - mid[1]) * uy)) + 5 + Math.abs(ux) * w + Math.abs(uy) * h
     const want: P2 = [mid[0] + ux * out, mid[1] + uy * out]
     const at: P2 = [clamp(want[0], w + 4, page[0] - w - 4), clamp(want[1], h + 4, page[1] - h - 4)]
-    let clash = Math.hypot(at[0] - want[0], at[1] - want[1]) + Math.abs(turn)
-    for (const [x, y, bw, bh] of busy) clash += Math.max(0, Math.min(w + bw - Math.abs(at[0] - x), h + bh - Math.abs(at[1] - y)))
+    const clash = Math.hypot(at[0] - want[0], at[1] - want[1]) + Math.abs(turn) + overlap(at, w, h, busy)
     if (clash < least) {
       least = clash
       best = at
+    }
+  }
+  return best
+}
+
+/** The nearest place to `at` where a label covers nothing `busy`, or the one near there where it covers least. */
+export function nearby(at: P2, w: number, h: number, busy: Box[], page: P2): P2 {
+  let best = at
+  let least = overlap(at, w, h, busy)
+  for (let off = 4; off <= 60 && least > 0; off += 4) {
+    for (let i = 0; i < 16; i++) {
+      const turn = (i * Math.PI) / 8
+      const q: P2 = [clamp(at[0] + Math.cos(turn) * off, w + 4, page[0] - w - 4), clamp(at[1] + Math.sin(turn) * off, h + 4, page[1] - h - 4)]
+      const clash = overlap(q, w, h, busy)
+      if (clash < least) {
+        least = clash
+        best = q
+      }
     }
   }
   return best
