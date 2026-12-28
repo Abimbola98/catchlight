@@ -166,8 +166,6 @@ describe('tell', () => {
     expect(all[0]).toBe('not checked: In Chrome only: Set at phone width, with two people, never came to rest, so it wasn’t looked at: it was still changing')
     expect(passed(all)).toContain('Set as it opens in 1 of 2 views at phone width and all at tablet and desktop width')
     expect(tell(results((v) => (v === first ? { alike: false } : undefined)), VIEWS).at(-1)!.fine).toEqual(VIEWS.slice(1))
-    // The pages say “No picture preview” where it goes
-    expect(passed(all)).toMatch(/\. The photo is left out here, and has a check of its own$/)
     // What nobody answered for isn't claimed either
     expect(passed(said(results(() => undefined).filter(({ view }) => view !== card)))).toContain('the shot card at tablet and desktop width')
     for (const odd of [still, { unread: 'odd.png' }, { again: { after: 'The app has stopped' } }]) expect(said(results(() => odd)).some((says) => says.startsWith('passed'))).toBe(false)

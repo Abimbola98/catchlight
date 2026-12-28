@@ -97,7 +97,7 @@ export function why(out: string): string {
   return lines.find((line) => /^\[\w+\]|^No test files found|\berror\b/i.test(line) && !line.endsWith(':')) ?? lines.at(-1) ?? 'nothing was printed'
 }
 
-export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 })
+export const git = (repo: string, ...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30 })
 export const listed = (words: string) => words.split('\0').filter(Boolean)
 
 function commitCalled(name: string, repo: string): string {

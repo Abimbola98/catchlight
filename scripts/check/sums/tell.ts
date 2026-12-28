@@ -228,7 +228,7 @@ function passed(results: Result[], all: View[]): Said[] {
     return looked.length === engines.length && looked.every((result) => !result.miss && !lacking(result).length && result.alike && !changed(result.changes) && !again([result]).length)
   })
   if (!fine.length) return []
-  return [{ verdict: 'passed', says: `${capital(covered(fine, all))}, in ${list(engines.map((engine) => BROWSER[engine]))}. Nothing there is gone, new, reworded, resized, moved or drawn differently, and no words are newly cut off, out of sight, out of reach or over others. Lengths were in metres, and there was no forecast and nothing that a place search had found, as neither ever answers here. The photo is left out here, and has a check of its own`, fine }]
+  return [{ verdict: 'passed', says: `${capital(covered(fine, all))}, in ${list(engines.map((engine) => BROWSER[engine]))}. Nothing there is gone, new, reworded, resized, moved or drawn differently, and no words are newly cut off, out of sight, out of reach or over others. Lengths were in metres, and there was no forecast and nothing that a place search had found, as neither ever answers here`, fine }]
 }
 
 /** What came of `all` the views, each thing said once. */

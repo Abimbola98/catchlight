@@ -313,6 +313,34 @@ describe('the command, in a made-up project', () => {
     expect(out).toMatch(/^# 2 faults found/m)
     expect(out).not.toContain(shape)
   }, 60_000)
+  it('never writes out a key, in a file or on the screen', async () => {
+    const shape = 'AIza' + 'z'.repeat(35)
+    const file = (build: string) => JSON.stringify({ type: 'module', scripts: { test: 'node test.js', build } })
+    git('checkout', '-qb', 'keys')
+    const base = commit({ 'package.json': file('node build.js'), 'src/key.ts': '' })
+    const after = commit({ 'package.json': file(`node build.js ${shape}`), 'test.js': `console.log('${shape}')\n${onePassed}`, 'build.js': 'console.log(process.argv[2])' })
+    git('checkout', '-q', 'main')
+
+    const { out, last } = await command('tests', 'rules', '--before', base, '--after', after)
+    const at = last.replace('Finished: ', '')
+    const written = ['report.md', 'findings.json', 'tests.txt', 'build.txt'].map((name) => readFileSync(join(at, name), 'utf8'))
+    for (const text of [out, ...written]) {
+      expect(text).toContain('(a key)')
+      expect(text).not.toContain(shape)
+    }
+    const stopped = await command('--before', shape)
+    expect(stopped.last).toBe('Finished: couldn’t start. There is no commit called “(a key)” here')
+  }, 60_000)
+  // A few commits of a large model make an answer of this size
+  it('reads the commits of a large file', async () => {
+    git('checkout', '-qb', 'large')
+    const base = commit({ 'src/key.ts': '' })
+    const after = commit({ 'src/model.obj': `${'v'.repeat(999)}\n`.repeat(70_000) })
+    git('checkout', '-q', 'main')
+
+    const { code, out } = await command('rules', '--before', base, '--after', after)
+    expect([code, out]).toEqual([0, expect.stringContaining('No keys or photos')])
+  }, 60_000)
   it.each(['SIGTERM', 'SIGINT'] as const)('stops all it started on %s, and still ends on Finished', async (signal) => {
     const mark = join(temp, `pid-${signal}`)
     const waits = `const c = process.getBuiltinModule('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'])

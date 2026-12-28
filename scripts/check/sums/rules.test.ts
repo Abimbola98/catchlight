@@ -161,9 +161,10 @@ it.each([
   'f/1.4', 'and/or', 'origin/main', 'src/engine/meter.ts:12', 'meter.ts:18-20', '**/*.ts', 'src/**/*.ts', 'src/engine/*', '<name>.ts', 'src/{engine,ui}/meter.ts', '.claude/<kind>.json',
   '.claude/worktrees', 'scratch<T>', './src/engine', '/src/ui/', 'src/engine/meter.ts#L12', 'src/engine/meter.ts:12:5', 'meter.ts#L12', 'meter.ts:12:5', '../ui/Dial.tsx', '../../package.json', '$ROOT/package.json',
   'src/engine/…', 'src/ui/[name].tsx', 'src/engine/meter.ts,src/ui/Dial.tsx', '$ARGUMENTS', '~/lost/gone.ts', '$HOME/lost/gone.ts', 'https://example.com/gone.ts',
+  '.blend', '.exr', '.ts', '.tsx', '.test.ts', '.mac.ts', '.CR3',
 ])('doesn’t call %s gone', (name) => expect(told(`\`${name}\``)).toEqual([]))
 
-it.each(['engine/metre', 'src/gone', 'lib/thing', 'gone.ts:3', '*.swift', 'src/<name>/meter.py', 'reopen', 'gone.ts#L3', '../gone.ts', '$ROOT/gone.ts', 'httpThing', '~~lost~~', 'origin[lost]', 'lost\\.thing'])('calls %s gone', (name) => expect(told(`\`${name}\``)).toEqual([name]))
+it.each(['engine/metre', 'src/gone', 'lib/thing', 'gone.ts:3', '*.swift', 'src/<name>/meter.py', 'reopen', 'gone.ts#L3', '../gone.ts', '$ROOT/gone.ts', 'httpThing', '~~lost~~', 'origin[lost]', 'lost\\.thing', '.gitignore', '.env', '.env.local'])('calls %s gone', (name) => expect(told(`\`${name}\``)).toEqual([name]))
 
 it('reads commands and paths wherever they stand', () => {
   const text = [
@@ -324,7 +325,7 @@ it('points to a test, build or check command that is another now, or has gone', 
   expect(commands(old, '{').map((f) => [f.verdict, f.says])).toEqual([['not checked', 'package.json can’t be read, so its “test”, “build” and “check” commands weren’t compared']])
 })
 
-const version = (tracked: string[], ...docs: [string, string][]) => ({ tracked, code: '', scripts: [], guides: docs.map(([path, text]) => ({ path, text })) })
+const version = (tracked: string[], ...docs: [string, string][]) => ({ tracked, code: '', checks: '', scripts: [] as string[], guides: docs.map(([path, text]) => ({ path, text })) })
 const [with_, without] = [['CLAUDE.md', 'src/a.ts', 'src/b.ts'], ['CLAUDE.md', 'src/a.ts']]
 const judged = (before: ReturnType<typeof version>, after: ReturnType<typeof version>) => guides(before, after).map((f) => `${f.check} ${f.verdict}: ${f.says}`)
 
@@ -337,7 +338,7 @@ it('doesn’t blame a job for a name that the same guide already had wrong, and 
 it('tells of a name that the job removes, or writes wrong into a guide', () => {
   const doc: [string, string] = ['CLAUDE.md', 'See `src/b.ts` and `src/later/*`.']
   expect(judged(version(with_, doc), version(without, doc))).toEqual([
-    'names fault: CLAUDE.md names src/b.ts, which isn’t in the app.',
+    'names fault: `src/b.ts` isn’t in the app any more, and 1 guide still names it: CLAUDE.md',
     'names passed: Missing before this job as well, so not counted against it: src/later/*',
   ])
   expect(judged(version(with_, ['CLAUDE.md', '']), version(with_, ['CLAUDE.md', 'See `src/wrong.ts`.']))).toEqual(['names fault: CLAUDE.md names src/wrong.ts, which isn’t in the app.'])
@@ -355,4 +356,42 @@ it('blames a job for what a guide that is new in it names wrongly', () => {
 it('reads every guide', () => {
   const read = ['CLAUDE.md', 'AGENTS.md', '.claude/agents/a.md', '.claude/skills/a/SKILL.md', '.agents/skills/a/SKILL.md']
   expect([...read, 'README.md', 'docs/CLAUDE.md', '.agents/skills/a/notes.md'].filter((path) => GUIDE.test(path))).toEqual(read)
+})
+
+it('tells one thing gone once, by the fullest of its names, with every guide that names it', () => {
+  const docs: [string, string][] = [['CLAUDE.md', '`shaders.test.ts`, `render/shaders.test.ts:3` and `npm run lost`'], ['AGENTS.md', '`src/render/shaders.test.ts`, `shaders.test.ts` and `npm run lost`']]
+  const old = { ...version(['CLAUDE.md', 'src/render/shaders.test.ts'], ...docs), scripts: ['lost'] }
+  expect(judged(old, version(['CLAUDE.md'], ...docs))).toEqual([
+    'names fault: `src/render/shaders.test.ts` isn’t in the app any more, and 2 guides still name it: CLAUDE.md, AGENTS.md',
+    'names fault: `npm run lost` isn’t in the app any more, and 2 guides still name it: CLAUDE.md, AGENTS.md',
+  ])
+})
+
+it('keeps two files of one name apart', () => {
+  const doc: [string, string] = ['CLAUDE.md', '`a/x.ts` and `b/x.ts`']
+  expect(judged(version(['CLAUDE.md', 'a/x.ts', 'b/x.ts'], doc), version(['CLAUDE.md'], doc))).toHaveLength(2)
+})
+
+const holding = (tracked: string[], code: string, checks: string, text: string) => ({ ...version(['CLAUDE.md', ...tracked], ['CLAUDE.md', text]), code, checks })
+const gone = (name: string) => [`names fault: \`${name}\` isn’t in the app any more, and 1 guide still names it: CLAUDE.md`]
+const verdicts = (before: ReturnType<typeof version>, after: ReturnType<typeof version>) => guides(before, after).map((f) => f.verdict)
+
+it('doesn’t let the checks’ own files vouch for a name that the app has lost', () => {
+  const at = (code: string) => holding([], code, 'reopen', 'See `reopen`.')
+  expect(judged(at('reopen'), at(''))).toEqual(gone('reopen'))
+  const file = (...tracked: string[]) => holding(tracked, '', "'ipad.ts'", 'See `ipad.ts`.')
+  expect(judged(file('src/ipad.ts', 'scripts/check/ipad.ts'), file('scripts/check/ipad.ts'))).toEqual(gone('ipad.ts'))
+})
+
+it('looks in the checks’ own files for a name that the app never had', () => {
+  const at = (checks: string) => holding([], '', checks, 'See `plantIt`.')
+  expect(verdicts(at('plantIt'), at('plantIt'))).toEqual(['passed'])
+  // New in this job, in the checks and in the guide
+  expect(verdicts({ ...at(''), guides: [] }, at('plantIt'))).toEqual(['passed'])
+  expect(judged(at('plantIt'), at(''))).toEqual(gone('plantIt'))
+})
+
+it('has a file of the checks that is named by its whole path, whatever the app says', () => {
+  const at = (code: string) => holding(['scripts/check/run.ts'], code, '', 'See `scripts/check/run.ts`.')
+  expect(verdicts(at('node scripts/check/run.ts'), at(''))).toEqual(['passed'])
 })

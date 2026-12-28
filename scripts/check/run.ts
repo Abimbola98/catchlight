@@ -14,7 +14,7 @@ import { sizes, time } from './speed.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
 import { judgeSize } from './sums/speed.ts'
-import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, newFiles, pictures, shipped, type Tree } from './sums/rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, newFiles, pictures, shipped, inChecks, unkeyed, type Tree } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -48,9 +48,12 @@ const LOG = ['-c', 'core.quotepath=false', 'log', '--reverse', '--no-renames', '
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()
 const found = (verdict: Finding['verdict'], says: string, see?: string): Finding => ({ check: 'tests', verdict, says, ...(see && { see: [see] }) })
 
+// What is printed goes through `say` or `end`, and what is written through `keep`, so that no key gets out
+const say = (words: string) => console.log(unkeyed(words))
+
 // Each file is written beside its name and renamed, so that there is never half a report
 function keep(path: string, text: string) {
-  writeFileSync(`${path}.part`, text)
+  writeFileSync(`${path}.part`, unkeyed(text))
   renameSync(`${path}.part`, path)
 }
 
@@ -120,7 +123,7 @@ async function faults(cwd: string, folder: string, { ok, out, results }: { ok: b
   let printed = out
   // One at a time, as they would otherwise slow each other down
   for (const [n, t] of again.entries()) {
-    console.log(`Running a test again by itself (${n + 1} of ${again.length}): ${called(t)}`)
+    say(`Running a test again by itself (${n + 1} of ${again.length}): ${called(t)}`)
     const rerun = await alone(cwd, t, join(folder, `tests-again-${n + 1}.json`))
     printed += `\n--- Run again by itself: ${called(t)}\n${rerun.out}`
     keep(join(folder, 'tests.txt'), printed)
@@ -202,9 +205,11 @@ async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
 /** A version’s guides, and all that their names can stand for. */
 function guided(commit: string): Tree {
   const { tracked, has, read } = at(commit)
-  const code = tracked.filter((path) => !VOUCHES_NOT.test(path)).map(read).filter((text) => !text.includes('\0')).join('\n')
+  const text = (paths: string[]) => paths.map(read).filter((words) => !words.includes('\0')).join('\n')
+  const vouching = tracked.filter((path) => !VOUCHES_NOT.test(path))
+  const code = text(vouching.filter((path) => !inChecks(path))), checks = text(vouching.filter(inChecks))
   const scripts = Object.keys(JSON.parse(has('package.json') ? read('package.json') : '{}').scripts ?? {})
-  return { tracked, code, scripts, guides: tracked.filter((path) => GUIDE.test(path)).map((path) => ({ path, text: read(path) })) }
+  return { tracked, code, checks, scripts, guides: tracked.filter((path) => GUIDE.test(path)).map((path) => ({ path, text: read(path) })) }
 }
 
 async function guideNames({ before, after }: Job): Promise<Finding[]> {
@@ -272,7 +277,7 @@ const keepAwake = () => spawn('caffeinate', ['-i', '-w', String(process.pid)], {
 export async function runCheck(check: Check, job: Job, runs = CHECKS[check]): Promise<Finding[] | null> {
   if (!runs) return null
   if (job.broken && NEEDS_BUILD.includes(check)) return [{ check, verdict: 'not checked', says: 'Not run, because the app doesn’t build' }]
-  console.log(`Checking ${CALLED[check]}…`)
+  say(`Checking ${CALLED[check]}…`)
   try {
     const findings = await runs(job)
     // Saying nothing would count as having run, and be named nowhere in the report
@@ -317,14 +322,14 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
   const written = report(findings, { before, after, files, skipped: EVERY.filter((c) => !needs.includes(c) && !wanted.includes(c)) })
   keep(join(job.folder, 'findings.json'), `${JSON.stringify(findings, null, 2)}\n`)
   keep(join(job.folder, 'report.md'), written)
-  console.log(`\n${written}`)
+  say(`\n${written}`)
   return { words: job.folder, code: findings.some((f) => f.verdict === 'fault') ? 1 : 0 }
 }
 
 /** Ends at once, taking with it everything it started. */
 function end(words: string, code: number): never {
   stopAll()
-  try { writeSync(1, `Finished: ${words}\n`) } catch { /* nobody is listening */ }
+  try { writeSync(1, unkeyed(`Finished: ${words}\n`)) } catch { /* nobody is listening */ }
   process.exit(code)
 }
 
@@ -334,7 +339,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   process.on('uncaughtException', (e) => end(`it stopped on an error nobody expected: ${oneLine(e)}`, 2))
   try {
     const { words, code } = await main(process.argv.slice(2))
-    console.log(`Finished: ${words}`)
+    say(`Finished: ${words}`)
     process.exitCode = code
   } catch (e) {
     end(`couldn’t ${started ? 'finish' : 'start'}. ${oneLine(e)}`, 2)

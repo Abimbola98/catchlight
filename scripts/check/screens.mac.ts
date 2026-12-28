@@ -217,7 +217,7 @@ await new Promise<void>((ready) => counter.listen(0, '127.0.0.1', ready))
 afterAll(() => (counter.closeAllConnections(), counter.close()))
 const times = (word: string) => `await (await fetch('http://127.0.0.1:${(counter.address() as AddressInfo).port}/${word}')).text()`
 
-const SAME = 'Nothing there is gone, new, reworded, resized, moved or drawn differently, and no words are newly cut off, out of sight, out of reach or over others. Lengths were in metres, and there was no forecast and nothing that a place search had found, as neither ever answers here. The photo is left out here, and has a check of its own'
+const SAME = 'Nothing there is gone, new, reworded, resized, moved or drawn differently, and no words are newly cut off, out of sight, out of reach or over others. Lengths were in metres, and there was no forecast and nothing that a place search had found, as neither ever answers here'
 const EVERYTHING = 'Set as it opens, the settings of everything in the gear list, the lists behind the gear buttons, the Set-ups menu, Location, the shot card and the 3D place'
 const NO_MAP: [string, string] = [`'<canvas class="maplibregl-canvas" style="filter: none"></canvas>`, `'<p class="photo-wait"><strong>The map could not load.</strong> Try again</p>`]
 const STOPPED: [string, string] = ['<header class="top">', '<div role="alert">The app has stopped.</div><header hidden>']
