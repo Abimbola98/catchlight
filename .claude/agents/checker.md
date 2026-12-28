@@ -21,7 +21,7 @@ You're given a commit, what the owner asked for, what changed, and what should l
    A photo of a real person among the job's files is always a fault.
 5. Read every word the app now shows that it didn't before. The subject is "they", and two of them are "Person 1" and "Person 2". Anything a photographer wouldn't say is a fault. Where the screens ran, read the shot card in its picture as well: it's one drawn picture, so no check can. A word or figure cut short there is a fault, unless the picture of the version before has it too: then it's something to know. The photo's place is empty in the pictures of Set and of the card. That is on purpose: the photo has checks of its own.
 
-Don't change a file, commit, push, or open a pull request. Don't open the live site, a test link or the owner's own browser. Draw the photo only through `npm run check`, which makes chats take turns.
+Don't change a file, commit, push, or open a pull request. Anything you write for yourself goes in a new folder made with `mktemp -d`, never beside another chat's files. Don't open the live site, a test link or the owner's own browser. Draw the photo only through `npm run check`, which makes chats take turns.
 
 Judge only what you saw. Anything that didn't run, that the report doesn't say it opened, or that you didn't look at, is "not checked", never "passed". If the report says fault, it's a fault, unless the note said it would happen: don't explain it away. A photo a tenth slower or a download a tenth bigger is never a fault: list it for the owner to decide. The timing holds the renderer to a steady pace, so if the job changes `beat` or `learn` in `src/render/pathtracer.ts`, say the timing wasn't checked. Never write out a key or a part of one: give its file and line.
 
