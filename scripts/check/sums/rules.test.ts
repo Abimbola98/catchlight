@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { additions, addresses, blocked, commands, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
 
 const now = (path: string, after: string, before = ''): Changed => ({ path, before, after }), shape = 'AIza' + 'x'.repeat(35)
 
@@ -322,4 +322,37 @@ it('points to a test, build or check command that is another now, or has gone', 
   expect(commands(file({}), file({ check: 'node run.ts' })).map((f) => f.says)).toEqual(['The “check” command in package.json is new. See that it does its whole job. Before: nothing. Now: node run.ts'])
   expect(commands(old, '').map((f) => f.verdict)).toEqual(['look', 'look', 'look'])
   expect(commands(old, '{').map((f) => [f.verdict, f.says])).toEqual([['not checked', 'package.json can’t be read, so its “test”, “build” and “check” commands weren’t compared']])
+})
+
+const version = (tracked: string[], ...docs: [string, string][]) => ({ tracked, code: '', scripts: [], guides: docs.map(([path, text]) => ({ path, text })) })
+const [with_, without] = [['CLAUDE.md', 'src/a.ts', 'src/b.ts'], ['CLAUDE.md', 'src/a.ts']]
+const judged = (before: ReturnType<typeof version>, after: ReturnType<typeof version>) => guides(before, after).map((f) => `${f.check} ${f.verdict}: ${f.says}`)
+
+it('doesn’t blame a job for a name that the same guide already had wrong, and doesn’t drop it either', () => {
+  const doc: [string, string] = ['CLAUDE.md', 'See `src/a.ts`, and later make `src/later/*`.']
+  expect(judged(version(with_, doc), version(with_, doc))).toEqual(['names passed: Every name in the guides that was in the app before is still there. Missing before this job as well: src/later/*'])
+  expect(judged(version(with_, ['CLAUDE.md', 'See `src/a.ts`.']), version(with_, ['CLAUDE.md', 'See `src/a.ts`.']))).toEqual(['names passed: Every name in CLAUDE.md is still in the app'])
+})
+
+it('tells of a name that the job removes, or writes wrong into a guide', () => {
+  const doc: [string, string] = ['CLAUDE.md', 'See `src/b.ts` and `src/later/*`.']
+  expect(judged(version(with_, doc), version(without, doc))).toEqual([
+    'names fault: CLAUDE.md names src/b.ts, which isn’t in the app.',
+    'names passed: Missing before this job as well, so not counted against it: src/later/*',
+  ])
+  expect(judged(version(with_, ['CLAUDE.md', '']), version(with_, ['CLAUDE.md', 'See `src/wrong.ts`.']))).toEqual(['names fault: CLAUDE.md names src/wrong.ts, which isn’t in the app.'])
+  // Another guide having had it wrong is no excuse
+  const other: [string, string] = ['AGENTS.md', 'See `src/wrong.ts`.']
+  expect(judged(version(with_, ['CLAUDE.md', ''], other), version(with_, ['CLAUDE.md', 'See `src/wrong.ts`.'], other))[0]).toBe('names fault: CLAUDE.md names src/wrong.ts, which isn’t in the app.')
+})
+
+it('blames a job for what a guide that is new in it names wrongly', () => {
+  const old = version(with_, ['CLAUDE.md', ''])
+  expect(judged(old, version(with_, ['CLAUDE.md', ''], ['.agents/skills/a/SKILL.md', 'See `src/wrong.ts`.']))).toEqual(['names fault: .agents/skills/a/SKILL.md names src/wrong.ts, which isn’t in the app.'])
+  expect(judged(old, version(['src/a.ts'])).map((said) => said.split(':')[0])).toEqual(['names not checked'])
+})
+
+it('reads every guide', () => {
+  const read = ['CLAUDE.md', 'AGENTS.md', '.claude/agents/a.md', '.claude/skills/a/SKILL.md', '.agents/skills/a/SKILL.md']
+  expect([...read, 'README.md', 'docs/CLAUDE.md', '.agents/skills/a/notes.md'].filter((path) => GUIDE.test(path))).toEqual(read)
 })

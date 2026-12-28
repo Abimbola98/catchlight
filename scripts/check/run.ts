@@ -10,7 +10,7 @@ import { photo } from './photo.ts'
 import { screens } from './screens.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { additions, addresses, blocked, commands, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, newFiles, pictures, shipped, type Tree } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -35,8 +35,6 @@ const ALONE = 5 * 60
 const BUILD = 10 * 60
 const AGAIN = 5 // tests run again by themselves, at most
 const NAMED = 5 // skipped tests named, at most
-// The files whose names have to be in the app
-const GUIDE = /^(CLAUDE\.md|\.claude\/(agents|skills)\/.+\.md)$/
 // Words in these don't show that a name is still in the app: the guides themselves, the lock file and the tests
 const VOUCHES_NOT = /\.md$|(^|\/)package-lock\.json$|\.test\.tsx?$|\.mac\.ts$/
 // Each commit on its own, oldest first. A merge shows only what it did beyond joining the two sides.
@@ -196,16 +194,16 @@ async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
   return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, no new outside address written out in the code that isn’t listed, and none that vercel.json no longer allows' }]
 }
 
-async function guideNames({ after }: Job): Promise<Finding[]> {
-  const now = at(after)
-  const code = now.tracked.filter((path) => !VOUCHES_NOT.test(path)).map(now.read).filter((text) => !text.includes('\0')).join('\n')
-  const scripts = Object.keys(JSON.parse(now.read('package.json') || '{}').scripts ?? {})
-  const guides = now.tracked.filter((path) => GUIDE.test(path))
-  const wrong = guides.flatMap((path) => names({ path, text: now.read(path) }, now.tracked, code, scripts))
-  if (!now.has('CLAUDE.md')) wrong.push({ check: 'names', verdict: 'not checked', says: 'CLAUDE.md isn’t there, so its names weren’t checked' })
-  const others = guides.length - 1
-  const read = others ? `CLAUDE.md and ${others} other ${others === 1 ? 'guide' : 'guides'}` : 'CLAUDE.md'
-  return wrong.length ? wrong : [{ check: 'names', verdict: 'passed', says: `Every name in ${read} is still in the app` }]
+/** A version’s guides, and all that their names can stand for. */
+function guided(commit: string): Tree {
+  const { tracked, has, read } = at(commit)
+  const code = tracked.filter((path) => !VOUCHES_NOT.test(path)).map(read).filter((text) => !text.includes('\0')).join('\n')
+  const scripts = Object.keys(JSON.parse(has('package.json') ? read('package.json') : '{}').scripts ?? {})
+  return { tracked, code, scripts, guides: tracked.filter((path) => GUIDE.test(path)).map((path) => ({ path, text: read(path) })) }
+}
+
+async function guideNames({ before, after }: Job): Promise<Finding[]> {
+  return guides(guided(before), guided(after))
 }
 
 async function everyScreen({ before, after, folder, unpack, build }: Job): Promise<Finding[]> {

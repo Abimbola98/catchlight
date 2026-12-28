@@ -13,6 +13,7 @@ const PICTURE = /\.(png|gif|svg|ico|bmp)$/i
 // What the site is made of
 const SHIPPED = /^((src|api|public)\/|index\.html$|scripts\/offline\.ts$)/
 const TEST = /\.test\.[cm]?[jt]sx?$/
+export const GUIDE = /^((CLAUDE|AGENTS)\.md|\.claude\/(agents|skills)\/.+\.md|\.agents\/skills\/[^/]+\/SKILL\.md)$/
 // A dot alone doesn't make a file name: `scene.subject` is code
 const FILE = String.raw`\.(?:ts|tsx|js|mjs|cjs|jsx|json|md|css|html|svg|png|jpg|jpeg|gif|ico|webp|bin|swift|plist|txt|yml|yaml|toml|sh|py|sql|wasm|gz)`
 const ENDING = new RegExp(`${FILE}$`)
@@ -204,11 +205,13 @@ function finder(folders: string[]): (text: string) => string[] {
   }
 }
 
+interface Guide { path: string; text: string }
+
 /**
  * What a guide names: whatever stands between two backticks with no space in it, and wherever they stand, the commands and the paths to a file.
  * Nothing here has to be opened or closed, so a mark that has gone astray can't hide what comes after it.
  */
-export function names(doc: { path: string; text: string }, tracked: string[], code: string, scripts: string[]): Finding[] {
+function missing(doc: Guide, tracked: string[], code: string, scripts: string[]): string[] {
   const files = endings(tracked), said = new Set(words(code))
   const folders = new Set(tracked.flatMap((file) => file.split('/').slice(0, -1)))
   const inFolder = (path: string) => path.includes('/') && folders.has(path.split('/')[0])
@@ -231,5 +234,34 @@ export function names(doc: { path: string; text: string }, tracked: string[], co
     ...run.filter((script) => !scripts.includes(script)).map((script) => `npm run ${script}`),
     ...paths(text).filter((path) => !there(path)),
   ]
-  return [...new Set(gone)].map((name) => ({ check: 'names', verdict: 'fault', says: `${doc.path} names ${name.replace(new RegExp(KEY, 'g'), '(a key)')}, which isn’t in the app.` }))
+  return [...new Set(gone)]
+}
+
+const unkeyed = (name: string) => name.replace(new RegExp(KEY, 'g'), '(a key)')
+const named = (verdict: Finding['verdict'], says: string): Finding => ({ check: 'names', verdict, says })
+const wrong = (path: string, name: string) => named('fault', `${path} names ${unkeyed(name)}, which isn’t in the app.`)
+
+export const names = (doc: Guide, tracked: string[], code: string, scripts: string[]): Finding[] => missing(doc, tracked, code, scripts).map((name) => wrong(doc.path, name))
+
+/** What one version has of guides, and of all that their names can stand for. */
+export interface Tree { tracked: string[]; code: string; scripts: string[]; guides: Guide[] }
+
+/** A job is only blamed for a name that the same guide didn't already have wrong. What it did have wrong is still said. */
+export function guides(before: Tree, after: Tree): Finding[] {
+  const faults: Finding[] = [], old = new Set<string>()
+  for (const doc of after.guides) {
+    const was = before.guides.find(({ path }) => path === doc.path)
+    const had = new Set(was && missing(was, before.tracked, before.code, before.scripts))
+    for (const name of missing(doc, after.tracked, after.code, after.scripts)) {
+      if (had.has(name)) old.add(unkeyed(name))
+      else faults.push(wrong(doc.path, name))
+    }
+  }
+  if (!after.tracked.includes('CLAUDE.md')) faults.push(named('not checked', 'CLAUDE.md isn’t there, so its names weren’t checked'))
+  const excused = [...old].join(', ')
+  if (faults.length) return old.size ? [...faults, named('passed', `Missing before this job as well, so not counted against it: ${excused}`)] : faults
+  if (old.size) return [named('passed', `Every name in the guides that was in the app before is still there. Missing before this job as well: ${excused}`)]
+  const others = after.guides.length - 1
+  const read = others ? `CLAUDE.md and ${others} other ${others === 1 ? 'guide' : 'guides'}` : 'CLAUDE.md'
+  return [named('passed', `Every name in ${read} is still in the app`)]
 }
