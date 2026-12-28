@@ -29,4 +29,4 @@ Answer in this shape and add nothing:
 - What you couldn't check, on one line. Always include Google's real city, a real phone and a real older iPad.
 - The report's folder.
 
-Which of the three: **Faults found** if there is any fault. If there is none, **Not fully checked** if the report lists anything as not checked, or you didn't look at something it asked you to. Otherwise **Passed**. What the report calls not needed, Google's real city, a real phone and a real older iPad don't stand in its way.
+Which of the three: **Faults found** if there is any fault. If there is none, **Not fully checked** if the report lists anything as not checked, if you didn't look at something it asked you to, or if you have something of your own to add to what couldn't be checked. Otherwise **Passed**. What the report calls not needed, Google's real city, a real phone and a real older iPad don't stand in its way.
