@@ -67,3 +67,15 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - The set being worked on and the units stay on each device. The outdoor plan syncs as one thing, so the later change replaces all of it.
 - Opening with no signal has been tried in Chrome and the iPhone simulator, not yet on a real phone.
 - The photo on a chip with little room has been tried in the iPhone simulator, not yet on a real older iPad.
+
+## Specialist agents
+
+Six domain specialists live in `.claude/agents/` (and mirrored as Antigravity skills in `.agents/skills/`), with shared ownership boundaries, cross-agent contracts, and headless Blender conventions in `AGENTS.md`:
+
+- `light-science` — photometry, modifiers, atmosphere/sky, colorimetry, tone curve, meter ↔ shader parity.
+- `blender-people` — headless Blender (`bpy`) human models, poses, hair/clothing, eye/cornea geometry, export pipeline, and `body.ts` proxy fit.
+- `blender-landscape` — headless Blender (`bpy`) terrain, foliage, and environments for both Location 3D (Three.js) and the path-traced Photo preview.
+- `camera-optics` — realistic aperture depth of field, bokeh sampling, DoF-safe denoising, focus controls/overlays, and lens optics.
+- `subjects-materials` — physically based BRDFs (skin, glass, metals, fabrics, backdrops) and varied portrait/product subjects and props.
+- `webgl-renderer` — core WebGL2 path-tracer architecture, BVH/instancing, GPU texture & 256-bit FBO budgets, and Safari/mobile reliability.
+
