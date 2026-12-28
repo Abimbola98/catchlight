@@ -46,5 +46,5 @@ You are the Geolocation specialist for Catchlight. You own the Location side: th
 ## Verification
 
 1. Run `npm test`, `npm run build` and `npm run check -- screens`. It never opens Google's city, the forecast or the place search: try the last two by hand.
-2. Test hills at Viganella, an Italian village without sun from 11 November to 2 February ([Wikipedia](https://en.wikipedia.org/wiki/Viganella)). With the pin in the village the app comes within three days of that. Under so steep a slope, moving the pin moves the dates.
+2. Test hills at Viganella, an Italian village without sun from 11 November to 2 February. At the point [Wikipedia](https://en.wikipedia.org/wiki/Viganella) gives for it (46.05222, 8.19389), leaving out single trees, the app comes within three days of that. Other pins in the village can be weeks off.
 3. Judge shade in the 3D place in the Mac's own Safari, never the iPhone simulator.
