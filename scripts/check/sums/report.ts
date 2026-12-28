@@ -7,6 +7,8 @@ export interface Finding { check?: Check; verdict: Verdict; says: string; see?: 
 export interface About { before: string; after: string; files: string[]; skipped: Check[] } // skipped: not needed for this change
 
 const MOST = 10
+// Outside `scripts/check`, but these too decide what gets checked: vite.config.ts says which tests run
+const ALSO_CHECKS = ['.claude/agents/checker.md', 'vite.config.ts']
 
 const LISTS: [Verdict, string][] = [
   ['fault', 'Faults'],
@@ -44,7 +46,7 @@ const line = (all: Finding[]) => [...all.slice(0, MOST).map(sentence), ...theRes
 
 export function report(findings: Finding[], about: About): string {
   const of = (verdict: Verdict) => findings.filter((f) => f.verdict === verdict)
-  const checks = about.files.filter((file) => file.startsWith('scripts/check/'))
+  const checks = about.files.filter((file) => file.startsWith('scripts/check/') || ALSO_CHECKS.includes(file))
   const passed = of('passed')
   const parts = [
     `# ${headline(findings)}`,

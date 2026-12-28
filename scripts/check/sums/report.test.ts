@@ -24,6 +24,11 @@ it('says what was left out, and what no check can reach', () => {
 it('says when a job changed the checks themselves', () =>
   expect(report([], { ...about, files: ['scripts/check/photo.ts'] })).toContain('This job changes the checks themselves: scripts/check/photo.ts'))
 
+it('counts the Checker’s own instructions, and the list of tests to run, as checks', () => {
+  const files = ['.claude/agents/checker.md', 'vite.config.ts', 'README.md']
+  expect(report([], { ...about, files })).toContain('This job changes the checks themselves: .claude/agents/checker.md, vite.config.ts\n')
+})
+
 it('lists the worst first, and leaves out what there is none of', () => {
   const says = report([f('passed', 'P.'), f('not checked', 'N.'), f('look', 'L.'), f('ask', 'A.'), f('fault', 'F.')], about)
   expect(says.match(/^## .*/gm)).toEqual(['## Faults', '## For you to decide', '## To look at', '## Not checked', '## Passed'])
