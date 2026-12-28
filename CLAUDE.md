@@ -23,7 +23,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
 - `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory. `place.ts` tells the live site from a test link and a copy on this computer, for the mark in the top bar.
 - `src/offline/sw.js`: keeps a finished build in the browser so it opens with no signal.
-- `scripts/check`: compares two versions of the app, with `npm run check`. Run it on part of a job by naming checks, such as `npm run check -- photo screens`. `sums` has no browser in it, and `drawing` is a page that hands back the photo's light. Reports and builds go in `~/Library/Caches/catchlight-check`.
+- `scripts/check`: compares two versions of the app, with `npm run check`. Run it on part of a job by naming checks, such as `npm run check -- photo screens`. `sums` has no browser in it, and `drawing` is a page that hands back the photo's light. Reports and builds go in `~/Library/Caches/catchlight-check`. After a change there, also run `CHECK_MAC=1 npx vitest run scripts/check --no-file-parallelism`, in the background: it takes about 13 minutes, and neither `npm test` nor the Checker runs those.
 
 Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
 

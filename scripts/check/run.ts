@@ -312,7 +312,7 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
     findings.push({ check, verdict: 'not checked', says })
   }
   findings.push(...todays(job.figures, findings, { before, after }, want.today))
-  for (const part of unseen(files)) findings.push({ verdict: 'not checked', says: `This job changes ${part}, which no check here tries.` })
+  for (const says of unseen(files)) findings.push({ verdict: 'not checked', says })
 
   const written = report(findings, { before, after, files, skipped: EVERY.filter((c) => !needs.includes(c) && !wanted.includes(c)) })
   keep(join(job.folder, 'findings.json'), `${JSON.stringify(findings, null, 2)}\n`)

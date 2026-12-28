@@ -27,33 +27,38 @@ export function headline(findings: Finding[]): string {
   return toLookAt ? `No faults found, ${many(toLookAt, 'thing')} to look at` : 'Passed'
 }
 
-const theRest = (all: Finding[]) => (all.length > MOST ? [`And ${all.length - MOST} more, in findings.json beside this report.`] : [])
-
 function item({ check, says, see }: Finding): string {
   const name = check ? `${CALLED[check][0].toUpperCase()}${CALLED[check].slice(1)}: ` : ''
   const line = `- ${name}${says}`
   return see?.length ? `${line}\n  See: ${see.join(', ')}` : line
 }
 
-const list = (all: Finding[]) => [...all.slice(0, MOST).map(item), ...theRest(all).map((more) => `- ${more}`)].join('\n')
+/** Ten from each check, so that one with a lot to say can't hide another's. What is about the job as a whole is all shown. */
+function list(all: Finding[]): string {
+  const of = (check?: Check) => all.filter((f) => f.check === check)
+  const shown = all.filter((f) => !f.check || of(f.check).indexOf(f) < MOST)
+  const more = [...new Set(all.map((f) => f.check))].flatMap((check) =>
+    check && of(check).length > MOST ? [`- And ${of(check).length - MOST} more about ${CALLED[check]}, in findings.json beside this report.`] : [])
+  return [...shown.map(item), ...more].join('\n')
+}
 
 function sentence({ says, see }: Finding): string {
   const ended = /[.!?]$/.test(says) ? says : `${says}.`
   return see?.length ? `${ended} (See: ${see.join(', ')})` : ended
 }
 
-const line = (all: Finding[]) => [...all.slice(0, MOST).map(sentence), ...theRest(all)].join(' ')
-
 export function report(findings: Finding[], about: About): string {
   const of = (verdict: Verdict) => findings.filter((f) => f.verdict === verdict)
   const checks = about.files.filter((file) => file.startsWith('scripts/check/') || ALSO_CHECKS.includes(file))
   const passed = of('passed')
+  const pictured = findings.some((f) => f.check === 'screens' && f.verdict !== 'not checked')
   const parts = [
     `# ${headline(findings)}`,
     `Compared ${about.before.slice(0, 7)} (before) with ${about.after.slice(0, 7)} (after). ${many(about.files.length, 'file')} changed.`,
     checks.length ? `This job changes the checks themselves: ${checks.join(', ')}` : '',
     ...LISTS.map(([verdict, title]) => (of(verdict).length ? `## ${title}\n\n${list(of(verdict))}` : '')),
-    passed.length ? `## Passed\n\n${line(passed)}` : '',
+    passed.length ? `## Passed\n\n${passed.map(sentence).join(' ')}` : '',
+    pictured ? 'The pictures of the screens leave the photo out on purpose: it has checks of its own.' : '',
     about.skipped.length ? `Not needed for this change: ${about.skipped.map((check) => CALLED[check]).join(', ')}.` : '',
     "Never checked here: Google's real city, a real phone, a real older iPad.",
   ]

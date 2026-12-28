@@ -70,6 +70,13 @@ it('goes by names that the app has, to tell one person from two', () => {
   expect(people.filter((names) => !names.some((name) => (app + scene).includes(`'${name}'`))), 'Add the app’s new name beside the old one in PEOPLE, in scripts/check/oldSets.ts').toEqual([])
 })
 
+// Not by a name that `gone` looks for: without the label, every page would draw the photo, and outside the turn at the chip
+it('knows the photo by a label that the app gives it', () => {
+  const labels = [...(/const photo = (.*)/.exec(inPage)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(([, label]) => label)
+  expect(labels.length).toBeGreaterThan(0)
+  expect(labels.some((label) => app.includes(`aria-label="${label}"`)), 'The app has no label by which scripts/check/inPage.js knows the photo, so every page would draw it, outside the turn at the chip. Have it know the new label as well as the old one').toBe(true)
+})
+
 it('says when what they read of the app, and not by a name, is written another way', () => {
   const steps = `row.getAttribute('aria-pressed') === 'true'; document.body.textContent.includes("Two")`
   const pressed = `<button type="button" className="gear-row" aria-pressed={on} onClick={() => select()}>`

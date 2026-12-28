@@ -99,7 +99,7 @@ export type Check = 'tests' | 'rules' | 'names' | 'screens' | 'sets' | 'photo' |
 export const ALWAYS: Check[] // tests, rules, names
 export const CALLED: Record<Check, string> // what the owner reads
 export function needed(files: string[]): Check[] // beyond ALWAYS, in the order above
-export function unseen(files: string[]): string[] // changed parts that no check opens, in words
+export function unseen(files: string[]): string[] // what to say of the changed files that no check opens
 // report.ts: 'look' is a change to set against the note, 'ask' is for the owner to decide
 export type Verdict = 'passed' | 'fault' | 'look' | 'ask' | 'not checked'
 export interface Finding { check?: Check; verdict: Verdict; says: string; see?: string[] } // no check: about the job as a whole
@@ -124,8 +124,8 @@ it.each([
 ])('%j needs %j', (files, checks) => expect(needed(files)).toEqual(checks))
 
 it('owns up to what no check opens', () => {
-  expect(unseen(['src/sync/client.ts', 'api/sync.ts'])).toEqual(['syncing between devices'])
-  expect(unseen(['src/offline/sw.js', 'src/location/google.ts'])).toEqual(['opening with no signal', "Google's city"])
+  expect(unseen(['src/sync/client.ts', 'api/sync.ts'])).toEqual(['This job changes syncing between devices, which no check here tries.'])
+  expect(unseen(['scripts/sdf.ts'])).toEqual(['This job changes scripts/sdf.ts, which no check here tries.'])
   expect(unseen(['src/studio/Gear.tsx', 'src/sync/client.test.ts', 'README.md'])).toEqual([])
 })
 
@@ -150,9 +150,9 @@ it('says when a job changed the checks themselves', () =>
 
 - [ ] **Step 4: Implement both files.**
   - `needed`: tests never count as a change. In `src/render`, the files that only draw the photo (`shaders` and `pathtracer`, or folders of those names) need photo, time, size and iPad, and the rest, which the screens use too, need those and screens. `src/engine`, and `tracer`, `reading` and `field` in `src/studio`, need everything but the iPad. `package-lock.json`, `vite.config.ts` and `vercel.json` need everything. The rest of `src`, `public` and `index.html` need screens, sets and size.
-  - `unseen`: `src/sync` and `api` are syncing between devices, `src/offline` and `scripts/offline.ts` are opening with no signal, `google.ts` and `GoogleKey.tsx` are Google's city, and `SideView.tsx` and `SetView.tsx` are the Side view and the 3D set, which Task 5 doesn't open.
+  - `unseen`: `src/sync` and `api` are syncing between devices, `src/offline` and `scripts/offline.ts` are opening with no signal, `google.ts` and `GoogleKey.tsx` are Google's city, and `SideView.tsx` and `SetView.tsx` are the Side view and the 3D set, which Task 5 doesn't open. So are the photo on the app's own page (`PhotoView.tsx`, `tracer.ts`) and on the shot card (`draw.ts`, `ShotCard.tsx`), the forecast and the place search (`PlacePanel.tsx`), and `Boundary.tsx`'s message. Any other file that needs no check is named by its path, five at most, but for tests, documents, `package.json` and `.gitignore`. `scripts/check` has a line of its own, as its tests in real browsers don't run.
   - `CALLED`: the tests and the build, the working rules, the names in the guides, the screens, older saved sets, the photo, how long the photo takes, the download size, the simulated iPad.
-  - `report` lists faults first, then what the owner decides, what to look at, what couldn't be checked, and what passed in one line. It shows ten findings of a kind at most, then says how many more are in `findings.json` beside it.
+  - `report` lists faults first, then what the owner decides, what to look at, what couldn't be checked, and what passed in one line. It shows ten findings of a kind from each check at most, then says how many more from that check are in `findings.json` beside it. What passed, and what is about the job as a whole, is never cut. Where the screens ran, it says their pictures leave the photo out.
 
 - [ ] **Step 5: Run them again.** All pass, and so does `npm run build`.
 
@@ -191,7 +191,7 @@ export function run(command: string, args: string[], o: { cwd: string; limit: nu
 - [ ] **Step 3: Implement `versions.ts`.** `after` is `HEAD` and `before` is `git merge-base origin/main <after>`, unless given. Unpack with `git archive`. Packages are installed once for each `package-lock.json`, with `npm ci` in `HOME/packages/<start of its sha256>`, and linked into the copy, so the Checker has nothing to install. Build with `VERCEL_ENV=production npx vite build --manifest`.
 
 - [ ] **Step 4: Implement `run.ts`.** Usage: `npm run check -- [check…] [--also <check>] [--after <commit>] [--before <commit>]`. Naming checks runs only those, and `--also` adds one to those it picks.
-  - Each check that the change needs but that wasn't run is a finding: "not checked", "Not run this time". So is each part `unseen` names: "This job changes syncing between devices, which no check here tries."
+  - Each check that the change needs but that wasn't run is a finding: "not checked", "Not run this time". So is each thing `unseen` says.
   - `tests` runs `npm test`, then `npm run build`, in an unpacked copy of its own, never side by side: the speed test fails beside a build. A test that only ran out of time (`Test timed out`) is run again by itself with 2 minutes to finish before it counts, because three long ones do that when other chats are testing. If it still runs out, it is "not checked". A failed build is a fault, and leaves the checks that need it "not checked".
   - A check that throws is "not checked", with the reason.
   - The report goes in `HOME/reports/<date-time>-<short commit>/report.md` and is printed, with every finding in `findings.json` beside it. Whatever happens, the last line it prints starts with `Finished`, then the report's folder, or why it couldn't start. Exit code 1 for any fault, 2 if it couldn't start.
@@ -683,14 +683,16 @@ You check one finished job on Catchlight, a photographer's planner. You didn't d
 You're given a commit, what the owner asked for, what changed, and what should look different. If one is missing, say which and stop. You may also be told where the job started, or which checks to add.
 
 1. Your copy starts from main. Go to the job with `git checkout --detach <commit>`. There's nothing to install.
-2. Read the whole change with `git diff <start> <commit>`. If you weren't told the start, it's what `git merge-base origin/main <commit>` prints. Set the change against what the owner asked for. Something missing is a fault. So is something changed that they didn't ask for and the note doesn't mention.
-3. Run `npm run check -- --before <start>` once, in the background. It picks its checks from the files that changed. Add one with `--also <check>` if you were asked to, or if the change could affect it another way. The checks are `tests`, `rules`, `names`, `screens`, `sets`, `photo`, `time`, `size` and `ipad`. It takes up to ten minutes, and longer if another chat is drawing. Wait until it prints a line starting with `Finished`, and don't answer before then.
-4. Read the whole report it names. Where a list ends in "And 3 more", or another number, the rest are in `findings.json` beside it. For each thing under "To look at", open the pictures or files it names and set them against the note. What the note explains is fine. What it doesn't explain is a fault. A photo of a real person among the job's files is always a fault.
-5. Read every word the app now shows that it didn't before. The subject is "they", and two of them are "Person 1" and "Person 2". Anything a photographer wouldn't say is a fault.
+2. Read the whole change with `git diff <start> <commit>`. If you weren't told the start, it's what `git merge-base origin/main <commit>` prints. It's that one too if the start you were told comes before it, as `main` has been brought in since: `git merge-base --is-ancestor <told> <that>` ends without an error. Set the change against what the owner asked for. Something missing is a fault. So is something changed that they didn't ask for and the note doesn't mention.
+3. Run `npm run check -- --before <start>` once, in the background. It picks its checks from the files that changed. Add one with `--also <check>` if you were asked to, or if the change could affect it another way. The checks are `tests`, `rules`, `names`, `screens`, `sets`, `photo`, `time`, `size` and `ipad`. It takes up to ten minutes, and longer if another chat is drawing. Wait until it prints a line starting with `Finished`, and don't answer before then. If that line says it couldn't start, couldn't finish or was stopped, the answer is **Not fully checked**, with that line.
+4. Read the whole report it names. Where a list ends in "And 3 more", or another number, the rest are in `findings.json` beside it. For each thing under "To look at", open the pictures or files it names and set them against the note. What the note explains is fine. What it doesn't explain is a fault, but for three things. What the report says was so before this job, or may only have moved, you pass on as something to know. So you do with a screen it calls drawn differently where you can't find the difference. What worked only at the second try goes with what you couldn't check. A photo of a real person among the job's files is always a fault.
+5. Read every word the app now shows that it didn't before. The subject is "they", and two of them are "Person 1" and "Person 2". Anything a photographer wouldn't say is a fault. No check can read the shot card, as it is one drawn picture: read it yourself in its picture, and see that no word or figure is cut short. The photo's place is empty in the pictures of Set and of the card. That is on purpose: the photo has checks of its own.
 
 Don't change a file, commit, push, or open a pull request. Don't open the live site, a test link or the owner's own browser. Draw the photo only through `npm run check`, which makes chats take turns.
 
-Judge only what you saw. Anything that didn't run, that the report doesn't say it opened, or that you didn't look at, is "not checked", never "passed". If the report says fault, it's a fault, unless the note said it would happen: don't explain it away. A photo a tenth slower or a download a tenth bigger is never a fault: list it for the owner to decide. The timing holds the renderer to a steady pace, so if the job changes `beat` or `learn` in `src/render/pathtracer.ts`, say the timing wasn't checked.
+Judge only what you saw. Anything that didn't run, that the report doesn't say it opened, or that you didn't look at, is "not checked", never "passed". If the report says fault, it's a fault, unless the note said it would happen: don't explain it away. A photo a tenth slower or a download a tenth bigger is never a fault: list it for the owner to decide. The timing holds the renderer to a steady pace, so if the job changes `beat` or `learn` in `src/render/pathtracer.ts`, say the timing wasn't checked. Never write out a key or a part of one: give its file and line.
+
+When you have your answer, go back with `git checkout -`, or your copy stays behind. Then give it.
 
 Answer in this shape and add nothing:
 
@@ -698,6 +700,7 @@ Answer in this shape and add nothing:
 - Each fault on a line: what's wrong, where, and how to see it, with the file or picture.
 - If the report says that this job changes the checks themselves, that line, with the files it names.
 - Each thing for the owner to decide, on a line.
+- Each thing to know that is no fault, on a line.
 - What you checked, on one line.
 - What you couldn't check, on one line. Always include Google's real city, a real phone and a real older iPad.
 - The report's folder.

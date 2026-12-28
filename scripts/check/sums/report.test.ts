@@ -58,10 +58,33 @@ it('shows the files that go with a finding', () => {
   expect(report([{ ...f('passed', 'Opened.'), see }], about)).toContain('Opened. (See: before.png, after.png)')
 })
 
-it.each(['fault', 'passed'] as const)('shows ten of a kind at most: %s', (verdict) => {
-  const many = (n: number) => report(Array.from({ length: n }, (_, i) => f(verdict, `Number ${i + 1}.`)), about)
-  expect(many(10)).not.toContain('more')
-  expect(many(13)).toContain('Number 10.')
-  expect(many(13)).not.toContain('Number 11.')
-  expect(many(13)).toContain('And 3 more, in findings.json beside this report.')
+const many = (n: number, check: Finding['check'], verdict: Verdict = 'fault'): Finding[] => Array.from({ length: n }, (_, i) => ({ check, verdict, says: `${check} ${i + 1}.` }))
+
+it.each(['fault', 'ask', 'look', 'not checked'] as const)('shows ten from each check at most: %s', (verdict) => {
+  expect(report(many(10, 'names', verdict), about)).not.toContain('more')
+  const says = report([...many(13, 'names', verdict), ...many(1, 'photo', verdict), ...many(11, 'screens', verdict)], about)
+  expect(says).toContain('names 10.')
+  expect(says).not.toContain('names 11.')
+  expect(says).toContain('- The photo: photo 1.')
+  expect(says).toContain('- And 3 more about the names in the guides, in findings.json beside this report.')
+  expect(says).toContain('screens 10.')
+  expect(says).not.toContain('screens 11.')
+  expect(says).toContain('- And 1 more about the screens, in findings.json beside this report.')
+})
+
+it('never cuts what passed, or what is about the job as a whole', () => {
+  expect(report(many(13, 'screens', 'passed'), about)).toContain('screens 13.')
+  const whole = report(many(13, undefined, 'not checked'), about)
+  expect(whole).toContain('- undefined 13.')
+  expect(whole).not.toContain('more')
+})
+
+const PHOTO = 'The pictures of the screens leave the photo out on purpose: it has checks of its own.'
+
+it.each(['passed', 'fault', 'look'] as const)('says that the photo is left out of the pictures whenever the screens ran: %s', (verdict) =>
+  expect(report(many(1, 'screens', verdict), about)).toContain(`\n\n${PHOTO}\n\n`))
+
+it('says nothing of those pictures where there are none', () => {
+  expect(report([f('passed')], about)).not.toContain(PHOTO)
+  expect(report(many(1, 'screens', 'not checked'), about)).not.toContain(PHOTO)
 })
