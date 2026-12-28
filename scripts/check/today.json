@@ -1,0 +1,42 @@
+{
+  "gaps": {
+    "One soft light": {
+      "Person 1, camera right": 0.165,
+      "Person 1, camera left": -0.006,
+      "backdrop": 0.048
+    },
+    "Two lights, a rim, a reflector and a flag": {
+      "Person 1, camera right": 0.095,
+      "Person 1, camera left": 0.063,
+      "backdrop": -0.027
+    },
+    "Two people": {
+      "Person 1, camera right": 0.214,
+      "Person 1, camera left": -0.014,
+      "Person 2, camera right": 0.783,
+      "Person 2, camera left": 0.673,
+      "backdrop": 0.064
+    },
+    "Low sun": {
+      "Person 1, camera right": 0.616,
+      "Person 1, camera left": -0.104
+    },
+    "Flash with daylight": {
+      "Person 1, camera right": 0.564,
+      "Person 1, camera left": -0.035
+    },
+    "85 mm at f/1.4": {
+      "Person 1, camera right": 0.222,
+      "Person 1, camera left": 0.266,
+      "backdrop": 0.101
+    }
+  },
+  "ms": {
+    "chrome": 21.4,
+    "safari": 30.7
+  },
+  "sizes": {
+    "first": 3748462,
+    "all": 5034983
+  }
+}

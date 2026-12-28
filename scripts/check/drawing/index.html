@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Drawing page</title></head><body><script>
+// Says that the page was opened, whatever then becomes of the drawing: by itself, so that a fault in the renderer can't silence it
+if (location.search.startsWith('?post')) fetch('/answer', { method: 'POST', body: JSON.stringify({ asked: location.search, opened: true }) })
+</script><script type="module" src="./main.ts"></script></body></html>

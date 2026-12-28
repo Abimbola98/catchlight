@@ -9,6 +9,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - One improvement per chat, on its own branch from `main`, finished with a pull request. Merging updates the live site, so merge only when the owner asks.
 - A new worktree needs `npm ci` first.
 - Before a pull request, `npm test` and `npm run build` must pass. Vercel runs both, and a failure leaves the live site as it was.
+- Every job goes to the Checker before its pull request. The owner has asked for this on every job, so don't ask again. Bring in anything merged since you started, commit, then start the `checker` agent with the commit, what the owner asked for, what changed and what should look different. If `checker` isn't among your agent types, as in the Claude app's own chats, start a `general-purpose` agent with `isolation: worktree` instead: tell it to read `.claude/agents/checker.md` in your folder, by its full path, and to follow it word for word with only Bash and Read, and give it the same note. Fix what it finds and send it back once. If faults remain, or it lists something for the owner to decide, ask them before the pull request. Put its answer in the pull request, and show the owner any picture that changed. If `main` moves on before a merge, bring it in and check again.
 - Look at the result in a browser, on both Set and Location, and at phone width (390 px). A copy on this computer has a mark in the top bar that the live site does not. `VERCEL_ENV=production npm run dev` shows the bar as the live site has it, and `VERCEL_ENV=preview npm run dev` as a test link does.
 - The site must stay private: never turn off Vercel Authentication, or make a share or bypass link, unless the owner asks. That sign-in is also all that guards their saved sets, at `/api/sync`.
 - Write for a photographer in plain words. The subject is "they", and two of them are "Person 1" and "Person 2".
@@ -22,6 +23,7 @@ Live at https://catchlight-studio.vercel.app, private to the owner. Vercel deplo
 - `src/card`: the shot card. `src/ui`: shared controls. `src/state.ts`: everything the app remembers.
 - `src/sync`: the same sets, kit, custom lights and plan on every device. `entries.ts` merges, `client.ts` runs in the browser, `answer.ts` and `blob.ts` run in the website's one function, `api/sync.ts`. `scripts/sync-here.ts` stands in for it locally, in memory. `place.ts` tells the live site from a test link and a copy on this computer, for the mark in the top bar.
 - `src/offline/sw.js`: keeps a finished build in the browser so it opens with no signal.
+- `scripts/check`: compares two versions of the app, with `npm run check`. Run it on part of a job by naming checks, such as `npm run check -- photo screens`. `sums` has no browser in it, and `drawing` is a page that hands back the photo's light. Reports and builds go in `~/Library/Caches/catchlight-check`. After a change there, also run `CHECK_MAC=1 npx vitest run scripts/check --no-file-parallelism`, in the background: it takes about 13 minutes, and neither `npm test` nor the Checker runs those.
 
 Units are metres. On set, x runs to the camera's right, y up, z towards the camera. Yaw 0 faces the camera and turns positive towards camera right. Power is in stops below full, so 0 is full and -2 is 1/4. In the 3D place, x runs west and z north.
 
@@ -56,6 +58,9 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 - After `npm run preview`, that address opens from the kept copy even with the server stopped. Clear the site's data to be rid of it.
 - The Claude app's own browser pane never runs `sw.js`, on any site. Test opening with no signal in Chrome or the iPhone simulator.
 - The live site and every test link share one store and its 2,000 free writes a month. Going over closes it for 30 days. Keep the pauses in `src/sync/client.ts`, and never save to a test link in a loop.
+- The renderer paces itself by screen refreshes. Out of sight that goes wrong: the same version took 24 to 80 ms a pass. Time it only with `npm run check -- time`, which holds its pace, and with nothing else using the graphics chip.
+- A check has a Chrome of its own, out of sight. If the owner's was closed when it started, Chrome won't open from the Dock and links they click go nowhere until that part of the check is over: macOS hands both to the copy that started first. Nothing is broken, and it passes by itself.
+- `npm run check` presses the app's buttons by their words, and finds things on the page by their class names. When a job renames one on purpose, `npm test` says which has gone and from which file: put the new name beside the old one there, because the version before still has the old one.
 
 ## Known limits
 

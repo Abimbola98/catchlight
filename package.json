@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "figure": "node scripts/build-figure.ts"
+    "figure": "node scripts/build-figure.ts",
+    "check": "node scripts/check/run.ts"
   },
   "dependencies": {
     "@fontsource/barlow": "^5.3.1",
