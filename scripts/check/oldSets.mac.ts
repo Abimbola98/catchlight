@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -11,7 +13,7 @@ const { unpack } = await import('./versions.ts')
 afterAll(() => rmSync(temp, { recursive: true, force: true, maxRetries: 3 }))
 vi.setConfig({ testTimeout: 600_000 })
 
-interface Kept { scene: { lights: unknown[]; panels: { aim?: string }[]; second?: unknown }; stamps?: unknown }
+interface Kept { scene: { lights: unknown[]; panels: { aim?: string }[]; second?: unknown }; saved: { name: string; scene: unknown }[]; stamps?: unknown }
 
 describe('keeping a set', () => {
   it('has three lights, one board that doesn’t follow one, and no dates, from the first release', async () => {
@@ -20,6 +22,13 @@ describe('keeping a set', () => {
     expect(set.scene.panels).toHaveLength(1)
     expect(set.scene.panels[0]).not.toHaveProperty('aim')
     expect(set).not.toHaveProperty('stamps')
+    expect(set.saved).toHaveLength(1)
+    expect(set.saved[0].scene).toEqual(set.scene)
+  })
+
+  it('says what is in the file that it writes, and what isn’t', async () => {
+    const { file, says } = await keepFile('782df8e', join(temp, 'kept-again'))
+    expect(says).toBe(`kept a set from that release, with 3 lights, a V-flat and 1 person, also saved under a name, in ${file}. Whatever else a set can hold in that release isn’t in it, and has to be added to keepSet first.`)
   })
 
   it('never writes over one that is there', async () => {
@@ -36,89 +45,165 @@ function folder(name: string, files: Record<string, string>) {
   return at
 }
 
-/** A made-up app: a top bar, and a gear list of what `catchlight:1` holds. `change` is run on the rows before they are shown. */
+// A page can ask this how often it has been asked the same, and so do something only the first time
+const asked = new Map<string, number>()
+const counter = createServer(({ url = '' }, response) => {
+  asked.set(url, (asked.get(url) ?? 0) + 1)
+  response.writeHead(200, { 'access-control-allow-origin': '*' }).end(String(asked.get(url)))
+})
+await new Promise<void>((ready) => counter.listen(0, '127.0.0.1', ready))
+afterAll(() => (counter.closeAllConnections(), counter.close()))
+const times = (word: string) => `await (await fetch('http://127.0.0.1:${(counter.address() as AddressInfo).port}/${word}')).text()`
+
+/**
+ * A made-up app: a top bar with a Set-ups menu, a gear list and a reading, drawn from what `catchlight:1` holds.
+ * `change` is code that puts something else in the place of one of its parts.
+ */
 const app = (name: string, change = '') => folder(name, {
-  'index.html': `<!doctype html><title>App</title><body><header class="top">Top</header><main class="col-gear"></main><script>
-    let set = JSON.parse(localStorage.getItem('catchlight:1'))
-    let rows = set ? set.rows : [['Subject']]
+  'index.html': `<!doctype html><body><header class="top"><button class="setups-btn">Set-ups</button></header><main class="col-gear"></main><dl class="meter"></dl><script type="module">
+    const first = { lights: [{ tag: 'A', small: 'Softbox', power: '1/4' }, { tag: 'B', small: 'Strip', power: '1/8' }], panels: [] }
+    const kept = JSON.parse(localStorage.getItem('catchlight:1') ?? 'null')
+    let load = (scene) => scene ?? first // what the page opens with
+    let pick = (scene) => scene // what a press in the menu puts on
+    let listed = (saved) => saved
+    let rows = (all) => all
+    let face = (scene) => 'f/8'
     ${change}
-    document.querySelector('main').innerHTML = rows.map(([name, small]) => '<button class="gear-row"><span class="gear-name">' + name + (small ? '<small>' + small + '</small>' : '') + '</span></button>').join('')
+    const row = ([name, small, read, letter]) => '<button class="gear-row">' + (letter ? '<b class="letter">' + letter + '</b>' : '') + '<span class="gear-name">' + name + (small ? '<small>' + small + '</small>' : '') + '</span>' + (read ? '<span class="gear-read">' + read + '</span>' : '') + '</button>'
+    const draw = (scene) => {
+      document.querySelector('main').innerHTML = rows([
+        ...scene.lights.map((l) => ['AD200 Pro II', l.small, l.power, l.tag]),
+        ...scene.panels.map((p) => [p.name, 'white side']),
+        ['Camera', '', '85 mm'],
+        ...(scene.second ? [['Person 1'], ['Person 2']] : [['Subject']]),
+        ['Backdrop and room'],
+      ]).map(row).join('')
+      document.querySelector('dl').innerHTML = '<div><dt>Face</dt><dd>' + face(scene) + '</dd></div>'
+    }
+    draw(load(kept?.scene))
+    const button = document.querySelector('.setups-btn')
+    button.onclick = () => {
+      const open = document.querySelector('.pop-panel')
+      if (open) return open.remove()
+      const panel = Object.assign(document.createElement('div'), { className: 'pop-panel' })
+      for (const set of [...listed(kept?.saved ?? []), { name: 'Rembrandt', scene: first }]) {
+        const one = Object.assign(document.createElement('button'), { className: 'setup', textContent: set.name })
+        one.onclick = () => { draw(pick(set.scene)); panel.remove() }
+        panel.append(one)
+      }
+      button.after(panel)
+    }
   </script>`,
 })
 
-const ROWS = [['AD200 Pro II', 'Softbox'], ['V-flat', 'white side'], ['Camera']]
-const sets = folder('sets', { 'f618ada.json': JSON.stringify({ rows: ROWS }) })
-const two = folder('two-sets', { 'f618ada.json': JSON.stringify({ rows: ROWS }), '425af59.json': JSON.stringify({ rows: ROWS }), '782df8e.json': JSON.stringify({ rows: ROWS }) })
+const light = (tag: string, small = 'Softbox') => ({ tag, small, power: '1/4' })
+const SCENE = { lights: [light('A'), light('B', 'Strip'), light('C')], panels: [{ name: 'V-flat' }] }
+const KEPT_SET = JSON.stringify({ scene: SCENE, saved: [{ name: 'To check with', scene: SCENE }] })
+const sets = folder('sets', { 'f618ada.json': KEPT_SET })
+const two = folder('two-sets', { 'f618ada.json': KEPT_SET, '425af59.json': KEPT_SET, '782df8e.json': KEPT_SET })
 
-describe('keeping a set where the buttons don’t do their work', () => {
-  /** A made-up release, standing where its build would. */
-  function release(name: string, body: string) {
-    const built = join(temp, 'home', 'built', name)
-    mkdirSync(built, { recursive: true })
-    writeFileSync(join(built, 'index.html'), `<!doctype html><body><header class="top">Top</header><main class="col-gear"><button class="gear-row">Camera</button>${body}</main>`)
-    return { commit: name, folder: built }
-  }
-
-  it('says which button isn’t there', async () => {
-    await expect(keepSet(release('no-button', ''))).rejects.toThrow('A button that says “Add light” never came')
-  })
-  it('says which press did nothing', async () => {
-    const body = '<button onclick="document.body.insertAdjacentHTML(\'beforeend\', \'<div class=pop-panel><button>AD200</button></div>\')">Add light</button>'
-    await expect(keepSet(release('dead-button', body))).rejects.toThrow('Another light in the gear list never came')
-  })
-})
+const ALL = 'saved on 22 December, 23 December at 07:03 and 23 December at 07:45'
+const one = 'a set saved on 22 December', One = 'A set saved on 22 December'
+const SHORT = 'it shows 2 lights where the set has 3 and no V-flat'
 
 describe('older sets in two made-up versions', () => {
   const good = app('good')
   let n = 0
-  async function check(before: string, after: string, kept = sets) {
+  async function check(before: string, after: string, kept = sets, using = oldSets) {
     const report = folder(`report-${++n}`, {})
-    const findings = await oldSets(before, after, report, { kept, patience: 3, limit: 6 })
-    for (const name of findings.flatMap((one) => one.see ?? [])) expect(existsSync(join(report, name)), name).toBe(true)
+    const findings = await using(before, after, report, { kept, patience: 3, limit: 6 })
+    for (const name of findings.flatMap((each) => each.see ?? [])) expect(existsSync(join(report, name)), name).toBe(true)
     return findings
   }
+  const said = async (before: string, after: string, kept = sets) => (await check(before, after, kept)).map(({ verdict, says }) => `${verdict}: ${says.replace(' The pictures leave the photo out, which has a check of its own.', '')}`)
 
-  it('passes all in one finding', async () => {
-    expect(await check(good, good, two)).toEqual([{ check: 'sets', verdict: 'passed', says: 'All 3 sets saved by past releases open as before' }])
+  it('passes all in one finding, which says what was looked at', async () => {
+    expect(await said(good, good, two)).toEqual([`passed: All 3 sets saved by past releases show the same as before: the gear list with its settings, and the readings under the picture, both as the page opens and from the Set-ups menu (${ALL})`])
   })
-  it('calls a blank page a fault, with a picture, and says the time where two releases share a day', async () => {
-    const blank = app('blank', `if (set) { document.body.innerHTML = ''; throw new Error('gone') }`)
-    const found = await check(good, blank, two)
-    expect(found.map((one) => one.says.split(' What the page')[0])).toEqual([
-      'A set saved on 22 December no longer opens.',
-      'A set saved on 23 December at 07:03 no longer opens.',
-      'A set saved on 23 December at 07:45 no longer opens.',
-    ])
-    expect(found[0]).toMatchObject({ verdict: 'fault', see: ['set-saved-22-december.png'] })
+  it('does not pass a set that both versions put their starting set in the place of', async () => {
+    const lost = app('both-fall-back', `load = () => first; pick = () => first`)
+    expect(await said(lost, lost)).toEqual([`not checked: The version this job started from doesn’t open ${one} either: ${SHORT}.`])
+  })
+  it('calls it a fault where only the new one does', async () => {
+    expect(await said(good, app('new-falls-back', `load = () => first; pick = () => first`))).toEqual([`fault: ${One} opens without its AD200 Pro II and V-flat.`])
+  })
+  it('says which way of opening it fails', async () => {
+    expect(await said(good, app('open-only', `load = () => first`))).toEqual([`fault: ${One} opens without its AD200 Pro II and V-flat as the page opens.`])
+  })
+  it('calls a set gone from the Set-ups menu a fault', async () => {
+    expect(await said(good, app('unlisted', `listed = () => []`))).toEqual([`fault: ${One} is no longer in the Set-ups menu.`])
+  })
+  it('notices a press in the menu that does nothing', async () => {
+    expect(await said(good, app('dead-press', `pick = (scene) => scene.lights.length > 2 ? first : scene`))).toEqual([`fault: ${One} opens without its AD200 Pro II and V-flat when opened from the Set-ups menu.`])
+  })
+  it('calls a lost V-flat a fault, though another row has been added', async () => {
+    const swapped = app('swapped', `rows = (all) => [...all.filter(([name]) => name !== 'V-flat'), ['Haze']]`)
+    expect(await said(good, swapped)).toEqual([`fault: ${One} opens without its V-flat.`])
+  })
+  it('has a row that every page has looked at, when it goes', async () => {
+    expect(await said(good, app('no-camera', `rows = (all) => all.filter(([name]) => name !== 'Camera')`))).toEqual([`look: ${One} opens differently: the gear list no longer has “Camera, 85 mm”.`])
+  })
+  it('has another setting and another reading looked at, saying each change once for all the sets that have it', async () => {
+    const other = app('other', `rows = (all) => all.map(([name, small, read, letter]) => [name, small, letter === 'A' ? '1/2' : read, letter]); face = () => 'f/11'`)
+    expect(await said(good, other, two)).toEqual([`look: Sets ${ALL} open differently: in the gear list, light A had “1/4” and now has “1/2”; under the picture, “Face” read “f/8” and now reads “f/11”.`])
+  })
+  it('calls a blank page a fault, with a picture that says it leaves the photo out', async () => {
+    const blank = app('blank', `if (kept) { document.body.innerHTML = ''; throw new Error('gone') }`)
+    const [first, ...more] = await check(good, blank, two)
+    expect(more).toEqual([])
+    expect(first).toMatchObject({ verdict: 'fault', see: ['set-saved-22-december.png'], says: `Sets ${ALL} no longer open. What the page did: The app never came. The pictures leave the photo out, which has a check of its own.` })
   })
   it('calls an empty list a fault', async () => {
-    expect(await check(good, app('empty', 'if (set) rows = []'))).toMatchObject([{ verdict: 'fault', says: expect.stringContaining('no longer opens') }])
+    expect(await said(good, app('empty', 'if (kept) rows = () => []'))).toEqual([expect.stringMatching(/^fault: A set saved on 22 December no longer opens\./)])
   })
   it('calls a page that never answers with a set saved a fault', async () => {
-    expect(await check(good, app('hangs', 'if (set) for (;;);'))).toMatchObject([{ verdict: 'fault', says: expect.stringContaining('no longer opens. What the page did: no answer') }])
+    expect(await said(good, app('hangs', 'if (kept) for (;;);'))).toEqual([expect.stringMatching(/^fault: A set saved on 22 December no longer opens\. What the page did: no answer/)])
   })
-  it('names what has gone', async () => {
-    expect(await check(good, app('fewer', `rows = rows.filter(([name]) => name !== 'V-flat')`))).toMatchObject([{ verdict: 'fault', says: 'A set saved on 22 December opens without its V-flat.' }])
-  })
-  it('has other words looked at', async () => {
-    const other = app('other', `rows = rows.map(([name, small]) => [name, small === 'Softbox' ? 'Bare bulb' : small])`)
-    expect(await check(good, other)).toMatchObject([{ verdict: 'look', says: 'A set saved on 22 December opens with other words in its gear list: no longer “AD200 Pro II, Softbox”, and now “AD200 Pro II, Bare bulb”.' }])
+  it('has one that opens only at the second try looked at', async () => {
+    const once = app('once', `if (kept && ${times('once')} === '1') rows = () => []`)
+    expect(await said(good, once)).toEqual([expect.stringMatching(/^look: A set saved on 22 December opened in the new version only at the second try\. The first: The gear list never came/)])
   })
   it('does not blame the job for what neither version opens', async () => {
-    const empty = app('neither', 'if (set) rows = []')
-    expect(await check(empty, empty)).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('Neither version opens a set saved on 22 December') }])
+    const empty = app('neither', 'if (kept) rows = () => []')
+    expect(await said(empty, empty)).toEqual([expect.stringMatching(/^not checked: The version this job started from doesn’t open a set saved on 22 December either: The gear list never came/)])
   })
-  it('can’t tell where a version shows no gear list with nothing saved', async () => {
-    expect(await check(good, app('renamed', `rows = []`))).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('The new version’s gear list couldn’t be read even with nothing saved') }])
+  it('can’t compare where only the new version opens it', async () => {
+    expect(await said(app('old-empty', 'if (kept) rows = () => []'), good)).toEqual([expect.stringMatching(/^not checked: A set saved on 22 December couldn’t be compared, as only the new version opens it\. The old one: The gear list never came/)])
   })
-  it('can’t tell where a page never loads', async () => {
-    expect(await check(good, folder('stuck', { 'index.html': '<!doctype html><script>for (;;);</script>' }))).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('The new version’s gear list couldn’t be read even with nothing saved, so no older set could be checked: no answer') }])
+  it('says both where the old version can’t be told and the new one doesn’t open it', async () => {
+    const busy = app('busy-old', `if (kept) setInterval(() => document.body.append('.'), 20)`)
+    expect(await said(busy, app('new-empty', 'if (kept) rows = () => []'))).toEqual([expect.stringMatching(/^not checked: A set saved on 22 December couldn’t be checked in the old version: .+\. Nor did the new one open it: The gear list never came/)])
   })
   it('can’t tell where the list never stands still', async () => {
-    const busy = app('busy', `if (set) setInterval(() => document.body.append('.'), 20)`)
-    expect(await check(good, busy)).toMatchObject([{ verdict: 'not checked', says: expect.stringContaining('couldn’t be checked in the new version') }])
+    const busy = app('busy', `if (kept) setInterval(() => document.body.append('.'), 20)`)
+    expect(await said(good, busy)).toEqual([expect.stringMatching(/^not checked: A set saved on 22 December couldn’t be checked in the new version/)])
+  })
+  it('can’t tell where a version shows no gear list with nothing saved', async () => {
+    expect(await said(good, app('renamed', `rows = () => []`))).toEqual([expect.stringMatching(/^not checked: The new version’s gear list couldn’t be read even with nothing saved/)])
+  })
+  it('can’t tell where a page never loads', async () => {
+    expect(await said(good, folder('stuck', { 'index.html': '<!doctype html><script>for (;;);</script>' }))).toEqual([expect.stringMatching(/^not checked: The new version’s gear list couldn’t be read even with nothing saved, so no older set could be checked: no answer/)])
+  })
+  it('loses only the one that it can’t use, and names it', async () => {
+    const mixed = folder('mixed', { 'f618ada.json': KEPT_SET, '425af59.json': '{ not', '782df8e.json': '{}', 'stray.json': KEPT_SET })
+    const found = await said(good, good, mixed)
+    expect(found).toEqual([
+      expect.stringMatching(/^not checked: The kept set “stray\.json” couldn’t be used: /),
+      expect.stringMatching(/^not checked: The kept set “425af59\.json” couldn’t be used: /),
+      expect.stringMatching(/^not checked: The kept set “782df8e\.json” couldn’t be used: it holds no set/),
+      expect.stringMatching(/^passed: 1 set saved by past releases shows the same as before: .+ \(saved on 22 December\)$/),
+    ])
+  })
+  it('keeps what it found where a picture can’t be made', async () => {
+    vi.resetModules()
+    vi.doMock('./pictures.ts', () => ({ sideBySide: () => Promise.reject(new Error('no room')) }))
+    const { oldSets: without } = await import('./oldSets.ts')
+    vi.doUnmock('./pictures.ts')
+    const found = await check(good, app('no-picture', `listed = () => []`), sets, without)
+    expect(found).toMatchObject([{ verdict: 'fault', says: `${One} is no longer in the Set-ups menu.` }, { verdict: 'not checked', says: 'Not every picture could be put together: no room' }])
+    expect(found[0]).not.toHaveProperty('see')
   })
   it('says when there is nothing to try', async () => {
-    expect(await check(good, good, folder('no-sets', {}))).toMatchObject([{ verdict: 'not checked' }])
+    expect(await said(good, good, folder('no-sets', {}))).toEqual([expect.stringMatching(/^not checked: /)])
   })
 })

@@ -36,9 +36,10 @@ it('goes by names that the app has', () => {
 
 it('goes by names that the app has, to read the gear list of a saved set', () => {
   // Only what reads it. `keepSet` presses buttons in past releases, whose names never change.
-  const read = /const READ = `([^`]*)`/.exec(oldSets)![1]
+  const read = ['GEAR', 'MENU'].map((name) => new RegExp(`const ${name} = \`([^\`]*)\``).exec(oldSets)![1]).join('\n')
   expect(gone(read, app, 'scripts/check/oldSets.ts', 'The check of older saved sets')).toEqual([])
-  expect(asked(read).flatMap((one) => one.names)).toContain('.gear-row .gear-name')
+  const names = asked(read).flatMap((one) => one.names)
+  expect(['.gear-row .gear-name', '.gear-row', '.letter', '.meter > *', '.setups-btn', '.pop-panel .setup'].filter((name) => !names.includes(name))).toEqual([])
 })
 
 it('says which name has gone, and what to do about it', () => {

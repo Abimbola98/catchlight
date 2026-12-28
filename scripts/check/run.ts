@@ -268,7 +268,7 @@ async function main(args: string[]): Promise<{ words: string; code: number }> {
   const want = asked(args)
   if (want.keep !== undefined) {
     keepAwake()
-    return { words: `kept a set from that release in ${await keepFile(want.keep)}`, code: 0 }
+    return { words: (await keepFile(want.keep)).says, code: 0 }
   }
   const { after, before, files } = versions(want)
   started = true
