@@ -77,7 +77,7 @@ The photo and the readings today, in stops, at 120 passes in Chrome (camera righ
 | `photo.ts`, `turn.ts`, `sets.json`, `drawing/` | The standard sets, the drawing page, and taking turns at the graphics chip |
 | `speed.ts`, `ipad.ts`, `today.json` | Time and size, the simulated iPad, and the figures as they stand |
 | `faults.ts` | Plants the six faults and one harmless change |
-| `sums/` | Everything with no Node and no browser in it: `needed`, `report`, `rules`, `site` (what a version's own `vercel.json` says), `layout`, `tell` (what came of the screens, in words), `compare`, `speed`. Tested by `npm test`, type-checked by `npm run build` |
+| `sums/` | Everything with no Node and no browser in it: `needed`, `report`, `rules`, `site` (what a version's own `vercel.json` says), `layout`, `tell` (what came of the screens, in words), `compare`, `speed`, `today`. Tested by `npm test`, type-checked by `npm run build` |
 
 Tests that need this Mac are named `*.mac.ts` and run with `CHECK_MAC=1 npx vitest run scripts/check --no-file-parallelism`.
 
@@ -618,9 +618,9 @@ it('asks about a download a tenth bigger', () => {
 ### Task 10: Today's figures, and the working rules
 
 **Files:**
-- Create: `scripts/check/today.json`
-- Modify: `scripts/check/run.ts`, `scripts/check/sums/compare.ts`, `CLAUDE.md`, `README.md`
-- Test: `scripts/check/sums/compare.test.ts`
+- Create: `scripts/check/today.json`, `scripts/check/sums/today.ts`
+- Modify: `scripts/check/run.ts`, `CLAUDE.md`, `README.md`
+- Test: `scripts/check/sums/today.test.ts`
 
 **Interfaces:**
 - Produces: `Today { gaps: Record<string, Record<string, number>>; ms: Record<Engine, number>; sizes: Sizes }` and `judgeToday(kept: Today, measured: Partial<Today>): Finding[]`
