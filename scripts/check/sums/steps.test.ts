@@ -56,7 +56,7 @@ it('goes by names that the app has, to read the gear list of a saved set', () =>
   const read = ['GEAR', 'MENU'].map((name) => new RegExp(`const ${name} = \`([^\`]*)\``).exec(oldSets)![1]).join('\n')
   expect(gone(read, app, 'scripts/check/oldSets.ts', 'The check of older saved sets')).toEqual([])
   const names = asked(read).flatMap((one) => one.names)
-  expect(['.gear-row .gear-name', '.gear-row', '.letter', '.meter > *', '.setups-btn', '.pop-panel .setup'].filter((name) => !names.includes(name))).toEqual([])
+  expect(['.gear-row .gear-name', '.gear-row', '.letter', '.meter > *', '.ring-top', '.setups-btn', '.pop-panel .setup'].filter((name) => !names.includes(name))).toEqual([])
 })
 
 it('goes by names that the app has, to tell one person from two', () => {

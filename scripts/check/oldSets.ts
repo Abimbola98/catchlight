@@ -20,6 +20,7 @@ const QUIET = 150 // milliseconds with nothing changing
  * seen to do something, or the file would hold less than it should and nobody would know.
  */
 const NAME = 'A set to check with'
+const FOCUS = 3, BLADES = 7 // a distance of their own, and not the round aperture that a set starts with
 const MAKE = `
   M.end = performance.now() + 20000
   await M.ready()
@@ -40,13 +41,40 @@ const MAKE = `
   const two = !!M.button('Add person')
   if (two) await grows('A second person in the gear list', () => M.press('Add person'))
 
+  // Focus and the shape of the aperture, in the releases that have them
+  const camera = [...document.querySelectorAll('.gear-row')].find((row) => row.querySelector('.gear-name')?.textContent === 'Camera')
+  if (!camera) throw new Error('There is no camera in the gear list')
+  camera.click()
+  await M.until('The camera’s settings', () => [...document.querySelectorAll('.insp-head h3')].some((heading) => heading.textContent === 'Camera'))
+  // The box or list under these words
+  const under = (words) => document.getElementById([...document.querySelectorAll('.field label')].find((label) => label.textContent === words)?.htmlFor)
+  // Or React wouldn't hear of it
+  const put = (box, value, how) => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value').set.call(box, value)
+    box.dispatchEvent(new Event(how, { bubbles: true }))
+  }
+  const manual = !!M.button('Manual')
+  if (manual) {
+    await M.press('Manual')
+    const box = await M.until('The box for the focus distance', () => under('Focus distance'))
+    box.focus()
+    put(box, '${FOCUS}', 'input')
+    await M.settle()
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await M.until('The focus distance, taken in', () => box.value.startsWith('${FOCUS}.'))
+  }
+  const shape = under('Aperture shape')
+  if (shape) {
+    shape.closest('details').querySelector('summary').click()
+    put(shape, '${BLADES}', 'change')
+    await M.until('The aperture shape, taken in', () => shape.value === '${BLADES}')
+  }
+
   // Saved under a name as a person does it, as the app reads those by a path of its own
   const menu = await M.until('The button for the Set-ups menu', () => document.querySelector('.setups-btn'))
   menu.click()
   const name = await M.until('The box for a set’s name', () => document.querySelector('#setup-name'))
-  // Or React wouldn't hear of it
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(name, '${NAME}')
-  name.dispatchEvent(new Event('input', { bubbles: true }))
+  put(name, '${NAME}', 'input')
   await M.settle()
   name.form.requestSubmit()
   await M.until('The set under its name in the Set-ups menu', () => [...document.querySelectorAll('.pop-panel .setup')].some((one) => one.textContent.startsWith('${NAME}')))
@@ -54,7 +82,8 @@ const MAKE = `
   await M.wait(600) // the app has saved by then
   const kept = JSON.parse(localStorage.getItem('catchlight:1') ?? 'null')
   const lights = document.querySelectorAll('.gear-row .letter').length
-  const whole = (set) => set?.lights?.length === lights && set.panels?.length && !!set.second === two
+  const whole = (set) => set?.lights?.length === lights && set.panels?.length && !!set.second === two &&
+    (!manual || (set.camera.focus === 'manual' && set.camera.focusDistance === ${FOCUS})) && (!shape || set.camera.blades === ${BLADES})
   if (!whole(kept?.scene) || !whole(kept.saved?.find((one) => one.name === '${NAME}')?.scene)) throw new Error('What it saved doesn’t hold everything that was put on the set')
   return kept`
 
@@ -66,9 +95,10 @@ export async function keepSet(v: Version): Promise<unknown> {
 }
 
 /** What a kept set holds, in plain words. */
-function holding({ lights, panels, second }: Scene): string {
+function holding({ lights, panels, second, camera }: Scene): string {
   const boards = panels.map((board) => `a ${board.name.split(',')[0]}`)
-  return list([`${lights.length} lights`, ...boards, second ? '2 people' : '1 person'])
+  const dials = [...(camera?.focus === 'manual' ? ['focus set by hand'] : []), ...(camera?.blades ? [`a ${camera.blades}-blade aperture`] : [])]
+  return list([`${lights.length} lights`, ...boards, second ? '2 people' : '1 person', ...dials])
 }
 
 /** Writes one into the folder of kept sets, and says which file that is and what is in it. */
@@ -88,7 +118,7 @@ export async function keepFile(commit: string, folder = KEPT): Promise<{ file: s
  * So where a job gives one of them another name, the new one goes beside the old: '.gear-row, .kit-row'.
  */
 
-// Everything in the gear list, and the readings under the picture. The words of one element are one piece,
+// Everything in the gear list, the readings under the picture, and the camera's dials. The words of one element are one piece,
 // however many React wrote it in.
 const GEAR = `
   const words = (e) => {
@@ -98,13 +128,14 @@ const GEAR = `
   }
   await M.until('The gear list', () => document.querySelector('.gear-row .gear-name'))
   await M.until('A reading under the picture', () => document.querySelector('.meter > *'))
+  await M.until('A dial', () => document.querySelector('.ring-top'))
   await M.rest(${QUIET})
   await M.up() // or it stopped while the list was being drawn
   const rows = [...document.querySelectorAll('.gear-row')].map((row) => {
     const letter = row.querySelector('.letter'), name = row.querySelector('.gear-name')
     return { letter: letter?.textContent.trim(), name: name ? words(name) : [], cells: words(row).slice(letter ? 1 : 0) }
   })
-  return { rows, readings: [...document.querySelectorAll('.meter > *')].map(words) }`
+  return { rows, readings: [...document.querySelectorAll('.meter > *')].map(words), dials: [...document.querySelectorAll('.ring-top')].map(words) }`
 
 const attempt = (body: string) => `
   try {
@@ -146,9 +177,9 @@ const fromMenu = (name: string) => attempt(`${MENU}
     await press((await open()).find(theirs))
     ${GEAR}`)
 
-interface Scene { lights: unknown[]; panels: { name: string }[]; second?: unknown }
+interface Scene { lights: unknown[]; panels: { name: string }[]; second?: unknown; camera?: { focus?: string; blades?: number } }
 interface Row { letter?: string; name: string[]; cells: string[] }
-interface Shown { rows: Row[]; readings: string[][] }
+interface Shown { rows: Row[]; readings: string[][]; dials: string[][] }
 /** `shut`: the page was blank, stopped or had an empty list. `unlisted`: the menu hasn't the set. `unsure`: there was no telling. */
 interface Trouble { trouble: string; kind: 'shut' | 'unlisted' | 'unsure' }
 type Got = Shown | Trouble
@@ -276,7 +307,7 @@ function instead(was: string[], is: string[]): string {
   return is.length ? `had ${quoted(was)} and now has ${quoted(is)}` : `no longer has ${quoted(was)}`
 }
 
-/** Every name, setting and reading that isn't as it was. */
+/** Every name, setting, reading and dial that isn't as it was. */
 function changes(before: Shown, after: Shown): string[] {
   const rows = paired(before.rows, after.rows)
   const gear = [
@@ -287,14 +318,19 @@ function changes(before: Shown, after: Shown): string[] {
     ...rows.lost.map((row) => `the gear list no longer has “${row.cells.join(', ')}”`),
     ...rows.extra.map((row) => `the gear list now has “${row.cells.join(', ')}”`),
   ]
-  const readings = new Map(before.readings.map(([name, ...values]) => [name, values.join(' ')]))
-  const under = after.readings.flatMap(([name, ...values]) => {
-    const was = readings.get(name), is = values.join(' ')
-    readings.delete(name)
-    if (was === undefined) return [`under the picture, there is now a reading for “${name}”`]
-    return was === is ? [] : [`under the picture, “${name}” read “${was}” and now reads “${is}”`]
+  return [...gear, ...labelled('under the picture', before.readings, after.readings), ...labelled('on the dials', before.dials, after.dials)]
+}
+
+/** What differs between things that each begin with their name. */
+function labelled(where: string, before: string[][], after: string[][]): string[] {
+  const left = new Map(before.map(([name, ...values]) => [name, values.join(' ')]))
+  const differ = after.flatMap(([name, ...values]) => {
+    const was = left.get(name), is = values.join(' ')
+    left.delete(name)
+    if (was === undefined) return [`${where}, there is now a reading for “${name}”`]
+    return was === is ? [] : [`${where}, “${name}” read “${was}” and now reads “${is}”`]
   })
-  return [...gear, ...under, ...[...readings.keys()].map((name) => `under the picture, the reading for “${name}” has gone`)]
+  return [...differ, ...[...left.keys()].map((name) => `${where}, the reading for “${name}” has gone`)]
 }
 
 /** A finding about one set, in words that do for several: `{}` is where the sets are named. */
@@ -440,7 +476,7 @@ export async function oldSets(before: string, after: string, folder: string, { k
     if (fine.length) {
       const which = fine.length === commits.length ? `All ${fine.length} sets saved by past releases show` : `${many(fine.length, 'set')} saved by past releases ${fine.length === 1 ? 'shows' : 'show'}`
       const ways = menu ? ', both as the page opens and from the Set-ups menu' : ' as the page opens'
-      findings.push(found('passed', `${which} the same as before: the gear list with its settings, and the readings under the picture${ways} (saved on ${list(fine)})`))
+      findings.push(found('passed', `${which} the same as before: the gear list with its settings, the readings under the picture, and the camera’s dials (aperture with what is sharp, shutter and ISO)${ways} (saved on ${list(fine)})`))
     }
     try {
       await sideBySide(sheets)

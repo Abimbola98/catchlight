@@ -60,7 +60,7 @@ const times = (word: string) => `await (await fetch('http://127.0.0.1:${(counter
  * `change` is code that puts something else in the place of one of its parts.
  */
 const app = (name: string, change = '') => folder(name, {
-  'index.html': `<!doctype html><body><header class="top"><button class="setups-btn">Set-ups</button></header><main class="col-gear"></main><dl class="meter"></dl><script type="module">
+  'index.html': `<!doctype html><body><header class="top"><button class="setups-btn">Set-ups</button></header><main class="col-gear"></main><dl class="meter"></dl><footer></footer><script type="module">
     const first = { lights: [{ tag: 'A', small: 'Softbox', power: '1/4' }, { tag: 'B', small: 'Strip', power: '1/8' }], panels: [] }
     const kept = JSON.parse(localStorage.getItem('catchlight:1') ?? 'null')
     let load = (scene) => scene ?? first // what the page opens with
@@ -68,6 +68,7 @@ const app = (name: string, change = '') => folder(name, {
     let listed = (saved) => saved
     let rows = (all) => all
     let face = (scene) => 'f/8'
+    let note = (scene) => '12 cm sharp'
     let shut = (panel) => panel.remove()
     let label = (name) => name
     ${change}
@@ -80,6 +81,7 @@ const app = (name: string, change = '') => folder(name, {
         ...(scene.second ? [['Person 1'], ['Person 2']] : [['Subject']]),
         ['Backdrop and room'],
       ]).map(row).join('')
+      document.querySelector('footer').innerHTML = note ? '<div class="ring-top"><span>Aperture</span><output>f/8</output><small>' + note(scene) + '</small></div>' : ''
       document.querySelector('dl').innerHTML = face ? '<div><dt>Face</dt><dd>' + face(scene) + '</dd></div>' : ''
     }
     draw(load(kept?.scene))
@@ -120,7 +122,7 @@ describe('older sets in two made-up versions', () => {
   const said = async (before: string, after: string, kept = sets) => (await check(before, after, kept)).map(({ verdict, says }) => `${verdict}: ${says.replace(' The pictures leave the photo out, which has a check of its own.', '')}`)
 
   it('passes all in one finding, which says what was looked at', async () => {
-    expect(await said(good, good, two)).toEqual([`passed: All 3 sets saved by past releases show the same as before: the gear list with its settings, and the readings under the picture, both as the page opens and from the Set-ups menu (${ALL})`])
+    expect(await said(good, good, two)).toEqual([`passed: All 3 sets saved by past releases show the same as before: the gear list with its settings, the readings under the picture, and the camera’s dials (aperture with what is sharp, shutter and ISO), both as the page opens and from the Set-ups menu (${ALL})`])
   })
   it('does not pass a set that both versions put their starting set in the place of', async () => {
     const lost = app('both-fall-back', `load = () => first; pick = () => first`)
@@ -230,6 +232,13 @@ describe('older sets in two made-up versions', () => {
   })
   it('finds a saved set by its name anywhere in its button', async () => {
     expect(await said(good, app('words-ahead', `label = (name) => '★ ' + name`))).toEqual(PASSED)
+  })
+  it('has a note on a dial that changes looked at', async () => {
+    expect(await said(good, app('other-note', `note = () => '60 cm sharp'`))).toEqual([`look: ${One} opens differently: on the dials, “Aperture” read “f/8 12 cm sharp” and now reads “f/8 60 cm sharp”.`])
+  })
+  it('does not call dials the same where there are none', async () => {
+    const none = app('no-dials', 'note = null')
+    expect(await said(none, none)).toEqual(['old', 'new'].map((side) => expect.stringMatching(new RegExp(`^not checked: The ${side} version’s gear list couldn’t be read .+: A dial never came`))))
   })
   it('says when there is nothing to try', async () => {
     expect(await said(good, good, folder('no-sets', {}))).toEqual([expect.stringMatching(/^not checked: /)])

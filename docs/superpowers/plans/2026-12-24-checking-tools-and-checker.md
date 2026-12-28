@@ -375,7 +375,7 @@ export async function screens(before: string, after: string, folder: string): Pr
 ### Task 6: Sets saved by past releases
 
 **Files:**
-- Create: `scripts/check/oldSets.ts`, `scripts/check/old-sets/<commit>.json` (five)
+- Create: `scripts/check/oldSets.ts`, `scripts/check/old-sets/<commit>.json` (six)
 - Modify: `scripts/check/run.ts`
 - Test: `scripts/check/oldSets.mac.ts`
 
@@ -385,11 +385,11 @@ export async function screens(before: string, after: string, folder: string): Pr
 
 - [ ] **Step 1: Write the failing test:** `keepSet` on `f618ada` gives a file with three lights, one board that has no `aim`, and no `stamps`.
 
-- [ ] **Step 2: Implement `keepSet`.** Open that version and press what they would: Add light and the first on its list, Add reflector or flag and the first, then Add person where there is one, and save it under a name in the Set-ups menu. Wait 600 ms and return what is under `catchlight:1`. `npm run check -- --keep-set <commit>` writes it to `old-sets/`, for any later job that changes what a set holds.
+- [ ] **Step 2: Implement `keepSet`.** Open that version and press what they would: Add light and the first on its list, Add reflector or flag and the first, then Add person where there is one, focus by hand and aperture blades where it has them, and save it under a name in the Set-ups menu. Wait 600 ms and return what is under `catchlight:1`. `npm run check -- --keep-set <commit>` writes it to `old-sets/`, for any later job that changes what a set holds.
 
-- [ ] **Step 3: Keep one from each release that saved differently:** `f618ada`, `425af59`, `782df8e`, `ecd8491`, `8d014d7`.
+- [ ] **Step 3: Keep one from each release that saved differently:** `f618ada`, `425af59`, `782df8e`, `ecd8491`, `8d014d7`, `5eca4f4`.
 
-- [ ] **Step 4: Implement `oldSets`.** Open each file in both versions, in Chrome, as the page opens and again from the Set-ups menu, and read every `.gear-row` and `.meter`, held to what the file holds. No rows at all, or a set gone from the menu, is a fault: "A set saved on 22 December no longer opens." A light, reflector, flag or person fewer than before is one too: "A set saved on 22 December opens without its V-flat." The day is that release's own. Other words, settings or readings with nothing missing are a "look": an unknown light or modifier is quietly swapped for another, so the names matter.
+- [ ] **Step 4: Implement `oldSets`.** Open each file in both versions, in Chrome, as the page opens and again from the Set-ups menu, and read every `.gear-row`, `.meter` and `.ring-top`, held to what the file holds. No rows at all, or a set gone from the menu, is a fault: "A set saved on 22 December no longer opens." A light, reflector, flag or person fewer than before is one too: "A set saved on 22 December opens without its V-flat." The day is that release's own. Other words, settings or readings with nothing missing are a "look": an unknown light or modifier is quietly swapped for another, so the names matter.
 
 - [ ] **Step 5: Try it.** The `old-set` commit is a fault for `f618ada` and `425af59`, whose page goes blank, and for no other. `harmless` passes.
 
