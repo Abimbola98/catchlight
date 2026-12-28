@@ -84,6 +84,12 @@ const PHOTO = 'The pictures of the screens leave the photo out on purpose: it ha
 it.each(['passed', 'fault', 'look'] as const)('says that the photo is left out of the pictures whenever the screens ran: %s', (verdict) =>
   expect(report(many(1, 'screens', verdict), about)).toContain(`\n\n${PHOTO}\n\n`))
 
+it('says it too where nothing was checked but a picture was saved', () => {
+  const says = report([{ check: 'screens', verdict: 'not checked', says: 'x', see: ['screens/set.png'] }], about)
+  expect(says).toContain(`\n\n${PHOTO}\n\n`)
+  expect(report([{ check: 'screens', verdict: 'not checked', says: 'x', see: ['screens.txt'] }], about)).not.toContain(PHOTO)
+})
+
 it('says nothing of those pictures where there are none', () => {
   expect(report([f('passed')], about)).not.toContain(PHOTO)
   expect(report(many(1, 'screens', 'not checked'), about)).not.toContain(PHOTO)

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, names, newFiles, pictures, unkeyed, type Changed } from './rules.ts'
 
 const now = (path: string, after: string, before = ''): Changed => ({ path, before, after }), shape = 'AIza' + 'x'.repeat(35)
 
@@ -394,4 +394,18 @@ it('looks in the checks’ own files for a name that the app never had', () => {
 it('has a file of the checks that is named by its whole path, whatever the app says', () => {
   const at = (code: string) => holding(['scripts/check/run.ts'], code, '', 'See `scripts/check/run.ts`.')
   expect(verdicts(at('node scripts/check/run.ts'), at(''))).toEqual(['passed'])
+})
+
+// The app has the word too, as any code would, but the name is the checks’ own
+it('looks in both for a file or folder that only the checks have', () => {
+  const at = (code: string) => holding(['scripts/check/sums/rules.ts'], code, 'sums rules drawing', 'See `sums`, `rules` and `rules.ts`.')
+  expect(verdicts(at('sums rules'), at(''))).toEqual(['passed'])
+  // One that the app has a file of is the app’s
+  const both = (...tracked: string[]) => holding(tracked, 'rules', 'rules', 'See `rules`.')
+  expect(judged(both('src/rules.ts', 'scripts/check/rules.ts'), { ...both('scripts/check/rules.ts'), code: '' })).toEqual(gone('rules'))
+})
+
+it('hides the greater part of a key too, as a long word is often cut short', () => {
+  expect([shape, shape.slice(0, 37), shape.slice(0, 14)].map((key) => unkeyed(`‘${key}…’`))).toEqual(['‘(a key)…’', '‘(a key)…’', '‘(a key)…’'])
+  expect(unkeyed(shape.slice(0, 13))).toBe(shape.slice(0, 13))
 })

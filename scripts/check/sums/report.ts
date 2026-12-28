@@ -51,7 +51,8 @@ export function report(findings: Finding[], about: About): string {
   const of = (verdict: Verdict) => findings.filter((f) => f.verdict === verdict)
   const checks = about.files.filter((file) => file.startsWith('scripts/check/') || ALSO_CHECKS.includes(file))
   const passed = of('passed')
-  const pictured = findings.some((f) => f.check === 'screens' && f.verdict !== 'not checked')
+  // Pictures can be there though nothing was settled, as when the map gave no answer
+  const pictured = findings.some((f) => f.check === 'screens' && (f.verdict !== 'not checked' || f.see?.some((file) => file.endsWith('.png'))))
   const parts = [
     `# ${headline(findings)}`,
     `Compared ${about.before.slice(0, 7)} (before) with ${about.after.slice(0, 7)} (after). ${many(about.files.length, 'file')} changed.`,

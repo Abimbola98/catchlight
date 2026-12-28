@@ -245,7 +245,8 @@ function missing(doc: Guide, folders: Set<string>, there: (name: string) => bool
   return [...new Set(gone)]
 }
 
-export const unkeyed = (text: string) => text.replace(new RegExp(KEY, 'g'), '(a key)')
+// The greater part of one is hidden too, as the test library cuts long words short
+export const unkeyed = (text: string) => text.replace(/AIza[0-9A-Za-z_-]{10,}/g, '(a key)')
 /** Whether a file is one of the checks’ own, which keep a name that the app has lost. */
 export const inChecks = (path: string) => path.startsWith('scripts/check/')
 const named = (verdict: Finding['verdict'], says: string): Finding => ({ check: 'names', verdict, says })
@@ -288,11 +289,20 @@ function lost({ names, guides }: Gone): Finding {
   return named('fault', `\`${unkeyed(fullest)}\` isn’t in the app any more, and ${still}: ${[...guides].join(', ')}`)
 }
 
+/** Whether a name is a file or a folder of the checks and none of the app’s. */
+function theirs(tracked: string[]): (name: string) => boolean {
+  const checks = endings(tracked.filter(inChecks)), app = endings(tracked.filter((path) => !inChecks(path)))
+  return (name) => {
+    const path = trimmed(unnumbered(name))
+    return checks.has(path) && !app.has(path)
+  }
+}
+
 /** A job is only blamed for a name that the same guide didn't already have wrong. What it did have wrong is still said. */
 export function guides(before: Tree, after: Tree): Finding[] {
-  const then = presence(before), now = presence(after), whole = wholePaths(after.tracked)
-  // What the app had must still be in the app. What it never had may be the checks’ own.
-  const there = (name: string) => whole.has(trimmed(unnumbered(name))) || (then.app(name) ? now.app(name) : now.anywhere(name))
+  const then = presence(before), now = presence(after), whole = wholePaths(after.tracked), checksOwn = theirs(before.tracked)
+  // What the app had must still be in the app. What it never had, or names a file of the checks, may be the checks’ own.
+  const there = (name: string) => whole.has(trimmed(unnumbered(name))) || (then.app(name) && !checksOwn(name) ? now.app(name) : now.anywhere(name))
   const had = (name: string) => (name.startsWith('npm run ') ? before.scripts.includes(name.slice(8)) : then.anywhere(name))
   const gone = new Map<string, Gone>(), astray: Finding[] = [], old = new Set<string>()
   for (const doc of after.guides) {

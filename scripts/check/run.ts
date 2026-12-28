@@ -75,7 +75,9 @@ async function vitest(cwd: string, command: string, args: string[], list: string
 
 function read(list: string): Results {
   try {
-    return JSON.parse(readFileSync(list, 'utf8'))
+    const text = readFileSync(list, 'utf8')
+    keep(list, text) // the reporter wrote it as the tests had it
+    return JSON.parse(text)
   } catch {
     return { tests: [], groups: [], loose: [] } // it never got as far as writing one
   }

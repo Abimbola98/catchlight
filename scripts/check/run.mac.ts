@@ -318,12 +318,12 @@ describe('the command, in a made-up project', () => {
     const file = (build: string) => JSON.stringify({ type: 'module', scripts: { test: 'node test.js', build } })
     git('checkout', '-qb', 'keys')
     const base = commit({ 'package.json': file('node build.js'), 'src/key.ts': '' })
-    const after = commit({ 'package.json': file(`node build.js ${shape}`), 'test.js': `console.log('${shape}')\n${onePassed}`, 'build.js': 'console.log(process.argv[2])' })
+    const after = commit({ 'package.json': file(`node build.js ${shape}`), 'test.js': `console.log('${shape}')\n${onePassed.replace("name: ['a']", `name: ['${shape}']`)}`, 'build.js': 'console.log(process.argv[2])' })
     git('checkout', '-q', 'main')
 
     const { out, last } = await command('tests', 'rules', '--before', base, '--after', after)
     const at = last.replace('Finished: ', '')
-    const written = ['report.md', 'findings.json', 'tests.txt', 'build.txt'].map((name) => readFileSync(join(at, name), 'utf8'))
+    const written = ['report.md', 'findings.json', 'tests.txt', 'tests.json', 'build.txt'].map((name) => readFileSync(join(at, name), 'utf8'))
     for (const text of [out, ...written]) {
       expect(text).toContain('(a key)')
       expect(text).not.toContain(shape)
