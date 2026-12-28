@@ -46,6 +46,9 @@ const borrower = (device: Device) => spawn(process.execPath, ['--input-type=modu
 
 const NOBODY = { udid: 'none', name: 'iPad' }
 
+/** Where switching off failed, the guard has another go. It must reach the make-believe `xcrun` before that is gone. */
+const lastTry = async (asked: () => string) => expect(await until(() => asked().split('shutdown').length > 2, 10)).toBe(true)
+
 describe('whose a device is', () => {
   it('is not this check’s while somebody else is starting it, even if the check is killed then', () =>
     pretending('[ "$2" = bootstatus ] && exec sleep 4', async (_, asked) => {
@@ -66,10 +69,20 @@ describe('whose a device is', () => {
     }), 60_000)
 
   it('is said to have been left on when it can’t be switched off', () =>
-    pretending('case "$2" in bootstatus) echo "Booting device...";; shutdown) exit 1;; esac', async () => {
+    pretending('case "$2" in bootstatus) echo "Booting device...";; shutdown) exit 1;; esac', async (_, asked) => {
       const left: string[] = []
       expect(await borrow([NOBODY], async () => 'done', (name) => left.push(name))).toBe('done')
       expect(left).toEqual(['iPad'])
+      await lastTry(asked)
+    }), 60_000)
+
+  it.each([
+    ['the work goes wrong', 'true', /^it broke\. The simulated iPad couldn’t be switched off, and may still be on$/],
+    ['the start fails after it has begun', 'exit 1', /didn’t start.*The simulated iPad couldn’t be switched off, and may still be on$/s],
+  ])('is said to have been left on when %s as well', (_, then, says) =>
+    pretending(`case "$2" in bootstatus) echo "Booting device..."; ${then};; shutdown) exit 1;; esac`, async (_, asked) => {
+      await expect(borrow([NOBODY], async () => { throw new Error('it broke') })).rejects.toThrow(says)
+      await lastTry(asked)
     }), 60_000)
 })
 
@@ -85,6 +98,14 @@ describe('waiting for the page', () => {
 
   it('gives the page its whole time from when it says it was opened', () =>
     pretending(page(3, 3), async (bin) => expect(await inSimulator(NOBODY, bin, LIMITS)).toMatchObject({ shown: [] })), 60_000)
+  it('doesn’t count the time that the Mac was asleep', () =>
+    pretending(page(0, 2), async (bin) => {
+      const came = inSimulator(NOBODY, bin, LIMITS)
+      await rest(1000)
+      // As in a sleep, time goes by and nothing here runs
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 6000)
+      expect(await came).toMatchObject({ shown: [] })
+    }), 60_000)
   it('tells a page that said no more from one that was never opened', async () => {
     await pretending(page(0, 30), async (bin) => expect(await inSimulator(NOBODY, bin, LIMITS)).toBe('silent'))
     await pretending(page(30, 0), async (bin) => expect(await inSimulator(NOBODY, bin, LIMITS)).toBe('unopened'))

@@ -40,5 +40,6 @@ export function judgeSimulated(name: string, chrome: { layers: string; shown: nu
   const finding = judgeIpad(chrome.shown, came.shown)
   // The picture first: a wrong one is wrong however much room there was
   if (finding.verdict === 'passed' && roomy(came.layers)) return found('not checked', `The simulated ${name} had room for more than an older iPad has, so it wasn’t tried as one${images}`)
-  return { ...finding, says: `${finding.says} (${name})${images}` }
+  const kept = finding.verdict === 'passed' ? `. It kept the smaller set of images, as an older iPad does (${came.layers}, and this Mac ${chrome.layers})` : images
+  return { ...finding, says: `${finding.says} (${name})${kept}` }
 }

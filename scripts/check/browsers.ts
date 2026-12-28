@@ -30,14 +30,14 @@ class Lost extends Error {}
 /** The browser couldn't do what it was told to. Worth another try too, but after that it still isn't the page's doing. */
 class Refused extends Lost {}
 
-/** Gives `work` so many seconds, and as many again each time it winds the clock. A timer would count the time that this Mac slept as well. */
-async function within<T>(seconds: number, words: string, work: (wind: () => void) => Promise<T>): Promise<T> {
+/** Gives `work` so many seconds, and as many again, or as many as it says, each time it winds the clock. A timer would count the time that this Mac slept as well. */
+export async function within<T>(seconds: number, words: string, work: (wind: (next?: number) => void) => Promise<T>): Promise<T> {
   let left = seconds, clock: NodeJS.Timeout | undefined
   const out = new Promise<never>((_, no) => {
     clock = setInterval(() => { if ((left -= TICK) <= 0) no(new Lost(words)) }, TICK * 1000)
   })
   try {
-    return await Promise.race([work(() => { left = seconds }), out])
+    return await Promise.race([work((next = seconds) => { left = next }), out])
   } finally {
     clearInterval(clock)
   }

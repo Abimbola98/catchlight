@@ -6,10 +6,10 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { visit } from './browsers.ts'
+import { visit, within } from './browsers.ts'
 import { serve } from './server.ts'
 import type { Drawing } from './sums/compare.ts'
-import { heard, judgeSimulated, spareIpads, type Came, type Device, type Listed } from './sums/ipad.ts'
+import { heard, judgeSimulated, spareIpads, type Came, type Device, type Listed, type Said } from './sums/ipad.ts'
 import type { Finding } from './sums/report.ts'
 import { alone } from './turn.ts'
 import { ROOT, buildDrawing, run, why, type Version } from './versions.ts'
@@ -57,6 +57,8 @@ function guarded(udid: string): () => Promise<boolean> {
   }
 }
 
+const stillOn = (name: string) => `. The simulated ${name} couldn’t be switched off, and may still be on`
+
 /**
  * Switches on the first of them that is still off, does the work and switches it off again. It is this check's only
  * once it has said that this check is booting it, and until then nothing here would switch it off: somebody else may
@@ -74,6 +76,11 @@ export async function borrow<T>(devices: Device[], work: (device: Device) => Pro
       const unsure = release ? '' : '. If it is switched on now, it has been left so, as this check can’t tell whether it was the one to switch it on'
       if (!up.ok) throw new Error(`The simulated ${device.name} didn’t start: ${why(up.out)}${unsure}`)
       return await work(device)
+    } catch (e) {
+      // Said with what went wrong, as there will be no finding to add it to
+      if (release && !(await release())) (e as Error).message += stillOn(device.name)
+      release = undefined
+      throw e
     } finally {
       if (release && !(await release())) leftOn(device.name)
     }
@@ -84,29 +91,27 @@ export async function borrow<T>(devices: Device[], work: (device: Device) => Pro
 /** What came of opening the page there: what it drew, or how far it got. */
 export async function inSimulator(device: Device, page: string, limits = LIMITS): Promise<Came> {
   const asked = `?post=${randomUUID()}`
-  let opened = false, clock: NodeJS.Timeout | undefined, end: (came: Came) => void
-  const came = new Promise<Came>((done) => { end = done })
-  const wait = (seconds: number) => {
-    clearTimeout(clock)
-    clock = setTimeout(() => end(opened ? 'silent' : 'unopened'), seconds * 1000)
-  }
+  let opened = false, wind: ((seconds: number) => void) | undefined, hear: (said: Said) => void
+  const answer = new Promise<Said>((heard) => { hear = heard })
   const web = await serve(page, (body) => {
     const said = heard(asked, body)
     if (said === 'opened') {
       // Its time starts here, however long the simulator took to get to it
       if (!opened) {
         opened = true
-        wait(limits.answer)
+        wind?.(limits.answer)
       }
-    } else if (said) end(said)
+    } else if (said) hear(said)
   })
   try {
     const sent = await simctl(ASK, ['openurl', device.udid, web.at + asked])
     if (!sent.ok) throw new Error(`The simulated ${device.name} couldn’t be given the page: ${why(sent.out)}`)
-    if (!opened) wait(limits.open)
-    return await came
+    // Not by a timer, which would count a shut lid as a page that gave no answer. Running out of time is all that can fail here.
+    return await within<Came>(opened ? limits.answer : limits.open, 'no answer', (again) => {
+      wind = again
+      return answer
+    }).catch(() => (opened ? 'silent' : 'unopened'))
   } finally {
-    clearTimeout(clock)
     web.stop()
   }
 }
@@ -128,7 +133,7 @@ export async function simulated(after: Version): Promise<Finding> {
   if (chrome.failed) return notChecked(`The simulated iPad’s photo couldn’t be compared, as Chrome didn’t draw it: ${chrome.failed}`)
   let left = ''
   const got = await borrow(off, async (device) => ({ name: device.name, came: await inSimulator(device, page) }), (name) => {
-    left = `. The simulated ${name} couldn’t be switched off, and may still be on`
+    left = stillOn(name)
   })
   if (!got) return notChecked('Every simulated iPad that was switched off was switched on by somebody else first')
   const finding = judgeSimulated(got.name, chrome as Drawing, got.came, LIMITS.answer)

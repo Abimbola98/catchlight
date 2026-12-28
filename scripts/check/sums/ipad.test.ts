@@ -8,6 +8,8 @@ const judged = (came: Came) => judgeSimulated('iPad (A16)', chrome, came, 45)
 
 describe('what the simulated iPad is judged to have shown', () => {
   it('passes the same photo from the small images', () => expect(judged(said())).toMatchObject({ check: 'ipad', verdict: 'passed', says: expect.stringContaining(SMALL) }))
+  it('says in plain words that it kept the smaller images, and names them after', () =>
+    expect(judged(said()).says).toContain(`It kept the smaller set of images, as an older iPad does (${SMALL}, and this Mac ${LARGE})`))
   it.each([SMALL, LARGE])('calls a black photo black, whatever the room (%s)', (layers) =>
     expect(judged(said({ layers, shown: [0, 0, 0] }))).toMatchObject({ verdict: 'fault', says: expect.stringContaining('black') }))
   it('finds a different photo even where there was too much room', () => expect(judged(said({ layers: LARGE, shown: [118, 170, 200] })).verdict).toBe('fault'))
