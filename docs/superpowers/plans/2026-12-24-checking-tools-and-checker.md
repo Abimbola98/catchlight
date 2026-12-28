@@ -585,11 +585,11 @@ it('asks about a download a tenth bigger', () => {
 
 - [ ] **Step 2: Run them, see them fail, implement `sums/speed.ts`, and see them pass.** `steady` means the two quickest turns are within a tenth of each other. Both versions must be steady. The quickest turns are compared. Slow to start means over 2 seconds longer.
 
-- [ ] **Step 3: Implement the timing.** Hold the turn. Wait up to 2 minutes for the graphics chip to be under 30% in use for 5 seconds (`Device Utilization %` from `ioreg -r -d 1 -c IOAccelerator`), then start anyway. Each turn is a fresh page: set 2 at 3 passes, then at 60, and only the second counts. Four turns for each version, swapping which goes first. If either isn't steady, or the answer would be "ask", take four more and judge all eight. Both engines. The pace is held, so this times the chip's work and not how the app spreads it out: the finding says so.
+- [ ] **Step 3: Implement the timing.** Hold the turn. Wait up to 2 minutes for the graphics chip to be under 30% in use for 5 seconds (`Device Utilization %` from `ioreg -r -d 1 -c IOAccelerator`), then start anyway. Each turn is a fresh page: set 2 at 3 passes, then at 60, and only the second counts. Four turns for each version, swapping which goes first. If either isn't steady, or the answer would be "ask", take four more and judge all eight. Both engines. A load that doesn't let up slows every turn alike, so two that agree prove nothing: after the turns the chip must go quiet again, with our pages closed. If it was never quiet, or isn't then, the answer is "too busy to tell", whatever the turns say. The drawing page's clock for the start runs from when the renderer is made. The pace is held, so this times the chip's work and not how the app spreads it out: the finding says so.
 
-- [ ] **Step 4: Implement the sizes** from the build's manifest. `first` is `index.html` and everything the entry loads without being asked: its imports, their styles, fonts and `figure.bin`. Text counts as gzip sends it. Today: 3.74 MB first, 5.03 MB in all.
+- [ ] **Step 4: Implement the sizes** from the build's manifest. `first` is `index.html` and everything the entry loads without being asked: its imports, their styles, fonts and `figure.bin`. Text counts as gzip sends it, and `.wasm` whole. In all is every file of the built folder but `.vite/` and `vercel.json`. Today: 3.75 MB first, 5.03 MB in all.
 
-- [ ] **Step 5: Try it.** With the Mac otherwise idle, the `slow` commit is an "ask" in both engines, about 29% longer in Safari's and 54% in Chrome, and `harmless` passes. With the app's own photo drawing in another window, `harmless` is "passed" or "too busy to tell", never "ask".
+- [ ] **Step 5: Try it.** With the Mac otherwise idle, the `slow` commit is an "ask" in both engines, 15% to 26% longer in Safari's and 33% to 35% in Chrome, and `harmless` passes. With the app's own photo drawing in another window, `harmless` is "passed" or "too busy to tell", never "ask".
 
 - [ ] **Step 6: Commit.** `git commit -m "Time the photo and weigh the download"`
 
@@ -624,11 +624,11 @@ it('asks about a download a tenth bigger', () => {
 - Test: `scripts/check/sums/today.test.ts`
 
 **Interfaces:**
-- Produces: `Today { gaps: Record<string, Record<string, number>>; ms: Record<Engine, number>; sizes: Sizes }` and `judgeToday(kept: Today, measured: Partial<Today>): Finding[]`
+- Produces: `Today { gaps: Record<string, Record<string, number>>; ms: Record<Engine, number>; sizes: Sizes }` and `judgeToday(kept: Today, measured: Partial<Today>, how?: { limit?: number; told?: (set, spot) => boolean }): Finding[]`
 
 - [ ] **Step 1: Write the failing tests.** `stops a slow drift`: a gap 0.06 from the kept one, either way, is a fault that says to run `npm run check -- --keep` if it's meant; 0.04 passes. A download a tenth bigger than the kept one is an "ask". `leaves time out`: a time twice the kept one gives nothing, because it depends on the Mac.
 
-- [ ] **Step 2: Implement.** `--keep` writes the new version's figures to `today.json`. A job that changes the file gets a "look" listing each old and new figure.
+- [ ] **Step 2: Implement.** `--keep` runs the photo, time and size, and writes the new version's figures to `today.json`. A job that changes the file gets a "look" listing each old and new figure.
 
 - [ ] **Step 3: Write `today.json`** with `npm run check -- photo time size --keep`. The gaps match the trial's to within 0.02.
 

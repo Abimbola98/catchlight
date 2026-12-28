@@ -48,7 +48,7 @@ function run(pt: PathTracer, pace: number, limit: number, stopped: () => boolean
       const now = performance.now()
       if (pace) pt['budget'] = pace * W * H
       PathTracer.beat(now)
-      if (pt.ready) ready ||= now - start
+      if (pt.ready) ready ||= now
       if (pt.count) first ||= now
       if (stopped() || pt.count >= pt.target || now - start > limit * 1000) return done({ ready, first })
       frame = requestAnimationFrame(beat)
@@ -99,6 +99,8 @@ async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace
   const s: SetScene = { ...scene, panels: readSet(scene, ambient, emitters).boards }
   const r = assemble(s, out), view = photoView(s), data = await loadFigure()
   const posed = people(s).map((p) => poseFigure(data, p.hair, p.headYaw, p.headPitch))
+  // From here, as the renderer starts on its shaders the moment it is made
+  const born = performance.now()
   const canvas = document.body.appendChild(document.createElement('canvas')), pt = new PathTracer(canvas)
   const empty = { failed: '', passes, ready: 0, ms: 0, layers: '', spots: [], blocks: [], shown: [], across: Math.floor(W / SQUARE), picture: '' }
   try {
@@ -113,7 +115,7 @@ async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace
     const { ready, first } = await run(pt, pace, limit, () => !!failed)
     if (!failed && pt.count < passes) failed = `only ${pt.count} of ${passes} passes in ${limit} s`
     const ms = (performance.now() - first) / Math.max(1, passes - 1)
-    const known = { ...empty, failed, ready: Math.round(ready), ms, layers: pt['layers'].join(' ') }
+    const known = { ...empty, failed, ready: Math.round(ready && ready - born), ms, layers: pt['layers'].join(' ') }
     if (failed) return known
     if (!whole) return { ...known, ...(await taken(pt)) }
     const light = kept(pt), bright = photoScale(s.camera)

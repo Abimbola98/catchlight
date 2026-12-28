@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { beforeOpen, judgeSize, judgeTime, steady } from './speed.ts'
+import { beforeOpen, busiest, judgeSize, judgeTime, steady } from './speed.ts'
 
 const t = (ms: number[], ready = 300) => ({ ms, ready: ms.map(() => ready) })
+
+describe('busiest', () => {
+  it('goes by the busiest of the graphics chips', () => expect(busiest('"Device Utilization %"=3,"x"=1\n"Device Utilization %"=41')).toBe(41))
+  it('says nothing where ioreg says nothing', () => expect(busiest('')).toBeNull())
+})
 
 describe('steady', () => {
   it('goes by the two quickest turns', () => {
@@ -33,10 +38,16 @@ describe('judgeTime', () => {
     expect(judgeTime('chrome', t([25, 25]), t([25, 60])).verdict).toBe('not checked')
     expect(judgeTime('chrome', t([25, 60]), t([25, 25], 9000)).verdict).toBe('not checked')
   })
+  it('says nothing of turns that had to share the graphics chip, however well they agree', () => {
+    for (const after of [25, 33, 20]) {
+      expect(judgeTime('safari', t([25, 25]), t([after, after]), true)).toMatchObject({ verdict: 'not checked', says: expect.stringContaining('too busy to tell') })
+    }
+  })
   it('never passes what it didn’t time', () => {
     expect(judgeTime('safari', t([25, 25]), t([]))).toMatchObject({ verdict: 'not checked', says: expect.stringContaining('too few') })
     expect(judgeTime('safari', t([25, 25]), { ms: [25, 25], ready: [] })).toMatchObject({ verdict: 'not checked', says: expect.stringContaining('to start') })
   })
+  it('takes a start of nought as a start that was timed', () => expect(judgeTime('chrome', t([25, 25], 0), t([25, 25], 0)).verdict).toBe('passed'))
   it('asks when the photo is slow to start', () => {
     const f = judgeTime('safari', t([25, 25]), t([25, 25], 9000))
     expect(f).toMatchObject({ verdict: 'ask', says: expect.stringContaining('8.7 seconds') })

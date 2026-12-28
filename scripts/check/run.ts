@@ -8,8 +8,10 @@ import { parseArgs } from 'node:util'
 import { keepFile, oldSets } from './oldSets.ts'
 import { photo } from './photo.ts'
 import { screens } from './screens.ts'
+import { sizes, time } from './speed.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
+import { judgeSize } from './sums/speed.ts'
 import { additions, addresses, blocked, commands, goneAgain, GUIDE, guides, inMessages, keys, newFiles, pictures, shipped, type Tree } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
@@ -218,8 +220,16 @@ async function thePhoto({ before, after, folder, unpack }: Job): Promise<Finding
   return photo(await unpack(before), await unpack(after), folder)
 }
 
+async function theTime({ before, after, unpack }: Job): Promise<Finding[]> {
+  return (await time(await unpack(before), await unpack(after))).findings
+}
+
+async function theSize({ before, after, unpack, build }: Job): Promise<Finding[]> {
+  return [judgeSize(sizes(await build(await unpack(before))), sizes(await build(await unpack(after))))]
+}
+
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets, photo: thePhoto }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets, photo: thePhoto, time: theTime, size: theSize }
 
 function asked(args: string[]) {
   const text = { type: 'string' } as const

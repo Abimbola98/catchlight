@@ -15,21 +15,31 @@ export const tenthMore = (was: number, is: number) => is >= was * MORE * (1 - 1e
 const percent = (was: number, is: number) => Math.trunc((is / was - 1) * 100 + (is > was ? 1e-6 : -1e-6))
 const measured = (l: number[]) => l.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b)
 
+/** How busy the busiest graphics chip is, in percent, from what `ioreg` prints. Nothing where it doesn't say. */
+export function busiest(printed: string): number | null {
+  const all = [...printed.matchAll(/"Device Utilization %"=(\d+)/g)].map((match) => Number(match[1]))
+  return all.length ? Math.max(...all) : null
+}
+
 export function steady(turns: number[]): boolean {
   const [quickest, next] = measured(turns)
   return next <= quickest * MORE // false where there is no second turn
 }
 
-export function judgeTime(engine: Engine, before: Turns, after: Turns): Finding {
+/** `shared`: something else was using the graphics chip, so that no figure means anything, however well they agree. */
+export function judgeTime(engine: Engine, before: Turns, after: Turns, shared = false): Finding {
   const say = (verdict: Verdict, words: string): Finding => ({ check: 'time', verdict, says: `In ${BROWSER[engine]}, ${words}` })
+  if (shared) return say('not checked', 'this Mac was too busy to tell how long the photo takes: something else was using the graphics chip. Check again with nothing else drawing.')
   const [old, now] = [measured(before.ms), measured(after.ms)]
+  // Nought is an answer here: it could start at once
+  const quickest = (l: number[]) => l.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b)[0]
   if (old.length < 2 || now.length < 2) return say('not checked', 'the photo drew too few times to say how long it takes.')
   const two = (l: number[]) => `${l[0].toFixed(1)} and ${l[1].toFixed(1)} ms`
   if (!steady(old) || !steady(now)) {
     return say('not checked', `this Mac was too busy to tell how long the photo takes. The two quickest drawings of a version should be within a tenth of each other, and were ${two(old)} a pass before, ${two(now)} after. Check again with nothing else drawing.`)
   }
 
-  const [was, is] = [old[0], now[0]], [[wasReady], [isReady]] = [measured(before.ready), measured(after.ready)]
+  const [was, is] = [old[0], now[0]], [wasReady, isReady] = [quickest(before.ready), quickest(after.ready)]
   const slower = tenthMore(was, is), late = isReady - wasReady > SLOWER_TO_START
   const each = `${is.toFixed(1)} ms for each pass, was ${was.toFixed(1)}`
   const seconds = (ms: number) => (ms / 1000).toFixed(1)
