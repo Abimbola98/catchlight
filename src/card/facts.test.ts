@@ -115,4 +115,19 @@ describe('the shot card', () => {
     expect(t.summary).toMatch(/^Golden hour, from the left\./)
     expect(t.items).toHaveLength(0)
   })
+  it('gives the sharp range, and notes non-default focus', () => {
+    const base = cardText(nowOf(scene), plan, day, false, 'm')
+    expect(get(base.camera, 'Sharp')).toMatch(/^\d+\.\d+–\d+\.\d+ m$/)
+    expect(get(base.camera, 'Focus')).toBeUndefined()
+
+    const ft = cardText(nowOf(scene), plan, day, false, 'ft')
+    expect(get(ft.camera, 'Sharp')).toContain('′')
+
+    const manual = cardText(nowOf({ ...scene, camera: { ...scene.camera, focus: 'manual', focusDistance: 2.35 } }), plan, day, false, 'm')
+    expect(get(manual.camera, 'Focus')).toBe('2.35 m')
+
+    const two = withSecond(scene, personBeside(scene))
+    expect(get(cardText(nowOf({ ...two, camera: { ...two.camera, focus: 'second' } }), plan, day, false, 'm').camera, 'Focus')).toBe('Person 2')
+    expect(get(cardText(nowOf({ ...two, camera: { ...two.camera, focus: 'both' } }), plan, day, false, 'm').camera, 'Focus')).toBe('Between')
+  })
 })

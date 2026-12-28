@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildRecipe } from '../engine/presets.ts'
-import { assemble, buildProps, photoScale, photoView } from './assemble.ts'
+import type { PanelItem } from '../engine/scene.ts'
+import { type View, assemble, buildProps, photoScale, photoView } from './assemble.ts'
+import { buildBvh } from './bvh.ts'
+import type { PosedFigure } from './figure.ts'
 import { PathTracer } from './pathtracer.ts'
 
 const BITS: Record<string, number> = { RGBA32F: 128, RGBA16F: 64 }
@@ -14,11 +17,14 @@ function card(room: number, faulty = false) {
   let lost = false
   let chip = 1
   const drawn: string[] = []
-  const fits = () => !bound || bound.formats.reduce((sum, f) => sum + BITS[f], 0) <= room
+  const uniforms: Record<string, number | number[]> = {}
   const known: Record<string, unknown> = {
     isContextLost: () => lost,
     getExtension: () => ({}),
     getProgramParameter: () => true,
+    getUniformLocation: (_: unknown, name: string) => name,
+    uniform1f: (loc: string | null, v: number) => { if (loc) uniforms[loc] = v },
+    uniform4f: (loc: string | null, a: number, b: number, c: number, d: number) => { if (loc) uniforms[loc] = [a, b, c, d] },
     getError: () => [error || 'NO_ERROR', (error = '')][0],
     clientWaitSync: () => 'ALREADY_SIGNALED',
     createTexture: () => ({ chip }),
@@ -34,6 +40,7 @@ function card(room: number, faulty = false) {
       else drawn.push(bound ? bound.formats.join(' ') : 'screen')
     },
   }
+  const fits = () => !bound || bound.formats.reduce((sum, f) => sum + BITS[f], 0) <= room
   // Every constant is its own name, and any other call does nothing
   const gl = new Proxy(known, { get: (o, k: string) => o[k] ?? (/^[A-Z\d_]+$/.test(k) ? k : () => ({})) })
   const events: Record<string, (e: { preventDefault(): void }) => void> = {}
@@ -45,6 +52,7 @@ function card(room: number, faulty = false) {
   return {
     canvas: canvas as unknown as HTMLCanvasElement,
     drawn,
+    uniforms,
     break: () => { faulty = true },
     lose: () => { lost = true; say('webglcontextlost') },
     restore: () => { lost = false; chip++; say('webglcontextrestored') },
@@ -52,7 +60,7 @@ function card(room: number, faulty = false) {
 }
 
 /** Starts a small picture of a real set-up, and gives a way to let time pass. */
-function start(on: ReturnType<typeof card>) {
+function start(on: ReturnType<typeof card>, viewOverride?: (v: View) => View) {
   const tracer = new PathTracer(on.canvas)
   const failed = vi.fn()
   const progress = vi.fn()
@@ -61,11 +69,35 @@ function start(on: ReturnType<typeof card>) {
   tracer.resize(40, 60)
   const set = buildRecipe('rembrandt')
   const scene = assemble(set, null)
+  const view = photoView(set)
   tracer.setProps(buildProps(set, scene, false))
-  tracer.setScene(scene, photoView(set), photoScale(set.camera))
+  tracer.setScene(scene, viewOverride ? viewOverride(view) : view, photoScale(set.camera))
   let now = performance.now() + 1000
   const run = (beats = 10) => { for (let i = 0; i < beats; i++) PathTracer.beat((now += 17)) }
-  return { tracer, failed, progress, run }
+  return { tracer, failed, progress, run, set, view }
+}
+
+/** A minimal posed figure (a vertical quad at z = 0, y = 0..1.75) for deterministic pick() tests. */
+function dummyFigure(): PosedFigure {
+  const pos = new Float32Array([
+    -0.25, 0, 0, 0.25, 0, 0, 0.25, 1.75, 0,
+    -0.25, 0, 0, 0.25, 1.75, 0, -0.25, 1.75, 0,
+  ])
+  const nrm = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])
+  const idx = new Uint32Array([0, 1, 2, 3, 4, 5])
+  const mat = new Uint8Array([0, 0])
+  const bvh = buildBvh(pos, idx)
+  return {
+    soup: { pos, nrm, idx, mat },
+    bvh,
+    lo: [-0.26, -0.01, -0.02],
+    hi: [0.26, 1.76, 0.02],
+    eyes: [[-0.03, 1.6, 0.01], [0.03, 1.6, 0.01]],
+    eyeR: 0.012,
+    gaze: [0, 0, 1],
+    head: { o: [0, 1.6, 0], r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, 1] },
+    version: 1,
+  }
 }
 
 describe('drawing the photo on different graphics cards', () => {
@@ -91,6 +123,37 @@ describe('drawing the photo on different graphics cards', () => {
     expect(progress).toHaveBeenCalled()
     expect(failed).not.toHaveBeenCalled()
     tracer.dispose()
+  })
+
+  it.each([512, 256])('wires uDof, uDemod, and uAperture correctly on a %i-bit card for lens > 0 vs lens === 0', (room) => {
+    // PhotoView (lens > 0) with custom diaphragm profile while filtering is active (samples < 400)
+    const onPhoto = card(room)
+    const ap = { blades: 9, roundness: 0.35, rot: 0.17, catEye: 0.28 }
+    const photo = start(onPhoto, (v) => ({ ...v, aperture: ap }))
+    photo.tracer.target = 64
+    photo.run()
+    expect(photo.tracer.count).toBe(64)
+    expect(onPhoto.uniforms.uDof).toBe(1)
+    expect(onPhoto.uniforms.uDemod).toBe(0)
+    expect(onPhoto.uniforms.uAperture).toEqual([ap.blades, ap.roundness, ap.rot, ap.catEye])
+    expect(photo.failed).not.toHaveBeenCalled()
+    photo.tracer.dispose()
+
+    // SetView (lens === 0): keeps legacy demodulation while filtering (samples < 400), turns off uDemod once converged (>= 400)
+    const onSet = card(room)
+    const setView = start(onSet, (v) => ({ ...v, lens: 0, aperture: undefined }))
+    setView.tracer.target = 64
+    setView.run()
+    expect(setView.tracer.count).toBe(64)
+    expect(onSet.uniforms.uDof).toBe(0)
+    expect(onSet.uniforms.uDemod).toBe(1)
+    expect(onSet.uniforms.uAperture).toEqual([0, 1, 0, 0])
+    setView.tracer.target = 500
+    setView.run(20)
+    expect(setView.tracer.count).toBe(500)
+    expect(onSet.uniforms.uDemod).toBe(0)
+    expect(setView.failed).not.toHaveBeenCalled()
+    setView.tracer.dispose()
   })
 
   it('says so when there is not enough room even for that', () => {
@@ -143,6 +206,80 @@ describe('drawing the photo on different graphics cards', () => {
     run()
     expect(progress).toHaveBeenCalled()
     expect(failed).toHaveBeenCalledOnce()
+    tracer.dispose()
+  })
+})
+
+describe('pinhole pick(u, v) depth queries', () => {
+  it('hits a figure, a closer panel, and the floor, and returns null on sky', () => {
+    const on = card(512)
+    const tracer = new PathTracer(on.canvas)
+    // Before a scene is set
+    expect(tracer.pick(0.5, 0.5)).toBeNull()
+
+    const base = buildRecipe('rembrandt')
+    // Open outdoor-like view with no room walls or backdrop so upper rays reach sky cleanly
+    const open = {
+      ...base,
+      where: 'outdoor' as const,
+      lights: [],
+      panels: [] as PanelItem[],
+      backdrop: { ...base.backdrop, on: false },
+      room: { ...base.room, on: false },
+      subject: { ...base.subject, x: 0, z: 0, yaw: 0, tall: 1.75 },
+      camera: { ...base.camera, x: 0, z: 3, height: 1.4, aimHeight: 1.4, focal: 50, sensor: 36, portrait: false },
+    }
+    const view: View = {
+      pos: [0, 1.4, 3],
+      fwd: [0, 0, -1],
+      right: [1, 0, 0],
+      up: [0, 1, 0],
+      tan: [0.36, 0.24],
+      lens: 0.01,
+      focus: 3,
+    }
+    tracer.setFigures([dummyFigure()])
+    tracer.setScene(assemble(open, null), view, photoScale(open.camera))
+
+    // Center ray hits the dummy figure quad at z = 0 -> axial distance 3.0 m
+    expect(tracer.pick(0.5, 0.5)).toBeCloseTo(3.0, 3)
+
+    // Upper-corner ray misses figure (width 0.5 m at z = 0) and aims upward into open sky -> null
+    expect(tracer.pick(0.1, 0.05)).toBeNull()
+
+    // Lower-corner ray misses figure laterally and aims downward at floor y = 0:
+    // At v = 0.95, ny = (1 - 1.9) * 0.24 = -0.216 -> axial z = 1.4 / 0.216 = 6.4815 m
+    const floorZ = tracer.pick(0.1, 0.95)
+    expect(floorZ).not.toBeNull()
+    expect(floorZ!).toBeCloseTo(1.4 / ((1.9 - 1) * 0.24), 3)
+
+    // Place a rectangular panel directly in front of the figure at z = 1.5 (1.5 m from camera)
+    const withPanel = {
+      ...open,
+      panels: [
+        {
+          id: 'p1', kind: 'flag', name: 'Flag', surface: 'black' as const,
+          round: false, w: 0.8, h: 0.8, x: 0, z: 1.5, height: 1.4, yaw: 0, pitch: 0, on: true,
+        },
+      ],
+    }
+    tracer.setScene(assemble(withPanel, null), view, photoScale(withPanel.camera))
+    expect(tracer.pick(0.5, 0.5)).toBeCloseTo(1.5, 4)
+
+    // A prop quad placed even closer at z = 2.0 (1.0 m from camera)
+    tracer.setProps({
+      pos: new Float32Array([-0.4, 1.0, 2.0, 0.4, 1.0, 2.0, 0.4, 1.8, 2.0, -0.4, 1.0, 2.0, 0.4, 1.8, 2.0, -0.4, 1.8, 2.0]),
+      nrm: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      idx: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      mat: new Uint8Array([10, 10]),
+    })
+    expect(tracer.pick(0.5, 0.5)).toBeCloseTo(1.0, 4)
+
+    // Clearing props falls back to the panel at z = 1.5
+    tracer.setProps({ pos: new Float32Array(0), nrm: new Float32Array(0), idx: new Uint32Array(0), mat: new Uint8Array(0) })
+    expect(tracer.pick(0.5, 0.5)).toBeCloseTo(1.5, 4)
+    expect(tracer.pick(Number.NaN, 0.5)).toBeNull()
+
     tracer.dispose()
   })
 })

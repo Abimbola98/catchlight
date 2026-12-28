@@ -1,9 +1,12 @@
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { luminance } from '../engine/color.ts'
+import { depthOfField, focusDistanceOf, minFocus } from '../engine/optics.ts'
 import { formatAperture, formatIso, formatShutter, formatStops } from '../engine/photometry.ts'
 import type { Look } from '../render/pathtracer.ts'
 import { photoView } from '../render/assemble.ts'
+import { useApp } from '../state.ts'
 import { Segmented } from '../ui/bits.tsx'
+import { formatLength } from '../ui/format.ts'
 import type { Now } from './reading.ts'
 import { useTracer } from './tracer.ts'
 
@@ -16,6 +19,12 @@ const LOOKS: { id: Look; name: string; title: string }[] = [
   { id: 'stops', name: 'Stops', title: 'Exposure of every part of the picture, against middle grey' },
 ]
 
+type Tool = 'meter' | 'focus'
+const TOOLS: { id: Tool; name: string; title: string }[] = [
+  { id: 'meter', name: 'Meter', title: 'Tap the photo to spot-meter it (Alt-click to focus)' },
+  { id: 'focus', name: 'Focus', title: 'Tap anywhere in the photo to focus there' },
+]
+
 /** Colours of the exposure view; the same steps as in the shader. */
 const ZONES: [name: string, color: string][] = [
   ['−5', '#33205e'], ['−3', '#214db0'], ['−2', '#1f80a0'], ['−1', '#388f66'], ['0', '#858585'], ['+1', '#db9e99'], ['+1½', '#e6cc52'], ['+2', '#ed8529'], ['clip', '#e02924'],
@@ -23,12 +32,17 @@ const ZONES: [name: string, color: string][] = [
 
 export function PhotoView({ now }: { now: Now }) {
   const { camera, subject, second } = now.scene
+  const edit = useApp((s) => s.edit)
+  const units = useApp((s) => s.units)
   const canvas = useRef<HTMLCanvasElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLElement>(null)
   const [look, setLook] = useState<Look>('photo')
+  const [tool, setTool] = useState<Tool>('meter')
   const [spot, setSpot] = useState<{ u: number; v: number } | null>(null)
   const [read, setRead] = useState<number | null>(null)
+  const [focusMark, setFocusMark] = useState<{ u: number; v: number; label: string } | null>(null)
+  const fadeRef = useRef(0)
   const view = useMemo(() => photoView(now.scene), [camera, subject, second]) // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(0)
   const spotNow = useRef(spot)
@@ -57,17 +71,41 @@ export function PhotoView({ now }: { now: Now }) {
   useEffect(() => {
     photo.take = (l) => api.current.tracer.current?.snapshot(l) ?? Promise.resolve(null)
     photo.settled = () => api.current.tracer.current?.settled ?? false
-    return () => { photo.take = null }
+    return () => {
+      photo.take = null
+      window.clearTimeout(fadeRef.current)
+    }
   }, [])
   photo.look = look
 
   const point = (e: PointerEvent) => {
-    if (e.type === 'pointermove' && !(e.buttons & 1)) return
     const r = frame.current!.getBoundingClientRect()
     const u = (e.clientX - r.left) / r.width
     const v = (e.clientY - r.top) / r.height
     if (u < 0 || v < 0 || u > 1 || v > 1) return
+    if (tool === 'focus' || (e.type === 'pointerdown' && e.altKey)) {
+      if (e.type !== 'pointerdown') return
+      const hit = api.current?.tracer.current?.pick(u, v) ?? null
+      const dof = depthOfField(camera, focusDistanceOf(now.scene))
+      const dist = hit !== null && Number.isFinite(hit) && hit > 0
+        ? Math.max(minFocus(camera.focal), Math.round(hit * 100) / 100)
+        : Math.min(50, Math.max(10, Math.ceil(dof.hyperfocal)))
+      edit((s) => ({ ...s, camera: { ...s.camera, focus: 'manual', focusDistance: dist } }), 'camera:focus')
+      setFocusMark({ u, v, label: hit !== null ? formatLength(dist, units) : 'Infinity' })
+      window.clearTimeout(fadeRef.current)
+      fadeRef.current = window.setTimeout(() => setFocusMark(null), 2500)
+      return
+    }
+    if (e.type === 'pointermove' && !(e.buttons & 1)) return
     setSpot({ u, v })
+  }
+
+  const resetFocus = () => {
+    setFocusMark(null)
+    edit((s) => {
+      const { focus: _, focusDistance: __, ...cam } = s.camera
+      return { ...s, camera: cam }
+    })
   }
 
   const save = async () => {
@@ -94,6 +132,12 @@ export function PhotoView({ now }: { now: Now }) {
               {read !== null && <span className={spot.u > 0.6 ? 'left' : ''}>{Math.abs(read) < 0.05 ? 'middle grey' : `${formatStops(read)} from grey`}</span>}
             </div>
           )}
+          {focusMark && state.phase === 'ready' && (
+            <div className="focus-mark" style={{ left: `${focusMark.u * 100}%`, top: `${focusMark.v * 100}%` }}>
+              <i />
+              <span className={focusMark.u > 0.6 ? 'left' : ''}>{focusMark.label}</span>
+            </div>
+          )}
           <i className="photo-progress" ref={bar} />
         </div>
       </div>
@@ -104,7 +148,9 @@ export function PhotoView({ now }: { now: Now }) {
       )}
       <div className="photo-bar">
         <Segmented label="Look" value={look} options={LOOKS} onChange={setLook} />
+        <Segmented label="Tap photo to" value={tool} options={TOOLS} onChange={setTool} />
         <span className="photo-data">{formatAperture(camera.aperture)}, {formatShutter(camera.shutter)}, ISO {formatIso(camera.iso)}</span>
+        {camera.focus === 'manual' && <button type="button" className="btn small" title="Return focus to the face" onClick={resetFocus}>Follow face</button>}
         {spot && <button type="button" className="btn small" onClick={() => setSpot(null)}>Clear spot</button>}
         <button type="button" className="icon" title="Save the picture" aria-label="Save the picture" onClick={save}><svg viewBox="0 0 20 20" width="18" height="18"><path d="M10 3v9.5M6 9l4 4 4-4M3.5 16.5h13" /></svg></button>
       </div>

@@ -4,10 +4,11 @@ import { type Daylight, type SkyModel } from '../engine/atmosphere.ts'
 import { type RGB, hexToLinear, xyToRgb } from '../engine/color.ts'
 import { type Emitter, buildEmitter } from '../engine/emitter.ts'
 import { type Shape, lightSpec, modifierFor, solidAngle } from '../engine/gear.ts'
+import { type ApertureProfile, apertureProfile, entrancePupilRadius, focusDistanceOf } from '../engine/optics.ts'
 import { exposureScale } from '../engine/photometry.ts'
-import { type CameraRig, type LightItem, type PanelSurface, type SetScene, cameraFrame, facePoint, frameTangents, isUp, middle, people } from '../engine/scene.ts'
+import { type CameraRig, type LightItem, type PanelSurface, type SetScene, cameraFrame, frameTangents, isUp, middle, people } from '../engine/scene.ts'
 import { onStand, viewOf, wayOut } from '../engine/space.ts'
-import { type Vec3, basis, direction, dot, sub } from '../engine/vec.ts'
+import { type Vec3, basis, direction } from '../engine/vec.ts'
 import { MeshBuilder, addCamera, addLight, addPanelStand } from './gearMesh.ts'
 import type { Soup } from './bvh.ts'
 import { COLORS, M, MAX_LIGHTS, MAX_PANELS, SECOND } from './shaders.ts'
@@ -24,6 +25,8 @@ export interface OutdoorLight {
   ground: string
 }
 
+export type { ApertureProfile }
+
 export interface View {
   pos: Vec3
   fwd: Vec3
@@ -33,6 +36,7 @@ export interface View {
   /** metres; 0 keeps everything sharp */
   lens: number
   focus: number
+  aperture?: ApertureProfile
 }
 
 export interface RenderScene {
@@ -171,11 +175,11 @@ export function buildProps(s: SetScene, r: RenderScene, withCamera: boolean): So
   return b.soup()
 }
 
-/** What the lens sees, focused on the face, or on the nearer of two. */
+/** What the lens sees, focused according to the camera rig. */
 export function photoView(s: SetScene): View {
   const f = cameraFrame(s.camera, middle(s))
-  const focus = Math.max(0.2, Math.min(...people(s).map((p) => dot(sub(facePoint(p), f.pos), f.fwd))))
-  return { ...f, tan: frameTangents(s.camera), lens: s.camera.focal / 1000 / (2 * s.camera.aperture), focus }
+  const focus = focusDistanceOf(s)
+  return { ...f, tan: frameTangents(s.camera), lens: entrancePupilRadius(s.camera, focus), focus, aperture: apertureProfile(s.camera) }
 }
 
 export const photoScale = (c: CameraRig) => Math.PI * exposureScale(c)

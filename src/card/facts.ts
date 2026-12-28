@@ -2,6 +2,7 @@
 
 import { GELS, lightSpec, modifierFor } from '../engine/gear.ts'
 import { type FaceReading, faces, leads, metered } from '../engine/meter.ts'
+import { depthOfField, focusDistanceOf } from '../engine/optics.ts'
 import { NAMES, WHO, aimPoint, boardAim, isUp, middle, people, standpoint } from '../engine/scene.ts'
 import { type OutdoorPlan, type Outdoors, SHADE_AT, planMoment, sunKind } from '../engine/outdoors.ts'
 import { formatAperture, formatIso, formatPower, formatShutter } from '../engine/photometry.ts'
@@ -10,7 +11,7 @@ import { DEG, len, sub, wrap180, yawOf } from '../engine/vec.ts'
 import { type DayLine, SKY_NAMES, spells, sunSide } from '../location/spot.ts'
 import type { Units } from '../state.ts'
 import { type Now, evenness, patternOf, readLight, tagColor } from '../studio/reading.ts'
-import { aside, formatLength, overUnder } from '../ui/format.ts'
+import { aside, formatLength, formatSharpCompact, overUnder } from '../ui/format.ts'
 
 export type Cell = [label: string, value: string]
 
@@ -104,10 +105,15 @@ export function cardText(now: Now, plan: OutdoorPlan, day: DayLine, mapped: bool
     })
   }
 
+  const dof = depthOfField(c, focusDistanceOf(scene))
   const camera: Cell[] = [
     ['Lens', `${Math.round(c.focal)} mm`], ['Aperture', formatAperture(c.aperture)], ['Shutter', formatShutter(c.shutter)], ['ISO', formatIso(c.iso)], ['White balance', `${Math.round(c.wb)} K`],
     ['Distance', formatLength(Math.hypot(c.x - mid.x, c.z - mid.z), units)], ['Height', formatLength(c.height, units)],
   ]
+  if (c.focus === 'manual') camera.push(['Focus', formatLength(dof.focus, units)])
+  else if (c.focus === 'second' && second) camera.push(['Focus', NAMES.second])
+  else if (c.focus === 'both' && second) camera.push(['Focus', 'Between'])
+  camera.push(['Sharp', formatSharpCompact(dof.near, dof.far, units)])
   const cast = people(scene)
   const each: CardItem[] = !second ? [] : cast.map((s, i) => {
     const f = faces(reading)[i]

@@ -1,6 +1,7 @@
 import { type PointerEvent as RPointerEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { faces, metered, panelCard } from '../engine/meter.ts'
+import { depthOfField, focusDistanceOf } from '../engine/optics.ts'
 import { formatAperture } from '../engine/photometry.ts'
 import { NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standsAlone } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp, direction } from '../engine/vec.ts'
@@ -135,11 +136,48 @@ export function SideView() {
   const cs = slice(camera.x, camera.z)
   const [, tanY] = frameTangents(camera)
   const pitch = Math.asin(clamp(cam.fwd[1], -1, 1))
+  const dof = depthOfField(camera, focusDistanceOf(scene))
+  const run = Math.max(lensAway + (studio && backdrop.on ? backdrop.distance : 1.2), dof.focus * Math.cos(pitch) + 0.5)
+  const uMin = lensAway - run
   const ray = (s: number): P2 => {
     const a = pitch + s * Math.atan(tanY)
-    const run = lensAway + (studio && backdrop.on ? backdrop.distance : 1.2)
-    return [U(lensAway - run), Y(camera.height + Math.tan(a) * run)]
+    return [U(uMin), Y(camera.height + Math.tan(a) * run)]
   }
+  const sidePt = (d: number, s: number): P2 => [
+    lensAway - d * Math.cos(pitch) + s * d * tanY * Math.sin(pitch),
+    camera.height + d * Math.sin(pitch) + s * d * tanY * Math.cos(pitch),
+  ]
+  const clipHalf = (poly: P2[], keep: (p: P2) => number): P2[] =>
+    poly.flatMap((a, i) => {
+      const b = poly[(i + 1) % poly.length]
+      const [ka, kb] = [keep(a), keep(b)]
+      const hit: P2[] = (ka >= 0) !== (kb >= 0) ? [[a[0] + ((b[0] - a[0]) * ka) / (ka - kb), a[1] + ((b[1] - a[1]) * ka) / (ka - kb)]] : []
+      return ka >= 0 ? [a, ...hit] : hit
+    })
+  const clipSeg = (a: P2, b: P2): [P2, P2] | null => {
+    let p0 = a
+    let p1 = b
+    for (const keep of [(p: P2) => p[1], (p: P2) => p[0] - uMin]) {
+      const [k0, k1] = [keep(p0), keep(p1)]
+      if (k0 < 0 && k1 < 0) return null
+      if (k0 < 0 || k1 < 0) {
+        const cut: P2 = [p0[0] + ((p1[0] - p0[0]) * k0) / (k0 - k1), p0[1] + ((p1[1] - p0[1]) * k0) / (k0 - k1)]
+        if (k0 < 0) p0 = cut
+        else p1 = cut
+      }
+    }
+    return [p0, p1]
+  }
+  const dCap = (run / Math.max(0.2, Math.cos(pitch))) * 1.5
+  const dNear = clamp(dof.near, 0.05, dCap)
+  const dFar = Number.isFinite(dof.far) ? Math.min(dof.far, dCap) : dCap
+  const dofPoly = dFar > dNear + 1e-4
+    ? clipHalf(clipHalf([sidePt(dNear, -1), sidePt(dFar, -1), sidePt(dFar, 1), sidePt(dNear, 1)], (p) => p[1]), (p) => p[0] - uMin)
+    : []
+  const dofNearSeg = dNear > 0.05 && dNear < dCap ? clipSeg(sidePt(dNear, -1), sidePt(dNear, 1)) : null
+  const dofFarSeg = Number.isFinite(dof.far) && dof.far > 0.05 && dof.far < dCap ? clipSeg(sidePt(dof.far, -1), sidePt(dof.far, 1)) : null
+  const dofFocusSeg = clipSeg(sidePt(dof.focus, -1), sidePt(dof.focus, 1))
+  const toSvg = (pts: P2[]): P2[] => pts.map(([u, y]) => [U(u), Y(y)])
   const ceiling = studio && room.on ? room.h : null
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
   const topM = Math.floor((h - 26) / v.k * 2) / 2
@@ -161,6 +199,12 @@ export function SideView() {
           <path d={`M${U(-backdrop.distance)} ${Y(2.75)}V${Y(0.5)}Q${U(-backdrop.distance)} ${Y(0)} ${U(-backdrop.distance + 0.5)} ${Y(0)}H${U(1.3)}`} className="paper" style={{ stroke: backdrop.color }} />
         )}
         <path d={path([[U(lensAway), Y(camera.height)], ray(1), ray(-1)])} className="cone" />
+        <g className={`dof${is('camera') ? ' on' : ''}`}>
+          {dofPoly.length > 2 && <path d={path(toSvg(dofPoly))} className="dof-band" />}
+          {dofNearSeg && <path d={path(toSvg(dofNearSeg), false)} className="dof-edge" />}
+          {dofFarSeg && <path d={path(toSvg(dofFarSeg), false)} className="dof-edge" />}
+          {dofFocusSeg && <path d={path(toSvg(dofFocusSeg), false)} className="dof-focus" />}
+        </g>
 
         {cast.map(({ s, who, u }) => (
           <g key={who} className={`item person${is(who) ? ' on' : ''}`} onPointerDown={(e) => { e.stopPropagation(); select({ kind: who }) }}>

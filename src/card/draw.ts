@@ -2,11 +2,12 @@
 
 import { modifierFor, lightSpec } from '../engine/gear.ts'
 import { faces, metered, panelCard } from '../engine/meter.ts'
+import { depthOfField, focusDistanceOf } from '../engine/optics.ts'
 import { type OutdoorPlan, planMoment } from '../engine/outdoors.ts'
 import { formatAperture, formatPower } from '../engine/photometry.ts'
-import { type CameraRig, aimPoint, cameraFrame, frameTangents, isUp, middle, people, standpoint } from '../engine/scene.ts'
+import { type CameraRig, aimPoint, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
-import { DEG, RAD, type Vec3 } from '../engine/vec.ts'
+import { DEG, RAD, type Vec3, clamp } from '../engine/vec.ts'
 import { PAPER, type Shape, metreAt, paintPlan, toMercator } from '../location/buildings.ts'
 import { type Throwers, paintShade, paintTrees } from '../location/shade.ts'
 import { clock } from '../location/spot.ts'
@@ -183,11 +184,32 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   // What the lens sees
   const frame = cameraFrame(camera, mid)
   const turn = Math.atan2(frame.fwd[0], frame.fwd[2])
-  const wide = Math.atan(frameTangents(camera)[0])
+  const tanX = frameTangents(camera)[0]
+  const wide = Math.atan(tanX)
   const eye = P(frame.pos)
   const ray = (a: number): P2 => [eye[0] + Math.sin(turn + a) * 4000, eye[1] + Math.cos(turn + a) * 4000]
   shape(g, [eye, ray(-wide), ray(wide)], '#0000000a')
   for (const a of [-wide, wide]) line(g, eye, ray(a), '#0004', 1.5, [8, 7])
+  const cast = people(s)
+  const faceY = cast.reduce((sum, p) => sum + headPoint(p)[1], 0) / cast.length
+  const dof = depthOfField(camera, focusDistanceOf(s))
+  const horiz = Math.hypot(frame.fwd[0], frame.fwd[2]) || 1
+  const floorRun = (d: number) => (d - (faceY - camera.height) * frame.fwd[1]) / horiz
+  const maxRun = Math.max(b.w, b.h) / v.k + 2
+  const rFocus = Math.max(0.05, floorRun(dof.focus))
+  const rNear = clamp(floorRun(dof.near), 0.05, maxRun)
+  const rFarRaw = Number.isFinite(dof.far) ? floorRun(dof.far) : Infinity
+  const rFar = clamp(rFarRaw, rNear, maxRun)
+  const uFwd: P2 = [Math.sin(turn), Math.cos(turn)]
+  const uRight: P2 = [Math.cos(turn), -Math.sin(turn)]
+  const slicePt = (r: number, side: number): P2 => [
+    X(camera.x + uFwd[0] * r + uRight[0] * side * r * tanX),
+    Y(camera.z + uFwd[1] * r + uRight[1] * side * r * tanX),
+  ]
+  if (rFar > rNear + 1e-4) shape(g, [slicePt(rNear, -1), slicePt(rFar, -1), slicePt(rFar, 1), slicePt(rNear, 1)], '#ff4a321a')
+  if (rNear > 0.05 && rNear < maxRun) line(g, slicePt(rNear, -1), slicePt(rNear, 1), '#d9382266', 1.5, [5, 5])
+  if (Number.isFinite(rFarRaw) && rFarRaw > 0.05 && rFarRaw < maxRun) line(g, slicePt(rFarRaw, -1), slicePt(rFarRaw, 1), '#d9382266', 1.5, [5, 5])
+  line(g, slicePt(rFocus, -1), slicePt(rFocus, 1), '#d93822', 2.2)
 
   let sun: P2 | null = null
   if (outdoors && outdoors.altitude > 0 && !outdoors.shaded && outdoors.light.sunLux > 500) {
@@ -377,7 +399,7 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))
   y += photo.h + 30
 
-  row(g, t.camera, M, y, IN, 42)
+  row(g, t.camera, M, y, IN, t.camera.length > 9 ? 34 : t.camera.length > 8 ? 36 : 42)
   y += 96
 
   const names = 500

@@ -4,9 +4,10 @@
  * sharpens on its own once they stop.
  */
 
+import { type Vec3, cross, dot, norm, sub } from '../engine/vec.ts'
 import { MAX_LIGHTS, MAX_PANELS, MAX_PEOPLE, DISPLAY, FILTER, TRACE, VERT } from './shaders.ts'
 import { type RenderScene, SHAPE_ID, type View } from './assemble.ts'
-import { type Soup, TEX_WIDTH, buildBvh, packForGpu, rowsNeeded } from './bvh.ts'
+import { type Bvh, type Soup, TEX_WIDTH, buildBvh, packForGpu, rayHit, rowsNeeded } from './bvh.ts'
 import type { PosedFigure } from './figure.ts'
 
 export type Look = 'photo' | 'stops' | 'mono'
@@ -81,6 +82,7 @@ export class PathTracer {
   private used = { nodes: 0, tris: 0 }
   private placed: Placed[] = []
   private propRoot = -1
+  private propBvh: Bvh | null = null
   private figures: PosedFigure[] = []
   private props: Soup | null = null
   private scene: RenderScene | null = null
@@ -307,10 +309,13 @@ export class PathTracer {
     const s = this.props
     if (!s || !s.mat.length) {
       this.propRoot = -1
+      this.propBvh = null
       this.uniformsStale = true
       return
     }
-    const p = packForGpu(s, buildBvh(s.pos, s.idx), this.used.nodes, this.used.tris)
+    const bvh = buildBvh(s.pos, s.idx)
+    this.propBvh = bvh
+    const p = packForGpu(s, bvh, this.used.nodes, this.used.tris)
     const nodes = this.used.nodes + p.nodeRows
     const tris = this.used.tris + p.triRows
     if (nodes > this.cap.nodes || tris > this.cap.tris) {
@@ -402,6 +407,8 @@ export class PathTracer {
     gl.uniform2fv(p.at('uCamTan'), v.tan)
     gl.uniform1f(p.at('uLens'), v.lens)
     gl.uniform1f(p.at('uFocus'), v.focus)
+    const ap = v.aperture
+    gl.uniform4f(p.at('uAperture'), ap?.blades ?? 0, ap?.roundness ?? 1, ap?.rot ?? 0, ap?.catEye ?? 0)
     gl.uniform1f(p.at('uClamp'), this.scale)
     gl.uniform1f(p.at('uWork'), this.work / this.scale)
 
@@ -617,6 +624,7 @@ export class PathTracer {
     const now = this.ping[this.cur]
     let src = now.tex[0]
     const passes = n < 4 ? 5 : n < 32 ? 4 : n < 128 ? 3 : n < 400 ? 2 : 0
+    const dof = (this.view?.lens ?? 0) > 0
     gl.bindVertexArray(this.vao)
     if (passes) {
       gl.useProgram(filter.prog)
@@ -624,6 +632,7 @@ export class PathTracer {
       this.bind(filter, 'uGeom', 1, now.tex[1])
       this.bind(filter, 'uAlb', 2, now.tex[2])
       gl.uniform1f(filter.at('uCount'), n)
+      gl.uniform1f(filter.at('uDof'), dof ? 1 : 0)
       for (let i = 0; i < passes; i++) {
         const to = this.blur[i % 2]
         gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
@@ -640,7 +649,7 @@ export class PathTracer {
     this.bind(display, 'uSrc', 0, src)
     this.bind(display, 'uAlb', 1, now.tex[2])
     gl.uniform1f(display.at('uScale'), this.scale)
-    gl.uniform1f(display.at('uDemod'), passes ? 1 : 0)
+    gl.uniform1f(display.at('uDemod'), passes && !dof ? 1 : 0)
     gl.uniform1i(display.at('uView'), LOOKS.indexOf(this.look))
     gl.uniform2f(display.at('uOut'), this.canvas.width, this.canvas.height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -663,6 +672,159 @@ export class PathTracer {
     const sum: [number, number, number] = [0, 0, 0]
     for (let i = 0; i < n * n; i++) for (let a = 0; a < 3; a++) sum[a] += buf[i * 4 + a]
     return sum.map((s) => (s / (n * n)) * this.scale) as [number, number, number]
+  }
+
+  /** Axial focus distance (metres) along the lens axis to the nearest visible surface at `(u, v)` from top-left, or null on sky. */
+  pick(u: number, v: number): number | null {
+    const r = this.scene
+    const vw = this.view
+    if (!r || !vw || !Number.isFinite(u) || !Number.isFinite(v)) return null
+    const nx = (u * 2 - 1) * vw.tan[0]
+    const ny = (1 - v * 2) * vw.tan[1]
+    const o = vw.pos
+    const d = norm([
+      vw.fwd[0] + vw.right[0] * nx + vw.up[0] * ny,
+      vw.fwd[1] + vw.right[1] * nx + vw.up[1] * ny,
+      vw.fwd[2] + vw.right[2] * nx + vw.up[2] * ny,
+    ])
+    let best = 1e6
+    let hit = false
+
+    if (d[1] < -1e-6) {
+      const t = -o[1] / d[1]
+      if (t > 1e-4 && t < best) { best = t; hit = true }
+    }
+    const rm = r.room
+    if (rm[3] > 0) {
+      const lo: Vec3 = [-rm[0], 0, rm[1]]
+      const hi: Vec3 = [rm[0], rm[3], rm[2]]
+      const inside = o[0] > lo[0] - 0.001 && o[1] > lo[1] - 0.001 && o[2] > lo[2] - 0.001 &&
+                     o[0] < hi[0] + 0.001 && o[1] < hi[1] + 0.001 && o[2] < hi[2] + 0.001
+      if (inside) {
+        for (let a = 0; a < 3; a++) {
+          if (Math.abs(d[a]) < 1e-7 || (a === 1 && d[1] < 0)) continue
+          const s = ((d[a] > 0 ? hi[a] : lo[a]) - o[a]) / d[a]
+          if (s > 1e-4 && s < best) { best = s; hit = true }
+        }
+      }
+    }
+    const bk = r.back
+    if (bk[3] > 0) {
+      const rad = 0.55
+      if (Math.abs(d[2]) > 1e-6) {
+        const s = (bk[1] - o[2]) / d[2]
+        const px = o[0] + d[0] * s
+        const py = o[1] + d[1] * s
+        if (s > 1e-4 && s < best && Math.abs(px - bk[0]) < bk[2] && py >= rad && py < bk[3]) { best = s; hit = true }
+      }
+      if (Math.abs(d[1]) > 1e-6) {
+        const s = (0.004 - o[1]) / d[1]
+        const px = o[0] + d[0] * s
+        const pz = o[2] + d[2] * s
+        if (s > 1e-4 && s < best && Math.abs(px - bk[0]) < bk[2] && pz >= bk[1] + rad && pz < bk[1] + r.backRun) { best = s; hit = true }
+      }
+      const ocy = o[1] - rad
+      const ocz = o[2] - bk[1] - rad
+      const a = d[1] * d[1] + d[2] * d[2]
+      const b = ocy * d[1] + ocz * d[2]
+      const c = ocy * ocy + ocz * ocz - rad * rad
+      const q = b * b - a * c
+      if (q > 0 && a > 1e-9) {
+        const sq = Math.sqrt(q)
+        for (const sign of [-1, 1]) {
+          const s = (-b + sign * sq) / a
+          const px = o[0] + d[0] * s
+          const py = o[1] + d[1] * s
+          const pz = o[2] + d[2] * s
+          if (s > 1e-4 && s < best && Math.abs(px - bk[0]) < bk[2] && py < rad && pz < bk[1] + rad) { best = s; hit = true }
+        }
+      }
+    }
+    for (const p of r.panels) {
+      const n = cross(p.right, p.up)
+      const dn = dot(d, n)
+      if (Math.abs(dn) < 1e-6) continue
+      const s = dot(sub(p.pos, o), n) / dn
+      if (s <= 1e-4 || s >= best) continue
+      const hp: Vec3 = [o[0] + d[0] * s - p.pos[0], o[1] + d[1] * s - p.pos[1], o[2] + d[2] * s - p.pos[2]]
+      const qx = dot(hp, p.right) / p.hw
+      const qy = dot(hp, p.up) / p.hh
+      if (p.round ? qx * qx + qy * qy <= 1 : Math.max(Math.abs(qx), Math.abs(qy)) <= 1) { best = s; hit = true }
+    }
+    for (const e of r.emitters) {
+      const shape = SHAPE_ID[e.shape]
+      if (shape === 4) {
+        const oc = sub(o, e.pos)
+        const b = dot(oc, d)
+        const q = b * b - dot(oc, oc) + e.hw * e.hw
+        if (q >= 0) {
+          const s = -b - Math.sqrt(q)
+          if (s > 1e-4 && s < best) { best = s; hit = true }
+        }
+      } else {
+        const dn = dot(d, e.fwd)
+        if (Math.abs(dn) < 1e-6) continue
+        const s = dot(sub(e.pos, o), e.fwd) / dn
+        if (s <= 1e-4 || s >= best) continue
+        const hp: Vec3 = [o[0] + d[0] * s - e.pos[0], o[1] + d[1] * s - e.pos[1], o[2] + d[2] * s - e.pos[2]]
+        const qx = dot(hp, e.right) / e.hw
+        const qy = dot(hp, e.up) / e.hh
+        const ax = Math.abs(qx)
+        const ay = Math.abs(qy)
+        const inside = shape === 0 ? Math.max(ax, ay) <= 1 : shape === 2 ? Math.max(ax, ay, (ax + ay) * 0.70710678) <= 1 : qx * qx + qy * qy <= 1
+        if (inside) { best = s; hit = true }
+      }
+    }
+    const castCount = Math.min(this.figures.length, r.people.length)
+    for (let w = 0; w < castCount; w++) {
+      const fig = this.figures[w]
+      const who = r.people[w]
+      const rad = (who.yaw * Math.PI) / 180
+      const cs = Math.cos(rad)
+      const sn = Math.sin(rad)
+      const invS = 1 / who.scale
+      const ox = o[0] - who.pos[0]
+      const oy = o[1] - who.pos[1]
+      const oz = o[2] - who.pos[2]
+      const lo: Vec3 = [(cs * ox - sn * oz) * invS, oy * invS, (sn * ox + cs * oz) * invS]
+      const ld: Vec3 = [(cs * d[0] - sn * d[2]) * invS, d[1] * invS, (sn * d[0] + cs * d[2]) * invS]
+      let near = 0
+      let far = best
+      for (let a = 0; a < 3; a++) {
+        const inv = 1 / (ld[a] || 1e-12)
+        const p0 = (fig.lo[a] - lo[a]) * inv
+        const p1 = (fig.hi[a] - lo[a]) * inv
+        near = Math.max(near, Math.min(p0, p1))
+        far = Math.min(far, Math.max(p0, p1))
+      }
+      if (near > far) continue
+      const ft = rayHit(fig.bvh, fig.soup.pos, fig.soup.idx, lo, ld, best)
+      if (ft > 0 && ft < best) { best = ft; hit = true }
+      const dd = ld[0] * ld[0] + ld[1] * ld[1] + ld[2] * ld[2]
+      for (let e = 0; e < 2; e++) {
+        const eye = fig.eyes[e]
+        for (let c = 0; c < 2; c++) {
+          const cx = c === 1 ? eye[0] + fig.gaze[0] * 0.0047 : eye[0]
+          const cy = c === 1 ? eye[1] + fig.gaze[1] * 0.0047 : eye[1]
+          const cz = c === 1 ? eye[2] + fig.gaze[2] * 0.0047 : eye[2]
+          const radE = c === 1 ? 0.0079 : fig.eyeR
+          const ocx = lo[0] - cx
+          const ocy = lo[1] - cy
+          const ocz = lo[2] - cz
+          const b = ocx * ld[0] + ocy * ld[1] + ocz * ld[2]
+          const q = b * b - dd * (ocx * ocx + ocy * ocy + ocz * ocz - radE * radE)
+          if (q >= 0) {
+            const k = (-b - Math.sqrt(q)) / dd
+            if (k > 1e-4 && k < best) { best = k; hit = true }
+          }
+        }
+      }
+    }
+    if (this.props && this.propBvh) {
+      const pt = rayHit(this.propBvh, this.props.pos, this.props.idx, o, d, best)
+      if (pt > 0 && pt < best) { best = pt; hit = true }
+    }
+    return hit ? best * dot(d, vw.fwd) : null
   }
 
   /** True once the grain has gone, some way before the last sample. */
@@ -693,6 +855,7 @@ export class PathTracer {
     gl.deleteTexture(this.triTex)
     if (this.programs) for (const p of Object.values(this.programs)) gl.deleteProgram(p.prog)
     this.programs = null
+    this.propBvh = null
     this.ping = []
     this.blur = []
   }
