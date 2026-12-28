@@ -64,6 +64,9 @@ it('goes by names that the app has, to tell one person from two', () => {
   const people = [...written.matchAll(/\[([^[\]]+)\]/g)].map(([, names]) => [...names.matchAll(/'([^']+)'/g)].map(([, name]) => name))
   expect(people).toHaveLength(3)
   // Of several names for one of them, one is enough
+  const ground = [...(/const GROUND = (.*)/.exec(oldSets)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(([, name]) => name)
+  expect(ground).toHaveLength(2)
+  expect(ground.filter((name) => !app.includes(`'${name}'`)), 'Add the app’s new name beside the old one in GROUND, in scripts/check/oldSets.ts').toEqual([])
   expect(people.filter((names) => !names.some((name) => (app + scene).includes(`'${name}'`))), 'Add the app’s new name beside the old one in PEOPLE, in scripts/check/oldSets.ts').toEqual([])
 })
 

@@ -79,7 +79,7 @@ const app = (name: string, change = '') => folder(name, {
         ...scene.panels.map((p) => p.name.split(', ')),
         ['Camera', '', '85 mm'],
         ...(scene.second ? [['Person 1'], ['Person 2']] : [['Subject']]),
-        ['Backdrop and room'],
+        [scene.outdoors ? 'Outdoors' : 'Backdrop and room'],
       ]).map(row).join('')
       document.querySelector('footer').innerHTML = note ? '<div class="ring-top"><span>Aperture</span><output>f/8</output><small>' + note(scene) + '</small></div>' : ''
       document.querySelector('dl').innerHTML = face ? '<div><dt>Face</dt><dd>' + face(scene) + '</dd></div>' : ''
@@ -87,7 +87,7 @@ const app = (name: string, change = '') => folder(name, {
     draw(load(kept?.scene))
     const button = document.querySelector('.setups-btn')
     button.onclick = () => {
-      const open = document.querySelector('.pop-panel')
+      const open = document.querySelector('.pop-panel:not(#leaving)')
       if (open) return open.remove()
       const panel = Object.assign(document.createElement('div'), { className: 'pop-panel' })
       for (const set of [...listed(kept?.saved ?? []), { name: 'Rembrandt', scene: first }]) {
@@ -239,6 +239,12 @@ describe('older sets in two made-up versions', () => {
   it('does not call dials the same where there are none', async () => {
     const none = app('no-dials', 'note = null')
     expect(await said(none, none)).toEqual(['old', 'new'].map((side) => expect.stringMatching(new RegExp(`^not checked: The ${side} version’s gear list couldn’t be read .+: A dial never came`))))
+  })
+  it('still calls a lost V-flat a fault where the app starts outdoors', async () => {
+    expect(await said(good, app('starts-outdoors', `first.outdoors = true; rows = (all) => all.filter(([name]) => name !== 'V-flat')`))).toEqual([`fault: ${One} opens without its V-flat.`])
+  })
+  it('waits for a menu that is slow to close by itself', async () => {
+    expect(await said(good, app('slow-menu', `shut = (panel) => { panel.id = 'leaving'; setTimeout(() => panel.remove(), 500) }`))).toEqual(PASSED)
   })
   it('says when there is nothing to try', async () => {
     expect(await said(good, good, folder('no-sets', {}))).toEqual([expect.stringMatching(/^not checked: /)])

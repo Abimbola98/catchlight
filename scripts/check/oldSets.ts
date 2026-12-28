@@ -156,10 +156,12 @@ const MENU = `
   }
   const press = async (one) => {
     one.click()
-    await M.settle()
-    // It needn't close by itself
+    // It needn't close by itself, but may take a moment to
+    const by = performance.now() + 1000
+    while (document.querySelector('.pop-panel') && performance.now() < by) await M.wait(50)
     if (document.querySelector('.pop-panel')) button.click()
     await M.until('The menu, closing,', () => !document.querySelector('.pop-panel'))
+    await M.settle()
   }`
 
 // With nothing saved there is nothing to press: only whether the menu opens
@@ -253,8 +255,11 @@ function kept(file: string): Kept {
 // Where a job gives one another name, the new one goes beside the old.
 const PEOPLE = [['Subject'], ['Person 1'], ['Person 2']]
 const [, , SECOND] = PEOPLE
+// And what it calls the last row, in a studio and outdoors
+const GROUND = [['Backdrop and room'], ['Outdoors']]
 
 const isPerson = (row: Row) => PEOPLE.flat().includes(row.name[0])
+const isGround = (row: Row) => GROUND.flat().includes(row.name[0])
 // Releases have split a board's name in two in different places
 const plainly = (words: string) => words.replaceAll(',', '').replace(/\s+/g, ' ').trim()
 
@@ -272,7 +277,7 @@ function short(holds: Scene, { rows }: Shown, plain: Shown): string | null {
   const person = holds.second && !others.some((row) => SECOND.includes(row.name[0])) ? ['1 person where the set has 2'] : []
   const missing = [...boards, ...person]
   // What is missing by name may only have another name now. A row that nothing else explains stands in for one.
-  const unexplained = others.filter((row) => !isPerson(row) && !plain.rows.some((other) => other.name[0] === row.name[0])).length
+  const unexplained = others.filter((row) => !isPerson(row) && !isGround(row) && !plain.rows.some((other) => other.name[0] === row.name[0])).length
 
   const said = lights < holds.lights.length ? [`${many(lights, 'light')} where the set has ${holds.lights.length}`] : []
   if (missing.length > unexplained) said.push(...(unexplained ? [`${missing.length - unexplained} fewer of its reflectors, flags and people than it has`] : missing))
