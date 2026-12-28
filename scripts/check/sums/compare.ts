@@ -23,7 +23,7 @@ export const stops = (n: number) => `${Math.abs(n).toFixed(2)} ${Math.abs(n) < 1
 const way = (n: number) => (n < 0 ? 'darker' : 'brighter')
 export const at = (where: string) => (where === 'backdrop' ? 'the backdrop' : where)
 // Running out of time with some of it drawn says that this Mac was busy or the photo is slower, and neither is a fault
-export const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
+const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
 
 /** A finding, and what it is about, so that the same from both browsers is said once. */
 export interface About { key: string; finding: Finding; spot?: { set: string; where: string; off: number } } // off: how far the new photo is from the reading
@@ -183,9 +183,9 @@ export function once<T extends About>(found: { browser: string; all: T[] }[]): {
 /** The photo as the simulated iPad shows it against Chrome's: how bright each square is, out of 255. */
 export function judgeIpad(chrome: number[], ipad: number[]): Finding {
   const says = (verdict: Verdict, words: string): Finding => ({ check: 'ipad', verdict, says: words })
+  // Ahead of all else, and named for what it is: this is how an image too many has shown itself
+  if (ipad.length && ipad.every((n) => n < 1)) return says('fault', 'The photo comes out black in the simulated iPad')
   if (!ipad.length || ipad.length !== chrome.length || ![...chrome, ...ipad].every(real)) return says('not checked', 'Couldn’t compare the simulated iPad’s photo with Chrome’s, as they can’t be measured alike')
-  // Named for what it is: this is how an image too many has shown itself
-  if (ipad.every((n) => n < 1)) return says('fault', 'The photo comes out black in the simulated iPad')
   const worst = Math.ceil(Math.max(...ipad.map((n, i) => Math.abs(n - chrome[i]))))
   if (worst > IPAD) return says('fault', `The simulated iPad draws a different photo from Chrome: where they differ most, by ${worst} out of 255`)
   return says('passed', `The simulated iPad shows the photo as Chrome does, within ${worst} out of 255`)

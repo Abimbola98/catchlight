@@ -52,12 +52,15 @@ export function start(command: string, args: string[], o: SpawnOptions): ChildPr
 }
 
 /** `limit` is in seconds. */
-export function run(command: string, args: string[], o: { cwd: string; limit: number; env?: Record<string, string> }): Promise<Ran> {
+export function run(command: string, args: string[], o: { cwd: string; limit: number; env?: Record<string, string>; heard?: (out: string) => void }): Promise<Ran> {
   return new Promise((done) => {
     let out = '', late = false, drain: NodeJS.Timeout | undefined
     const child = start(command, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'] }) as ChildProcessByStdio<null, Readable, Readable>
     const { pid } = child
-    const add = (words: string) => { out = (out + words).slice(-MOST) }
+    const add = (words: string) => {
+      out = (out + words).slice(-MOST)
+      o.heard?.(out) // as it comes, for what mustn’t wait until the end
+    }
     child.stdout.setEncoding('utf8').on('data', add)
     child.stderr.setEncoding('utf8').on('data', add)
     const timer = setTimeout(() => {

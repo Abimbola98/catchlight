@@ -127,6 +127,7 @@ describe('the simulated iPad against Chrome', () => {
   it('finds a black photo, and calls it black', () => expect(judgeIpad(chrome, [0, 0, 0])).toMatchObject({ verdict: 'fault', says: expect.stringContaining('black') }))
   it.each([[[]], [[118, 40]], [[118, null as never, 200]]])('never passes what it could not compare (%j)', (ipad) =>
     expect(judgeIpad(chrome, ipad).verdict).toBe('not checked'))
+  it('calls a black photo black, whatever Chrome’s is like', () => expect(judgeIpad([], [0, 0])).toMatchObject({ verdict: 'fault', says: expect.stringContaining('black') }))
   it('knows the images an older iPad has no room for', () => {
     expect(roomy('RGBA32F RGBA16F RGBA16F')).toBe(false)
     expect(roomy('RGBA32F RGBA32F RGBA32F')).toBe(true)
