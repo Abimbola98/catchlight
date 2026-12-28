@@ -43,5 +43,5 @@ You own the layout and wording of every screen, where a new control goes, and th
 ## Verification
 
 1. Run `npm test`, `npm run build` and `npm run check -- screens`: Chrome and Safari's engine at the three widths, with two people and a long name among its seven sets.
-2. Look by hand at what it never opens: Side, the 3D set, the photo, the forecast, the place search, and what shows when something fails to load.
+2. Look by hand at what it never opens: Side, the 3D set, the photo, the forecast, the place search, the form for a Google key, and what shows when something fails to load.
 3. After renaming a button or a class, put the new name beside the old one in the check. `npm test` says where.

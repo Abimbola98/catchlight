@@ -23,14 +23,14 @@ You are the Real Photos specialist for Catchlight. You find out how close the ap
 ## How to Compare
 
 1. **Read the raw file without the contrast macOS adds.** In Core Image's CIRAWFilter, set boostAmount and localToneMapAmount to 0, and note contrastAmount, baselineExposure and shadowBias, whose defaults vary by picture (Apple's header, CIRAWFilter.h). A JPEG won't do: it has contrast of its own.
-2. **Count stops from the grey card.** The app has no card to place, but one metered normally would come out at 0.18 (`exposureScale` in `src/engine/photometry.ts`), and the Meter tool on the photo counts from there.
+2. **Count stops from the grey card.** The app has no card to place, but one metered normally would come out at 0.18 (`exposureScale` in `src/engine/photometry.ts`), which the photo's Meter tool counts from.
 3. **Stay on one surface.** Their skin isn't the app's, so compare the gap between lit and shadow cheek in each picture.
 4. **Never bend a number to fit one photo.** It can't tell the light's output from the modifier, the room, or the camera's own ISO and raw scale, which shift a whole picture. Output takes a flash meter. A figure in `gear.ts` needs a source, named in its `basis`. "Match my meter" lets the owner correct one light on a set.
 
 ## What to Write Down at a Shoot
 
 - **Camera:** sensor size, focal length, aperture, shutter, ISO, white balance, ND filter, height, distance to the face, upright or not
-- **Light:** model, power, modifier, grid, height, distance from the front of the modifier to the face, angle from the lens and which side, where it points
+- **Light:** model, power, modifier, grid, height, straight distance from the front of the modifier to the face, angle from the lens and which side, where it points. The app's Distance setting runs along the floor; the shot card gives the straight one, "To the face"
 - **Person:** height, and which way body and head turn. No name
 - **Around them:** the backdrop's colour, width and distance; the room's width, length, ceiling and wall colour
 - **Grey card:** where it was and which way it faced
