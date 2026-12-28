@@ -183,29 +183,56 @@ describe('which page draws the old version', () => {
   })
 })
 
-describe('where the version before didn’t draw a set either', () => {
-  const told = (old: number, fresh: number) => stopped(NAMES, drawn(failedFrom(old)).drawings, drawn(failedFrom(fresh)).drawings).filter(({ key }) => key.endsWith('new version stopped'))
-  const either = { verdict: 'look', says: expect.stringContaining('didn’t draw it either') }
-  const never = { verdict: 'fault', says: expect.stringContaining('never got as far as this set') }
-  const plain = { verdict: 'fault', says: expect.not.stringMatching(/either|never got/) }
-  const late = 'only 30 of 120 passes in 20 s'
+describe('what the new version’s failing to draw is told as, by where the old one stopped', () => {
+  const FAILED = { refused: 'the graphics chip refused it', 'no pass': 'only 0 of 120 passes in 20 s', 'some passes': 'only 30 of 120 passes in 20 s', 'no answer': 'no answer in 35 s' }
+  type Kind = keyof typeof FAILED
+  const KINDS = Object.keys(FAILED) as Kind[]
+  // Across: the drawing the new version failed at, from the warm-up to the second set without its rim light.
+  // D: the old one drew it, or nothing shows whether it can. E: it stopped at an earlier drawing. S: at the same one.
+  const OLD: [string, number | 'whole' | 'unbuilt' | 'nowhere', string][] = [
+    ['stopped nowhere', 'nowhere', 'DDDDD'],
+    ['stopped at the warm-up', 0, 'SSEEE'],
+    ['stopped at the first set', 1, 'DSEEE'],
+    ['stopped at the second set', 2, 'DDSEE'],
+    ['stopped at the third set', 3, 'DDDSE'],
+    ['stopped at the second set without its rim light', 4, 'DDDDS'],
+    ['couldn’t be drawn at all', 'whole', 'SSEEE'],
+    ['had a page that didn’t build', 'unbuilt', 'DDDDD'],
+  ]
+  const SAYS = {
+    never: 'The version before never got as far as this drawing, so it isn’t known whether it was so before.',
+    either: 'The version before didn’t draw it either, so this job didn’t do it.',
+    neither: 'Neither version drew it in time, so this couldn’t be told.',
+    ranOut: 'The version before ran out of time there, so it isn’t known whether it was so before.',
+  }
+  type Told = [verdict: string, added: keyof typeof SAYS | null]
+  const table = (relation: string, old: Kind, fresh: Kind): Told => {
+    if (fresh === 'some passes') return ['not checked', null]
+    if (relation === 'D') return ['fault', null]
+    if (relation === 'E') return ['fault', 'never']
+    if (old === 'refused') return ['look', 'either']
+    return fresh === 'refused' ? ['fault', 'ranOut'] : ['not checked', 'neither']
+  }
+  const read = ({ verdict, says }: { verdict: string; says: string }): Told => [verdict, (Object.keys(SAYS) as (keyof typeof SAYS)[]).find((key) => says.endsWith(SAYS[key])) ?? null]
 
-  it('is not this job’s fault where the old one failed at that very set', () => expect(told(2, 2)).toMatchObject([{ finding: either }]))
-  it('is a fault where the old one stopped at an earlier set, and says it isn’t known', () => expect(told(1, 3)).toMatchObject([{ finding: never }]))
-  it('is a fault where the old version did draw it', () => expect(told(3, 2)).toMatchObject([{ finding: plain }]))
-  it('is a fault where the old one only ran out of time', () => {
-    for (const failed of [late, 'no answer in 35 s']) {
-      const all = stopped(NAMES, drawn(failedFrom(2, failed)).drawings, drawn(failedFrom(2)).drawings).filter(({ key }) => key.endsWith('new version stopped'))
-      expect(all).toMatchObject([{ finding: plain }])
+  it.each(OLD)('when the old version %s', (_, old, across) => {
+    const wrong: string[] = []
+    for (const was of KINDS) {
+      for (let step = 0; step < STEPS; step++) {
+        for (const is of KINDS) {
+          const fresh = drawn(failedFrom(step, FAILED[is]))
+          const found = old === 'whole' || old === 'unbuilt'
+            ? unmatched(NAMES, fresh, { drew: old === 'whole', failed: FAILED[was] }, 'Chrome')
+            : stopped(NAMES, drawn(old === 'nowhere' ? undefined : failedFrom(old, FAILED[was])).drawings, fresh.drawings).filter(({ key }) => key.endsWith('new version stopped')).map(({ finding }) => finding)
+          const got = JSON.stringify(found.map(read)), want = JSON.stringify([table(across[step], was, is)])
+          if (got !== want) wrong.push(`old ${was}, new ${is} at ${step}: ${got}, not ${want}`)
+        }
+      }
     }
+    expect(wrong).toEqual([])
   })
 
-  const gone = (step: number, drew: boolean, failed = 'the graphics chip refused it') => unmatched(NAMES, drawn(failedFrom(step)), { drew, failed }, 'Chrome')
-  it('goes for the first set alone where the old version couldn’t be drawn at all', () => {
-    expect(gone(1, true)).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/^In Chrome, .*didn’t draw it either/) }])
-    expect(gone(3, true)).toMatchObject([never])
-    expect(gone(1, true, late)).toMatchObject([plain])
-    expect(gone(1, false)).toMatchObject([plain])
+  it('has nothing to tell of an old version that couldn’t be drawn where the new one draws', () => {
     expect(unmatched(NAMES, drawn(), { drew: true, failed: 'no' }, 'Chrome')).toEqual([])
   })
 })
