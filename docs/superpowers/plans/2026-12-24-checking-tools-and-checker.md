@@ -642,6 +642,8 @@ it('asks about a download a tenth bigger', () => {
   Under "Traps":
 
 > - The renderer paces itself by screen refreshes. Out of sight that goes wrong: the same version took 24 to 80 ms a pass. Time it only with `npm run check -- time`, which holds its pace, and with nothing else using the graphics chip.
+> - A check has a Chrome of its own, out of sight. If the owner's was closed when it started, Chrome won't open from the Dock and links they click go nowhere until that part of the check is over: macOS hands both to the copy that started first. Nothing is broken, and it passes by itself.
+> - The check of the screens presses buttons by their words and finds things by class name. A job that renames one on purpose changes `scripts/check/screens.ts` too, or that screen no longer opens.
 
 - [ ] **Step 5: Add to `README.md`,** under "Changing it", as step 2, moving the others down:
 
