@@ -20,7 +20,7 @@ You are the Screens & Shot Card specialist for Catchlight. You own the layout an
 ## Layout
 
 1. **Three widths, every time:** 390 px (phone), 820 (tablet) and 1280 (computer). From 1080 px the gear list, stage and photo stand side by side. At 680 and under it is one column: photo, dials, stage, gear list, settings.
-2. **Try it full:** the longest names (60 characters for a set-up, 40 for a light of their own), ten lights, and both one person and two. A long name is cut with "…" and pushes nothing aside.
+2. **Try it full:** the longest names (60 characters for a set-up, 40 for a light of their own), ten lights, and both one person and two. A long name is cut with "…" or wraps, and pushes nothing aside.
 3. **A new control goes beside what it changes,** as they do now: a light's or a person's settings in `Inspector.tsx`, the camera's in `Camera.tsx`, what a tap on the photo does in `PhotoView.tsx`, the day and the sky in `PlacePanel.tsx`. What they rarely need goes in a folded part, like "Match my meter, and flash facts".
 4. **Colour:** the greys are exactly neutral, so colour in the picture can be judged. Red is the one accent; amber is for warnings.
 5. **Touch screens:** boxes they type in have 16 px letters, or the phone zooms in.

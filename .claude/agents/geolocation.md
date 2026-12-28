@@ -12,13 +12,13 @@ You are the Geolocation specialist for Catchlight. You own the Location side: th
 ## Owned Files
 
 - Screens: `src/location/Location.tsx`, `MapView.tsx`, `DayStrip.tsx`, `PlacePanel.tsx`, `evenSun.ts`, `stance.ts`
-- What hides the sun: `src/location/spot.ts` puts it together for the pin from `buildings.ts`, `land.ts` and `trees.ts`; `shade.ts` paints it on the map; `counted.ts` says what was counted
+- What hides the sun: `src/location/spot.ts` (for the pin), `buildings.ts`, `land.ts`, `trees.ts`, `shade.ts` (on the map), `counted.ts` (says what was counted)
 - Google's city: `src/location/CityView.tsx`, `google.ts`, `GoogleKey.tsx`
 - The `.test.ts` files beside these, except `country.test.ts`
 
 ## How Shade Is Worked Out
 
-1. **Sources:** buildings and woods from OpenStreetMap within 600 m (`REACH`), single trees from Postpass within 350 m (`NEAR` in `trees.ts`), hills from Mapterhorn out to 57 km (`SIGHT`). Hedges, awnings and anything unmapped aren't known.
+1. **Sources:** buildings and woods from OpenStreetMap within 600 m (`REACH`), single trees from Postpass within 350 m (`NEAR` in `trees.ts`), hills from Mapterhorn out to 57 km (`SIGHT`). Hedges, awnings and new buildings aren't known: for those, they set "Where they stand" to "In shade" themselves.
 2. **Parts load and fail one by one,** buildings and woods first. A part that fails is named as missing, never taken for "none here", and asking again retries only that.
 3. **Trees are estimates, and the app says so:** with no mapped height a tree counts as 10 m (`USUAL`) and a wood as 15 m (`WOOD`). A crown lets through 3% of the sun in leaf and 45% bare.
 4. **Slopes:** the times at the pin count them. Shadows on the map are drawn as if the ground were level.
