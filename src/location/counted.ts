@@ -12,7 +12,8 @@ const some = (n: number, one: string) => `${n.toLocaleString('en-GB')} ${one}${n
 
 /** A sentence or two for beside the times, and the whole story for the panel. */
 export function counted(s: Spot, lat: number): { line: string; notes: string[] } {
-  const named = [['state', 'buildings'], ['hills', 'hills'], ['trees', 'single trees']] as const
+  // The woods load with the buildings, so both are missing at once
+  const named = [['state', 'buildings'], ['hills', 'hills'], ['state', 'woods'], ['trees', 'single trees']] as const
   const missing = and(named.filter(([k]) => s[k] === 'failed').map(([, name]) => name))
   const coming = and(named.filter(([k]) => s[k] === 'loading').map(([, name]) => name))
   const green = s.woods.length + s.singles.length > 0
@@ -36,7 +37,7 @@ export function counted(s: Spot, lat: number): { line: string; notes: string[] }
     const w = winter(lat)
     const on = (day: number) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(Date.UTC(2027, 0, day))
     if (w && (s.singles.some((t) => t.drops) || (s.woods.length > 0 && sheds({}, lat)))) notes.push(`Trees that drop their leaves count as bare from about ${on(w[0])} to ${on(w[1])}. Bare branches let through nearly half of the sun, and leaves almost none.`)
-  } else if (s.trees === 'ready') notes.push('No trees are on the map here.')
+  } else if (s.state === 'ready' && s.trees === 'ready') notes.push('No trees are on the map here.')
   if (missing) notes.push(`Not counted, because the data did not load: ${missing}.`)
   notes.push('Not known: trees nobody has mapped, hedges, awnings and new buildings. Check on site.')
   return { line, notes }
