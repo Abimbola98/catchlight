@@ -83,9 +83,16 @@ describe('judgeTurns', () => {
     expect(findings).toMatchObject([{ verdict: 'ask', says: expect.stringContaining('takes at least 38 times as long') }])
     expect(ms).toBeUndefined()
   })
-  it('can’t tell how much slower where the old version was unsteady, or no pass was timed', () => {
+  const none = () => turn(NaN, NaN, 'only 0 of 3 passes in 20 s')
+  it('puts a photo that never started to the owner, where the old one drew and the chip was quiet', () =>
+    expect(says([none(), none()]).findings).toMatchObject([{ verdict: 'ask', says: 'In Chrome, the photo hadn’t started after 20 seconds. Before, it took 0.3.' }]))
+  it('doesn’t where the chip couldn’t be watched, the old one didn’t draw, or it was tried once', () => {
+    for (const found of [says([none(), none()], 'unwatched'), says([none(), none()], 'quiet', [none(), none()]), says([none()]), says([none(), turn(NaN, NaN, 'no context')])]) {
+      expect(found.findings).toMatchObject([{ verdict: 'not checked' }])
+    }
+  })
+  it('can’t tell how much slower where the old version was unsteady', () => {
     expect(says([slow(20, 990), slow(21, 960)], 'quiet', [turn(25), turn(60)]).findings[0].verdict).toBe('not checked')
-    expect(says([slow(0, NaN), slow(0, NaN)]).findings[0].verdict).toBe('not checked')
   })
   it('doesn’t call a photo slower that had to share the chip', () => {
     for (const after of [fine, [slow(20, 990), slow(21, 960)], []]) {

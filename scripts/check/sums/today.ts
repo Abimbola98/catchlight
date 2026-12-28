@@ -34,14 +34,19 @@ const unmatched = (what: string, kept: boolean): Finding => ({
     : `${what} was measured, but isn’t among the figures kept with the project. ${KEEP}`,
 })
 
-/** A gap that is over the line is this job's fault only where the job took it further from the kept one. */
-function over(where: string, kept: number, now: number, old: number | undefined): Finding {
+/**
+ * A gap that is over the line is this job's fault where the job took it further from the kept one. It was so before
+ * only where the old version was already over the line on the same side.
+ */
+function over(where: string, kept: number, now: number, old: number | undefined, limit: number): Finding {
   const says = `${where}, the photo is ${off(now)}. The figure kept with the project is ${off(kept).replace(' than the reading', '')}.`
   const is = (verdict: Finding['verdict'], more: string): Finding => ({ check: 'photo', verdict, says: `${says}${more} ${KEEP}` })
   if (!Number.isFinite(old)) return is('not checked', ' It isn’t known whether it was so before this job.')
   // The allowance is for the computer's own rounding
-  if (Math.abs(now - kept) - Math.abs(old! - kept) > FURTHER + 1e-9) return is('fault', '')
-  return is('look', ` ${BEFORE}`)
+  const was = old! - kept, already = Math.abs(was) > limit && Math.sign(was) === Math.sign(now - kept)
+  const moved = already ? Math.abs(now - kept) - Math.abs(was) : Math.abs(now - old!)
+  if (moved > FURTHER + 1e-9) return is('fault', '')
+  return is('look', already ? ` ${BEFORE}` : ` Before this job it was ${Math.abs(was).toFixed(2)} from it, and this job moved it by no more than grain does.`)
 }
 
 function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told, before }: How): Finding[] {
@@ -64,7 +69,7 @@ function gaps(kept: Today['gaps'], now: Today['gaps'], { limit = LIMIT, told, be
           within++
           continue
         }
-        const finding = over(where, was[spot], is[spot], before?.gaps?.[set]?.[spot])
+        const finding = over(where, was[spot], is[spot], before?.gaps?.[set]?.[spot], limit)
         if (finding.verdict === 'fault') faults++
         found.push(finding)
       }
@@ -84,7 +89,9 @@ function sizes(kept: Sizes | undefined, now: Sizes, old: Sizes | undefined): Fin
   if (!weighed(old)) return say('not checked', `${is} It isn’t known whether it was so before this job. ${KEEP}`)
   if (bigger(old, now)) return [] // set against the version before, it is asked already, and one growth is told once
   const grew = (part: keyof Sizes) => tenthMore(kept[part], now[part]) && now[part] - old[part] > GREW
-  return grew('first') || grew('all') ? say('ask', `${is} ${KEEP}`) : say('look', `${is} ${BEFORE} ${KEEP}`)
+  if (grew('first') || grew('all')) return say('ask', `${is} ${KEEP}`)
+  const already = bigger(kept, old) ? BEFORE : 'Before this job it wasn’t, and this job added no more than a build’s file names do.'
+  return say('look', `${is} ${already} ${KEEP}`)
 }
 
 /** Only what this run measured is judged. Times are left out: they depend on the Mac. */

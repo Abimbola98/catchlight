@@ -86,11 +86,11 @@ async function check(before: Version, after: Version, folder: string, files: str
       if ('failed' in old) {
         notes.push(found('not checked', `The version this job started from (${before.commit.slice(0, 7)}) couldn’t be drawn in ${browser}, so there is nothing to compare with: ${old.failed}`))
         // Whether the new one draws is still worth telling
-        notes.push(...unmatched(names, fresh, old.drew, browser))
+        notes.push(...unmatched(names, fresh, old, browser))
         continue
       }
       olds[engine] = old.got
-      notes.push(...drawnWith(old.used, order, browser))
+      notes.push(...drawnWith(old.used, order, browser, old.noOwn))
       results.push({ browser, ...compared(names, engine, old.got, fresh) })
     } catch (e) {
       notes.push(found('not checked', `The photo couldn’t be drawn in ${browser}: ${oneLine(e)}`))

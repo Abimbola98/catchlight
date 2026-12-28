@@ -27,6 +27,11 @@ it('wants every outside address in the README', () => {
   expect(addresses([now('src/a.test.ts', 'https://nowhere.com')], '', '')).toEqual([])
 })
 
+it('asks for something to be seen to about a link that the README names and the site doesn’t allow', () => {
+  const [found] = addresses([now('src/a.ts', 'https://only.readme/x')], '', 'only.readme')
+  expect(found).toMatchObject({ verdict: 'look', says: expect.stringContaining('See that it’s only a link: the site blocks loading from it.') })
+})
+
 // The README’s table names each service rather than its address
 it('only asks to see an address that the site allows and the README doesn’t spell out', () => {
   expect(addresses([now('src/a.ts', 'https://only.allowed/x')], 'connect-src https://only.allowed;', '').map((f) => f.verdict)).toEqual(['look'])

@@ -67,6 +67,7 @@ export type Chip = 'quiet' | 'shared' | 'unwatched' // shared: something else wa
 
 const WHICH = ['the version this job started from', 'the new version']
 const UNFINISHED = /^only ([1-9]\d*) of (\d+) passes in (\d+) s/
+const UNSTARTED = /^only 0 of \d+ passes in (\d+) s/
 const came = (turns: Turn[]) => turns.filter((turn) => !turn.failed)
 // A cold start counts even where the drawing timed after it didn't come out
 const times = (turns: Turn[]): Turns => ({ ms: came(turns).map((turn) => turn.ms), ready: turns.map((turn) => turn.ready) })
@@ -81,6 +82,14 @@ function tooSlow(old: Turn[], now: Turn[]) {
   return tenthMore(1, by) ? { by: by < 10 ? Math.floor(by * 10) / 10 : Math.floor(by), passes, seconds } : null
 }
 
+/** Where the new version drew no pass at all, try after try, and the old one drew. */
+function neverStarted(old: Turn[], now: Turn[]) {
+  const [before] = measured(times(old).ready)
+  if (now.length < STARTS || !now.every((turn) => UNSTARTED.test(turn.failed))) return null
+  const [, seconds] = now[0].failed.match(UNSTARTED)!
+  return `the photo hadn’t started after ${seconds} seconds.${before === undefined ? '' : ` Before, it took ${(before / 1000).toFixed(1)}.`}`
+}
+
 /** What one browser's turns come to, and the new version's time for a pass, where that can be kept. */
 export function judgeTurns(engine: Engine, [before, after]: Turn[][], chip: Chip): { findings: Finding[]; ms?: number } {
   if (chip === 'shared') return { findings: [judgeTime(engine, { ms: [], ready: [] }, { ms: [], ready: [] }, true)] }
@@ -89,6 +98,8 @@ export function judgeTurns(engine: Engine, [before, after]: Turn[][], chip: Chip
   const never = (v: number, turns: Turn[]) => say('not checked', `the photo couldn’t be timed, as ${WHICH[v]} didn’t draw it: ${inWords(turns[0]?.failed ?? 'no drawing was made')}`)
   if (!came(before).length) return { findings: [never(0, before)] }
   if (!came(after).length) {
+    const unstarted = chip === 'quiet' ? neverStarted(before, after) : null
+    if (unstarted) return { findings: [say('ask', unstarted)] }
     const slow = tooSlow(before, after)
     if (!slow) return { findings: [never(1, after)] }
     return { findings: [say('ask', `the photo takes at least ${slow.by} times as long to draw as before: the new version didn’t finish ${slow.passes} passes in the ${slow.seconds} s the check waits. ${ONE_PASS}`)] }

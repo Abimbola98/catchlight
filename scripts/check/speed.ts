@@ -7,7 +7,7 @@ import { setTimeout as rest } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
 import { missing, visit, type Answer, type Engine } from './browsers.ts'
 import { older } from './older.ts'
-import { pagesToTry } from './sums/photo.ts'
+import { drawnWith, pagesToTry } from './sums/photo.ts'
 import type { Finding } from './sums/report.ts'
 import { BROWSER, type Chip, type Sizes, type Turn, beforeOpen, busiest, judgeTurns } from './sums/speed.ts'
 import { alone } from './turn.ts'
@@ -66,7 +66,6 @@ async function turns(engine: Engine, pages: string[], count: number, got: Turn[]
   }
 }
 
-/** `busy`: the chip was never quiet, so the answer is known: nothing is drawn, and the next browser needn't wait to hear the same. */
 /** One short drawing, to find which page draws the old version. */
 async function probe(engine: Engine, page: string, again: boolean): Promise<{ failed: string }> {
   const [answer] = await visit(engine, [{ folder: page, steps: [step({ passes: 3 })] }], { drawing: true, limit: SECONDS })
@@ -75,6 +74,7 @@ async function probe(engine: Engine, page: string, again: boolean): Promise<{ fa
   return failed && again ? probe(engine, page, false) : { failed }
 }
 
+/** `busy`: the chip was never quiet, so the answer is known: nothing is drawn, and the next browser needn't wait to hear the same. */
 async function inBrowser(engine: Engine, before: Version, page: string, order: ReturnType<typeof pagesToTry>, busy: boolean): Promise<{ findings: Finding[]; ms?: number; busy?: boolean }> {
   const lacks = await missing(engine)
   if (lacks) return { findings: [{ check: 'time', verdict: 'not checked', says: `In ${BROWSER[engine]}, the photo wasn’t timed: ${lacks}` }] }
@@ -88,7 +88,9 @@ async function inBrowser(engine: Engine, before: Version, page: string, order: R
   // One more round before saying that something is slower, or that there is no telling
   if (drew(got) && judgeTurns(engine, got, 'quiet').findings[0].verdict !== 'passed') await turns(engine, pages, MORE_TURNS, got)
   // Something that started to draw part way through is still at it now, more often than not
-  return judgeTurns(engine, got, free === 'unwatched' ? free : await watch(AFTERWARDS))
+  const judged = judgeTurns(engine, got, free === 'unwatched' ? free : await watch(AFTERWARDS))
+  const how = drawnWith(old.used, order, BROWSER[engine], old.noOwn).map((finding): Finding => ({ ...finding, check: 'time' }))
+  return { ...judged, findings: [...how, ...judged.findings] }
 }
 
 async function timed(before: Version, after: Version, files: string[]) {

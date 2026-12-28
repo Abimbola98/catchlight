@@ -23,7 +23,7 @@ export const stops = (n: number) => `${Math.abs(n).toFixed(2)} ${Math.abs(n) < 1
 const way = (n: number) => (n < 0 ? 'darker' : 'brighter')
 export const at = (where: string) => (where === 'backdrop' ? 'the backdrop' : where)
 // Running out of time with some of it drawn says that this Mac was busy or the photo is slower, and neither is a fault
-const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
+export const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
 
 /** A finding, and what it is about, so that the same from both browsers is said once. */
 export interface About { key: string; finding: Finding; spot?: { set: string; where: string; off: number } } // off: how far the new photo is from the reading

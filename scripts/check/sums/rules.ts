@@ -106,7 +106,7 @@ const listed = (host: string, text: string) => new RegExp(`(^|[^\\w.-])${literal
 function address(path: string, host: string, vercel: string, readme: string): Finding[] {
   const says = `${path} now has the address ${host}`, allowed = listed(host, vercel), told = listed(host, readme)
   if (allowed && told) return []
-  if (told) return [rule('look', `${says}, which the README names but vercel.json doesn’t. That’s fine for a link, but the site blocks loading from it.`)]
+  if (told) return [rule('look', `${says}, which the README names but vercel.json doesn’t. See that it’s only a link: the site blocks loading from it.`)]
   // The README's table names services rather than addresses, so this alone isn't a fault
   if (allowed) return [rule('look', `${says}, which the site allows but the README doesn’t spell out. See that the README says what it’s for.`)]
   return [rule('fault', `${says}, which isn’t listed in the README or in vercel.json.`)]

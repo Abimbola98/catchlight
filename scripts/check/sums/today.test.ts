@@ -50,9 +50,15 @@ describe('judgeToday', () => {
 
 describe('judgeToday, going by the version before', () => {
   const run = (before: number, now: number, kept = 0.17) => judgeToday(today(kept), { gaps: today(now).gaps }, { before: today(before) })
-  it.each([[0.23, 0.23], [0.23, 0.245], [0.3, 0.25], [0.11, 0.23]])('doesn’t blame a job for what was so before it (%s, then %s)', (before, now) => {
+  it.each([[0.23, 0.23], [0.23, 0.245], [0.3, 0.25]])('doesn’t blame a job for what was so before it (%s, then %s)', (before, now) => {
     expect(run(before, now)).toMatchObject([{ verdict: 'look', says: expect.stringContaining('It was so before this job') }])
   })
+  it('doesn’t say it was so where it was not quite, and gives the old figure', () => {
+    expect(run(0.22, 0.235)).toMatchObject([{ verdict: 'look', says: expect.stringContaining('Before this job it was 0.05 from it, and this job moved it by no more than grain does.') }])
+    expect(run(0.22, 0.235)[0].says).not.toContain('was so before')
+  })
+  it.each([[0.24, 0.1], [0.11, 0.23]])('faults a job that moved it from one side of the kept figure to the other (%s, then %s)', (before, now) =>
+    expect(run(before, now)).toMatchObject([{ verdict: 'fault' }]))
   it('faults a job that took it further', () => {
     expect(run(0.23, 0.26)).toMatchObject([{ verdict: 'fault' }])
     expect(run(0.2, 0.23)).toMatchObject([{ verdict: 'fault' }])
@@ -66,6 +72,11 @@ describe('judgeToday, going by the version before', () => {
   const size = (before: number, now: number) => judgeToday(today(), { sizes: sized(now) }, { before: { sizes: sized(before) } })
   it('asks where this job and those before it add up to a tenth', () =>
     expect(size(4e6, 4.2e6)).toMatchObject([{ verdict: 'ask' }]))
+  it('doesn’t say a download was so before where it wasn’t', () => {
+    const found = size(4.1139e6, 4.1145e6)
+    expect(found).toMatchObject([{ verdict: 'look', says: expect.stringContaining('Before this job it wasn’t') }])
+    expect(found[0].says).not.toContain('was so before')
+  })
   it.each([[4.2e6, 4.2e6], [4.3e6, 4.2e6], [4.2e6, 4.2000002e6]])('doesn’t ask where this job didn’t make it bigger (%s, then %s)', (before, now) =>
     expect(size(before, now)).toMatchObject([{ verdict: 'look', says: expect.stringContaining('It was so before this job') }]))
   it('tells one growth once: nothing where the job alone is a tenth, which is asked already', () => expect(size(3.74e6, 4.2e6)).toEqual([]))

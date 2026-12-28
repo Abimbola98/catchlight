@@ -175,20 +175,38 @@ describe('which page draws the old version', () => {
     expect(drawnWith('job', ['job', 'own'], 'Chrome')).toEqual([])
     expect(drawnWith('own', ['job', 'own'], 'Chrome')).toMatchObject([{ verdict: 'passed', says: expect.stringContaining('doesn’t work with it') }])
     expect(drawnWith('own', ['own', 'job'], 'Chrome')).toMatchObject([{ verdict: 'passed', says: expect.stringContaining('changes both') }])
-    expect(drawnWith('job', ['own', 'job'], 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringContaining('may be read wrongly') }])
+    expect(drawnWith('job', ['own', 'job'], 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/its own didn’t work.*may be read wrongly/) }])
+  })
+  it('doesn’t say its own page didn’t work where it has none', () => {
+    expect(drawnWith('job', ['own', 'job'], 'Chrome', true)).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/as it has none of its own.*may be read wrongly/) }])
+    expect(drawnWith('job', ['job', 'own'], 'Chrome', true)).toEqual([])
   })
 })
 
 describe('where the version before didn’t draw a set either', () => {
   const told = (old: number, fresh: number) => stopped(NAMES, drawn(failedFrom(old)).drawings, drawn(failedFrom(fresh)).drawings).filter(({ key }) => key.endsWith('new version stopped'))
-  it.each([[2, 2], [1, 2]])('is not this job’s fault (old stopped at step %i, new at %i)', (old, fresh) => {
-    expect(told(old, fresh)).toMatchObject([{ finding: { verdict: 'look', says: expect.stringContaining('didn’t draw it either') } }])
+  const either = { verdict: 'look', says: expect.stringContaining('didn’t draw it either') }
+  const never = { verdict: 'fault', says: expect.stringContaining('never got as far as this set') }
+  const plain = { verdict: 'fault', says: expect.not.stringMatching(/either|never got/) }
+  const late = 'only 30 of 120 passes in 20 s'
+
+  it('is not this job’s fault where the old one failed at that very set', () => expect(told(2, 2)).toMatchObject([{ finding: either }]))
+  it('is a fault where the old one stopped at an earlier set, and says it isn’t known', () => expect(told(1, 3)).toMatchObject([{ finding: never }]))
+  it('is a fault where the old version did draw it', () => expect(told(3, 2)).toMatchObject([{ finding: plain }]))
+  it('is a fault where the old one only ran out of time', () => {
+    for (const failed of [late, 'no answer in 35 s']) {
+      const all = stopped(NAMES, drawn(failedFrom(2, failed)).drawings, drawn(failedFrom(2)).drawings).filter(({ key }) => key.endsWith('new version stopped'))
+      expect(all).toMatchObject([{ finding: plain }])
+    }
   })
-  it('is a fault where the old version did draw it', () => expect(told(3, 2)).toMatchObject([{ finding: { verdict: 'fault' } }]))
-  it('goes for an old version that couldn’t be drawn at all, but not for one whose page didn’t build', () => {
-    expect(unmatched(NAMES, drawn(failedFrom(2)), true, 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/In Chrome, .*didn’t draw it either/) }])
-    expect(unmatched(NAMES, drawn(failedFrom(2)), false, 'Chrome')).toMatchObject([{ verdict: 'fault' }])
-    expect(unmatched(NAMES, drawn(), true, 'Chrome')).toEqual([])
+
+  const gone = (step: number, drew: boolean, failed = 'the graphics chip refused it') => unmatched(NAMES, drawn(failedFrom(step)), { drew, failed }, 'Chrome')
+  it('goes for the first set alone where the old version couldn’t be drawn at all', () => {
+    expect(gone(1, true)).toMatchObject([{ verdict: 'look', says: expect.stringMatching(/^In Chrome, .*didn’t draw it either/) }])
+    expect(gone(3, true)).toMatchObject([never])
+    expect(gone(1, true, late)).toMatchObject([plain])
+    expect(gone(1, false)).toMatchObject([plain])
+    expect(unmatched(NAMES, drawn(), { drew: true, failed: 'no' }, 'Chrome')).toEqual([])
   })
 })
 
@@ -198,5 +216,5 @@ describe('a second try is always told', () => {
     expect(all.looks.map(({ key }) => key)).toContain('second')
   })
   it('where the old version couldn’t be drawn', () =>
-    expect(unmatched(NAMES, { ...drawn(), second: 'no passes' }, true, 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringContaining('only drew at the second try') }]))
+    expect(unmatched(NAMES, { ...drawn(), second: 'no passes' }, { drew: true, failed: 'no' }, 'Chrome')).toMatchObject([{ verdict: 'look', says: expect.stringContaining('only drew at the second try') }]))
 })

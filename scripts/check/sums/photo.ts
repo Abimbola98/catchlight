@@ -1,6 +1,6 @@
 /** What came of drawing the standard sets with both versions in both browsers: what gets said, and which pictures go with it. */
 
-import { COLOUR, ENGINES, ENGINE_COLOUR, GRAIN, LIMIT, apart, apartColours, at, judgeEngines, judgePicture, readings, type About, type Drawing } from './compare.ts'
+import { COLOUR, ENGINES, ENGINE_COLOUR, GRAIN, LIMIT, apart, apartColours, at, judgeEngines, judgePicture, readings, type About, type Drawing, onlySlow } from './compare.ts'
 import type { Engine, Finding, Verdict } from './report.ts'
 import { BROWSER } from './tell.ts'
 import type { Figures } from './today.ts'
@@ -58,27 +58,43 @@ export function pagesToTry(files: string[]): Page[] {
   return both ? ['own', 'job'] : ['job', 'own']
 }
 
-/** What there is to say of the page the old version was drawn with. */
-export function drawnWith(used: Page, [first]: Page[], browser: string): Finding[] {
+/** What there is to say of the page the old version was drawn with. `noOwn`: it has no drawing page to try. */
+export function drawnWith(used: Page, [first]: Page[], browser: string, noOwn = false): Finding[] {
   const was = `The version this job started from was drawn in ${browser} with`
   if (used === 'own') {
     const because = first === 'own' ? 'this job changes both the renderer and the page that draws it' : 'this job’s doesn’t work with it'
     return [found('passed', `${was} its own drawing page, as ${because}`)]
   }
-  return first === 'own' ? [found('look', `${was} this job’s drawing page, as its own didn’t work. This job changes the renderer too, so the old photo may be read wrongly`)] : []
+  if (first !== 'own') return []
+  const because = noOwn ? 'it has none of its own' : 'its own didn’t work'
+  return [found('look', `${was} this job’s drawing page, as ${because}. This job changes the renderer too, so the old photo may be read wrongly`)]
 }
 
 /** Told even where the old version needed one too: it may not be for the same reason. */
 const secondTry = ({ second }: Drawn): Finding[] => (second ? [found('look', `The new version’s photo only drew at the second try. The first time: ${second}`)] : [])
 
-/** A new version that didn't draw what the old one didn't either: seen to, but not put down to this job. */
-const either = (finding: Finding, how = ''): Finding =>
-  finding.verdict === 'fault' ? { ...finding, verdict: 'look', says: `${finding.says.replace(/\.$/, '')}. The version before didn’t draw it either${how}, so this job didn’t do it.` } : finding
+// Running out of time, with something drawn or nothing heard, doesn't show that a version can't draw a set
+const late = (failed: string) => onlySlow(failed) || /^no answer in /.test(failed)
+
+/**
+ * A new version's fault, set against where the old one stopped. It is put down to this job unless the old one failed
+ * at that very set. `was` is null where the old one had drawn it, or nothing shows whether it can.
+ */
+function against(finding: Finding, was: { set: number; failed: string } | null, set: number): Finding {
+  if (finding.verdict !== 'fault' || !was) return finding
+  const says = `${finding.says.replace(/\.$/, '')}. The version before`
+  if (was.set !== set) return { ...finding, says: `${says} never got as far as this set, so it isn’t known whether it was so before.` }
+  return late(was.failed) ? finding : { ...finding, verdict: 'look', says: `${says} didn’t draw it either, so this job didn’t do it.` }
+}
 
 /** What is still worth telling of the new version where the old one couldn't be drawn. `drew`: it was tried, and didn't. */
-export function unmatched(names: string[], fresh: Drawn, drew: boolean, browser: string): Finding[] {
+export function unmatched(names: string[], fresh: Drawn, old: { drew: boolean; failed: string }, browser: string): Finding[] {
+  const STEPS = stepsFor(names.length)
   const k = fresh.drawings.findIndex((d) => d.failed)
-  const failed = k < 0 ? [] : readings(names[stepsFor(names.length)[k].set], EMPTY, fresh.drawings[k]).map(({ finding }) => (drew ? either(finding) : finding))
+  const set = k < 0 ? 0 : STEPS[k].set
+  // Only the first set was ever tried
+  const was = old.drew ? { set: 0, failed: old.failed } : null
+  const failed = k < 0 ? [] : readings(names[set], EMPTY, fresh.drawings[k]).map(({ finding }) => against(finding, was, set))
   return [...failed, ...secondTry(fresh)].map((finding) => ({ ...finding, says: `In ${browser}, ${finding.says}` }))
 }
 
@@ -93,8 +109,9 @@ export function stopped(names: string[], before: Drawing[], after: Drawing[]): T
     const name = names[STEPS[step].set]
     return readings(name, was, is).map(({ finding }) => ({ key: `${name}: ${version} version stopped`, finding: as(finding) }))
   }
-  // Where the old one had stopped by then, the new one's failing to draw isn't put down to this job
-  const asBefore = j >= 0 && j <= k ? (finding: Finding) => either(finding, j < k ? ', as it had stopped at an earlier set' : '') : undefined
+  // Where the old one stopped later than the new one, it drew what the new one didn't
+  const was = j >= 0 && j <= k ? { set: STEPS[j].set, failed: before[j].failed } : null
+  const asBefore = was ? (finding: Finding) => against(finding, was, STEPS[k].set) : undefined
   // Each by itself, so that the new one's fault is said even where the old one stopped too
   const why = [...(k < 0 ? [] : told(k, EMPTY, after[k], 'new', asBefore)), ...(j < 0 ? [] : told(j, before[j], EMPTY, 'old'))]
   const first = Math.min(...[j, k].filter((at) => at >= 0))
