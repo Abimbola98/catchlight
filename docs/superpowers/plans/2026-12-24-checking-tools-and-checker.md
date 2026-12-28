@@ -400,9 +400,9 @@ export async function screens(before: string, after: string, folder: string): Pr
 ### Task 7: The photo against the readings, and before against after
 
 **Files:**
-- Create: `scripts/check/sets.json`, `scripts/check/drawing/index.html`, `scripts/check/drawing/main.ts`, `scripts/check/drawing/spots.ts`, `scripts/check/sums/compare.ts`, `scripts/check/turn.ts`, `scripts/check/photo.ts`
+- Create: `scripts/check/sets.json`, `scripts/check/drawing/index.html`, `scripts/check/drawing/main.ts`, `scripts/check/drawing/spots.ts`, `scripts/check/sums/compare.ts`, `scripts/check/sums/photo.ts` (what gets said of the drawings), `scripts/check/turn.ts`, `scripts/check/photo.ts`
 - Modify: `scripts/check/versions.ts` (`buildDrawing`), `scripts/check/run.ts`
-- Test: `scripts/check/sums/compare.test.ts`, `scripts/check/turn.mac.ts`
+- Test: `scripts/check/sums/compare.test.ts`, `scripts/check/sums/photo.test.ts`, `scripts/check/turn.mac.ts`
 
 **Interfaces:**
 - Consumes: `visit`, `unpack`, `Engine`, `Finding`.
@@ -412,9 +412,9 @@ export async function screens(before: string, after: string, folder: string): Pr
 // drawing/main.ts puts this on window.photo
 draw(set: { scene: SetScene; plan: OutdoorPlan | null }, o?: { passes?: number; rims?: boolean; pace?: number; limit?: number }): Promise<Drawing>
 // sums/compare.ts
-export interface Spot { where: string; gap: number; used: number } // gap: photo over reading, in stops
-export interface Drawing { failed: string; passes: number; ready: number; ms: number; layers: string; spots: Spot[]; blocks: number[]; shown: number[]; across: number; picture: string }
-export const LIMIT = 0.05, GRAIN = 0.1, ENGINES = 0.5
+export interface Spot { where: string; gap: number; used: number; photo?: number; meter?: number } // gap: photo over reading, in stops
+export interface Drawing { failed: string; passes: number; ready: number; ms: number; layers: string; spots: Spot[]; blocks: number[]; shown: number[]; colours: number[][]; across: number; picture: string } // colours: red, green and blue as shown, out of 255
+export const LIMIT = 0.05, GRAIN = 0.1, ENGINES = 0.5, COLOUR = 2, ENGINE_COLOUR = 10 // the last two out of 255
 export function apart(a: number[], b: number[], across: number): { worst: number; at: [x: number, y: number]; share: number }
 export function judgeReadings(set: string, before: Drawing, after: Drawing, limit?: number): Finding[]
 export function judgePicture(set: string, before: Drawing, after: Drawing): Finding
@@ -434,8 +434,10 @@ it('lets grain and improvements through', () => {
   expect(judgeReadings('x', drawn(0.13), drawn(0.17))[0].verdict).toBe('passed')
   expect(judgeReadings('x', drawn(-0.4), drawn(0.1))[0].verdict).toBe('passed')
 })
-it.each([[NaN, 300], [null, 300], [0.1, 0]])('never passes what it could not compare (%s, %s spots)', (gap, used) =>
-  expect(judgeReadings('x', drawn(0.1), drawn(gap as number, used))[0].verdict).toBe('not checked'))
+it.each([[NaN], [null]])('says a fault where a lit spot has no gap any more (%s)', (gap) =>
+  expect(judgeReadings('x', drawn(0.1), drawn(gap as number))[0].verdict).toBe('fault'))
+it('never passes a spot with no pixels', () =>
+  expect(judgeReadings('x', drawn(0.1), drawn(0.1, 0))[0].verdict).toBe('not checked'))
 it('says a photo that never came is a fault', () => {
   const none = { ...drawn(0.1), failed: 'only 0 of 120 passes in 20 s', spots: [] }
   expect(judgeReadings('x', drawn(0.1), none)).toMatchObject([{ verdict: 'fault', says: expect.stringContaining('only 0 of 120 passes') }])
@@ -448,7 +450,7 @@ it('measures blocks in stops, and calls black black', () => {
 })
 ```
 
-  Also: `judgePicture` is "passed" for identical blocks and for a worst block of 0.06, and "look" for 0.3. `judgeEngines` is "passed" at 0.24 and "fault" at 0.6.
+  Also: `judgePicture` is "passed" for identical blocks and colours and for a worst block of 0.06, and "look" for 0.3, or for the same light with a colour 24 of 255 stronger. `judgeEngines` is "passed" at 0.24 and "fault" at 0.6, or in colour alone.
 
 - [ ] **Step 2: Write the failing tests for `alone`:** `one at a time` (two started together never overlap, and the second says "Waiting for another check to finish drawing"), `takes over from a check that has gone` (a real process takes the turn and is killed, and the turn is had within 2 seconds), and two separate processes wait for each other.
 
@@ -525,18 +527,18 @@ export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k:
   - Set everything, then wait 300 ms before the first slice. For 180 ms after a change the app draws a rougher picture, which would spoil an exact match.
   - Hold the pace: before each slice, set `pt['budget']` to `pace × w × h`, with `pace` at 4. Ask `PathTracer.beat` for a slice once per screen refresh, by `requestAnimationFrame`, or after 30 ms where that doesn't fire. Never more often: it times itself by them.
   - Reach the renderer's insides as `pt['ping'][pt['cur']]`, `pt['gl']`, `pt['layers']` and `pt['budget']`. TypeScript allows that, and fails the build if one is renamed.
-  - `blocks` is the mean `luminance(light) × photoScale(camera)` of each 16-pixel square, row by row from the top left. `picture` is `snapshot('photo')` as a data address, and `shown` is its brightness out of 255 in the same squares.
+  - `blocks` is the mean `luminance(light) × photoScale(camera)` of each 16-pixel square, row by row from the top left. `picture` is `snapshot('photo')` as a data address, `shown` is its brightness out of 255 in the same squares, and `colours` its red, green and blue. The plan goes through the app's `reopen` first, with a fixed day before the plan's as "now".
   - Opened with `?post`, it draws the first set at 40 passes and its own pace, and posts `{ failed, layers, shown, picture }` to `/answer`. It leaves out what needs the renderer's own images, which a small chip holds in another form.
 
 - [ ] **Step 7: Implement `buildDrawing` and `photo`.** Build this copy's `drawing/` with `@app` pointing at each version's `src`. If it doesn't build or draw with the old one, which happens when a job renames something in the renderer, use the old version's own `drawing/` for it and say so. If that fails too, the photo is "not checked", naming the version.
 
-  `photo` holds the turn throughout. For each engine and version it opens one page, draws set 1 once at 3 passes to warm up, then draws the six sets, and set 2 again without its rim light. Readings are compared without rim lights, pictures with everything on. Set 1 is drawn twice for the old version: if its readings differ by more than `LIMIT`, that difference becomes the limit and the report says so. Say each finding once, and name the browser only where the other doesn't agree. Every "look" and "fault" gets one picture: before, after, and where they differ, put together in a page and taken with `shot`.
+  `photo` holds the turn throughout. For each engine and version it opens one page, draws set 1 once at 3 passes to warm up, then draws the six sets, and set 2 again without its rim light. Readings are compared without rim lights, pictures with everything on. A picture is judged by its light and by its colours as shown, and between the browsers an old difference excuses only its own squares. Where a drawing failed, the whole visit is made once more and the second counts. The faults of one set's spots are told in one line. Set 1 is drawn twice for the old version: if its readings differ by more than `LIMIT`, that difference becomes the limit and the report says so. Say each finding once, and name the browser only where the other doesn't agree. Every "look" and "fault" gets one picture: before, after, and where they differ, put together in a page and taken with `shot`.
 
 - [ ] **Step 8: Try it,** with `--before HEAD`:
 
 | Commit | `photo` says |
 | --- | --- |
-| `bright` | 16 faults: every spot except in "Low sun", each half a stop further off, or less where the sun adds to it |
+| `bright` | A fault for each set but "Low sun", naming all 16 spots: each half a stop further off, or less where the sun adds to it |
 | `safari` | A fault between the engines at the mouth, over 5 stops in five of the sets, and nothing between Chrome's before and after |
 | `harmless` | Passed. No reading moves by over 0.02, or a block by over 0.06 |
 | `slow` | Passed. No block differs by a thousandth of a stop |

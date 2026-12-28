@@ -8,6 +8,7 @@ import { buildEmitter } from '@app/engine/emitter.ts'
 import { readSet, standing } from '@app/engine/meter.ts'
 import { outdoorLight, type OutdoorPlan } from '@app/engine/outdoors.ts'
 import { people, type SetScene } from '@app/engine/scene.ts'
+import { reopen } from '@app/state.ts'
 import { assemble, buildProps, photoScale, photoView } from '@app/render/assemble.ts'
 import { loadFigure, poseFigure } from '@app/render/figure.ts'
 import { PathTracer } from '@app/render/pathtracer.ts'
@@ -20,6 +21,7 @@ interface How { passes?: number; rims?: boolean; pace?: number; limit?: number }
 const W = 464, H = 694
 const SQUARE = 16 // pixels, for comparing one photo with another
 const SETTLE = 300 // milliseconds. For 180 after a change the app draws a quicker, rougher picture, which would spoil an exact match.
+const DAY = Date.UTC(2027, 0, 1) // “now” for the app: before the plan’s day, so that the day, and with it the sun, stays put
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -58,8 +60,8 @@ function run(pt: PathTracer, pace: number, limit: number, stopped: () => boolean
   })
 }
 
-/** The photo as a picture, and how bright it is out of 255 in the same squares. */
-async function taken(pt: PathTracer): Promise<{ picture: string; shown: number[] }> {
+/** The photo as a picture, and out of 255 in the same squares, how bright it is and how strong its red, green and blue are. */
+async function taken(pt: PathTracer): Promise<{ picture: string; shown: number[]; colours: number[][] }> {
   const blob = (await pt.snapshot('photo'))!
   const picture = await new Promise<string>((done) => {
     const file = new FileReader()
@@ -71,7 +73,8 @@ async function taken(pt: PathTracer): Promise<{ picture: string; shown: number[]
   flat.canvas.height = H
   flat.drawImage(await createImageBitmap(blob), 0, 0)
   const { data } = flat.getImageData(0, 0, W, H)
-  return { picture, shown: squares((x, y) => luminance([data[(y * W + x) * 4], data[(y * W + x) * 4 + 1], data[(y * W + x) * 4 + 2]])) }
+  const shown = squares((x, y) => luminance([data[(y * W + x) * 4], data[(y * W + x) * 4 + 1], data[(y * W + x) * 4 + 2]]))
+  return { picture, shown, colours: [0, 1, 2].map((c) => squares((x, y) => data[(y * W + x) * 4 + c])) }
 }
 
 /** What the renderer keeps for each pixel. A chip with little room holds it in another form, which this can't read. */
@@ -89,7 +92,10 @@ function kept(pt: PathTracer): Kept {
 
 /** `whole` leaves out what needs the renderer's own images. */
 async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace = 4, limit = 20 }: How, whole: boolean): Promise<Drawing> {
-  const out = plan ? outdoorLight(plan, scene.camera) : null, ambient = out?.ambient ?? null
+  // As the app opens a kept plan, so that a setting a job adds to it is filled in
+  const opened = plan && reopen(plan, DAY)
+  if (plan && !opened) throw new Error('the app can’t open the outdoor plan that the standard sets are drawn with')
+  const out = opened ? outdoorLight(opened, scene.camera) : null, ambient = out?.ambient ?? null
   if (!rims) {
     const { lights } = readSet(scene, ambient)
     scene = { ...scene, lights: scene.lights.map((l, i) => (lights[i].role === 'rim' ? { ...l, on: false } : l)) }
@@ -102,7 +108,7 @@ async function drawing({ scene, plan }: Saved, { passes = 120, rims = true, pace
   // From here, as the renderer starts on its shaders the moment it is made
   const born = performance.now()
   const canvas = document.body.appendChild(document.createElement('canvas')), pt = new PathTracer(canvas)
-  const empty = { failed: '', passes, ready: 0, ms: 0, layers: '', spots: [], blocks: [], shown: [], across: Math.floor(W / SQUARE), picture: '' }
+  const empty = { failed: '', passes, ready: 0, ms: 0, layers: '', spots: [], blocks: [], shown: [], colours: [], across: Math.floor(W / SQUARE), picture: '' }
   try {
     let failed = ''
     pt.onError = (words) => { failed = words }

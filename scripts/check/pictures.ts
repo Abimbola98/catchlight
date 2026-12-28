@@ -2,8 +2,9 @@
 
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { inflateSync } from 'node:zlib'
+import { crc32, deflateSync, inflateSync } from 'node:zlib'
 import { visit, type Engine, type Visit } from './browsers.ts'
+import { differing, type Drawing as Photo } from './sums/compare.ts'
 import { differs, redrawn, type Drawing, type Picture } from './sums/layout.ts'
 import { temporary } from './versions.ts'
 
@@ -49,6 +50,45 @@ export function against(a: string, b: string, drawings: Drawing[] = []): { alike
   return { alike, drawn: alike ? [] : drawings.filter((drawing) => redrawn(x, y, drawing)).map(({ path }) => path) }
 }
 export const alike = (a: string, b: string) => against(a, b).alike
+
+function chunk(kind: string, data: Buffer): Buffer {
+  const out = Buffer.alloc(data.length + 12)
+  out.writeUInt32BE(data.length, 0)
+  out.write(kind, 4, 'latin1')
+  data.copy(out, 8)
+  out.writeUInt32BE(crc32(out.subarray(4, data.length + 8)), data.length + 8)
+  return out
+}
+
+function writePng(file: string, w: number, h: number, rgb: Buffer) {
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(w, 0)
+  head.writeUInt32BE(h, 4)
+  head.set([8, 2], 8) // eight bits, colour without see-through
+  const rows = Buffer.alloc((w * 3 + 1) * h) // each begins with nought: nothing taken off its bytes
+  for (let y = 0; y < h; y++) rgb.copy(rows, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3)
+  writeFileSync(file, Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]))
+}
+
+const SQUARE = 16, CHANGED = 24 // out of 255, more than the grain of one pixel
+const MARK = [255, 0, 255]
+
+/** The second photo greyed, with every pixel that differs in pink, and a pink frame round each square that does, so that a small spot is found. */
+export function differences(one: string, two: string, a: Photo, b: Photo, over: number, colour: number, to: string) {
+  const x = read(one), y = read(two), { w, h } = y
+  const out = Buffer.alloc(w * h * 3)
+  for (let i = 0; i < w * h; i++) {
+    const [p, q] = [x.pixels.subarray(i * x.each, i * x.each + 3), y.pixels.subarray(i * y.each, i * y.each + 3)]
+    const grey = 40 + (q[0] + q[1] + q[2]) / 6
+    out.set([0, 1, 2].some((c) => Math.abs(p[c] - q[c]) > CHANGED) ? MARK : [grey, grey, grey], i * 3)
+  }
+  differing(a, b, over, colour).forEach((differs, i) => {
+    if (!differs) return
+    const left = (i % a.across) * SQUARE, top = Math.floor(i / a.across) * SQUARE
+    for (let j = 0; j < SQUARE; j++) for (let k = 0; k < SQUARE; k++) if (j < 2 || k < 2 || j >= SQUARE - 2 || k >= SQUARE - 2) out.set(MARK, ((top + j) * w + left + k) * 3)
+  })
+  writePng(to, w, h, out)
+}
 
 export interface Sheet { to: string; pictures: { words: string; file: string }[] }
 

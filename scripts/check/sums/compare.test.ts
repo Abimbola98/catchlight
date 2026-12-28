@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { apart, judgeEngines, judgeIpad, judgePicture, judgeReadings, once, readings, roomy, type Drawing } from './compare.ts'
+import { apart, differing, judgeEngines, judgeIpad, judgePicture, judgeReadings, once, readings, roomy, type Drawing, type Spot } from './compare.ts'
 
 const drawn = (gap: number, used = 300): Drawing => ({
-  failed: '', passes: 120, ready: 0, ms: 30, layers: 'RGBA32F', spots: [{ where: 'Person 1, camera right', gap, used }], blocks: [0.18, 0.18], shown: [118, 118], across: 2, picture: '',
+  failed: '', passes: 120, ready: 0, ms: 30, layers: 'RGBA32F', spots: [{ where: 'Person 1, camera right', gap, used }], blocks: [0.18, 0.18], shown: [118, 118], colours: [[118, 118], [118, 118], [118, 118]], across: 2, picture: '',
 })
+const tinted = (red: number[], green: number[], blue: number[]) => ({ ...drawn(0.1), colours: [red, green, blue] })
+const plain = tinted([118, 118], [118, 118], [118, 118]), bluer = tinted([118, 118], [118, 118], [142, 118])
+const measured = (spot: Partial<Spot>) => ({ ...drawn(0.1), spots: [{ where: 'Person 1, camera right', gap: null as never, used: 300, ...spot }] })
 const lit = (...blocks: number[]) => ({ ...drawn(0.1), blocks })
 
 describe('the photo against the readings', () => {
@@ -16,8 +19,26 @@ describe('the photo against the readings', () => {
   it('goes by the limit it is given', () => expect(judgeReadings('x', drawn(0.1), drawn(0.18), 0.1)[0].verdict).toBe('passed'))
   it('says darker, over a whole stop, and where they agreed', () =>
     expect(judgeReadings('x', drawn(0.001), drawn(-1.5))[0].says).toBe('x: at Person 1, camera right, the photo is 1.50 stops darker than the reading. Before, they agreed.'))
-  it.each([[NaN, 300], [null, 300], [0.1, 0]])('never passes what it could not compare (%s, %s spots)', (gap, used) =>
-    expect(judgeReadings('x', drawn(0.1), drawn(gap as number, used))[0].verdict).toBe('not checked'))
+  it.each([[NaN], [null]])('says a fault where a lit spot has no gap any more (%s)', (gap) =>
+    expect(judgeReadings('x', drawn(0.1), drawn(gap as number))[0]).toMatchObject({ verdict: 'fault', says: 'x: at Person 1, camera right, the photo is black, or it or its reading is no longer a number.' }))
+  it.each([
+    [{ photo: 0, meter: 40 }, 'the photo is now black.'],
+    [{ photo: null as never, meter: 40 }, 'the light in the photo is no longer a number.'],
+    [{ photo: 3, meter: 0 }, 'the reading is now nothing.'],
+    [{ photo: 3, meter: null as never }, 'the reading is no longer a number.'],
+  ])('says which it is where that can be told (%o)', (spot, words) =>
+    expect(judgeReadings('x', drawn(0.1), measured(spot))).toMatchObject([{ verdict: 'fault', says: `x: at Person 1, camera right, ${words}` }]))
+  it('never passes what it could not compare: no spots, or nothing to begin with', () => {
+    expect(judgeReadings('x', drawn(0.1), drawn(0.1, 0))[0].verdict).toBe('not checked')
+    expect(judgeReadings('x', drawn(0.1), drawn(null as never, 0))[0].verdict).toBe('not checked')
+    expect(judgeReadings('x', drawn(null as never), drawn(null as never))[0].verdict).toBe('not checked')
+    expect(judgeReadings('x', drawn(null as never), drawn(0.1))[0].verdict).toBe('not checked')
+  })
+  it('tells a photo that didn’t draw in plain words first, with the page’s own after', () => {
+    const none = (failed: string) => judgeReadings('x', drawn(0.1), { ...drawn(0.1), failed, spots: [] })[0].says
+    expect(none('only 0 of 3 passes in 20 s')).toBe('x: the new version’s photo didn’t draw at all in 20 seconds. The page said: only 0 of 3 passes in 20 s')
+    expect(none('the graphics chip refused it')).toBe('x: the new version’s photo didn’t draw at all. The page said: the graphics chip refused it')
+  })
   it('never passes a spot that only one version has, and names it', () => {
     const other = { ...drawn(0.1), spots: [{ where: 'backdrop', gap: 0, used: 300 }] }
     const found = judgeReadings('x', drawn(0.1), other)
@@ -55,6 +76,35 @@ describe('one photo against another', () => {
   it('allows the two browsers half a stop', () => {
     expect(judgeEngines('x', lit(0.18), lit(0.18 * 2 ** 0.24)).verdict).toBe('passed')
     expect(judgeEngines('x', lit(0.18), lit(0.18 * 2 ** 0.6)).verdict).toBe('fault')
+  })
+})
+
+describe('the picture as it is shown', () => {
+  it('doesn’t pass a photo whose light is the same and whose colours aren’t', () => {
+    expect(judgePicture('x', plain, bluer)).toMatchObject({ verdict: 'look', says: 'x: the light in it is as it was, but the picture isn’t: where it differs most, near the left edge, its blue is 24 of 255 stronger. 50% of it differs by more than grain.' })
+    expect(judgePicture('x', bluer, plain).says).toContain('its blue is 24 of 255 weaker')
+  })
+  it('lets the grain in the colours through', () => expect(judgePicture('x', plain, tinted([119, 118], [118, 117], [118, 118])).verdict).toBe('passed'))
+  it('goes by the limit for colours that it is given', () => expect(judgePicture('x', plain, bluer, 0.1, 30).verdict).toBe('passed'))
+  it('never passes a picture whose colours couldn’t be compared', () => {
+    expect(judgePicture('x', plain, { ...plain, colours: [] }).verdict).toBe('not checked')
+    expect(judgeEngines('x', plain, { ...plain, colours: [] }).verdict).toBe('not checked')
+  })
+  it('doesn’t let the two browsers differ in colour alone', () =>
+    expect(judgeEngines('x', plain, bluer, [plain, plain])).toMatchObject({ verdict: 'fault', says: 'x: Safari’s engine and Chrome draw different photos. The light in them is the same, but the pictures aren’t: where they differ most, near the left edge, Safari’s blue is 24 of 255 stronger.' }))
+  it('frames the squares that differ by either measure', () => {
+    const other = { ...plain, blocks: [0.18, 0.36] }
+    expect(differing(plain, { ...bluer, blocks: other.blocks }, 0.1, 2)).toEqual([true, true])
+    expect(differing(plain, bluer, 0.1, 2)).toEqual([true, false])
+  })
+})
+
+describe('a square that can’t be measured', () => {
+  const holed = (...blocks: number[]) => ({ ...lit(...blocks), across: 2 })
+  it('is left out, and the rest is compared', () => {
+    expect(judgeEngines('x', holed(null as never, 0.18), holed(null as never, 0.72)).verdict).toBe('fault')
+    expect(judgePicture('x', holed(null as never, 0.18), holed(null as never, 0.18)).verdict).toBe('passed')
+    expect(apart([null as never, 0.18], [null as never, 0.36], 2).share).toBe(1)
   })
 })
 

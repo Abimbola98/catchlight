@@ -15,7 +15,11 @@ const at3 = (a: Float32Array, i: number): Vec3 => [a[i * 4], a[i * 4 + 1], a[i *
 /** Light falling on what a pixel shows, in lux-seconds. A matt surface sends back its colour times the light, over pi. */
 const falling = (p: Kept, i: number) => luminance(at3(p.light, i).map((v, c) => (v * Math.PI) / p.colour[i * 4 + c]) as Vec3)
 const mean = (l: number[]) => l.reduce((a, b) => a + b, 0) / l.length
-const stops = (photo: number[], meter: number[]) => Math.log2(mean(photo) / mean(meter))
+/** One spot's photo against its reading. Both go along, as a gap that isn't a number comes back as nothing at all. */
+function spot(where: string, used: number, photo: number[], meter: number[]): Spot {
+  const [p, m] = [mean(photo), mean(meter)]
+  return { where, used, gap: Math.log2(p / m), photo: p, meter: m }
+}
 
 export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k: Standing): Spot[] {
   const out: Spot[] = []
@@ -38,7 +42,7 @@ export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k:
     for (const [side, all] of Object.entries(sides)) {
       const step = Math.max(1, Math.floor(Math.sqrt(all.length / 300))) // a grid, so that a few pixels more or fewer don't move every spot
       const some = all.filter(([i]) => (i % p.w) % step === 0 && Math.floor(i / p.w) % step === 0)
-      out.push({ where: `${NAMES[WHO[n]]}, ${side}`, used: some.length, gap: stops(some.map(([i]) => falling(p, i)), some.map(([, q, f]) => lightOn(k, q, f, k.everyone[n]))) })
+      out.push(spot(`${NAMES[WHO[n]]}, ${side}`, some.length, some.map(([i]) => falling(p, i)), some.map(([, q, f]) => lightOn(k, q, f, k.everyone[n]))))
     }
   })
   const seen = paper(s).flatMap((q) => {
@@ -47,6 +51,6 @@ export function spots(p: Kept, s: SetScene, view: View, posed: PosedFigure[], k:
     for (let y = y0 - 4; y <= y0 + 4; y++) for (let x = x0 - 4; x <= x0 + 4; x++) if (x >= 0 && y >= 0 && x < p.w && y < p.h && Math.abs(p.facing[(y * p.w + x) * 4 + 3] - z) < 0.12) near.push(falling(p, y * p.w + x))
     return near.length < 60 ? [] : [{ photo: mean(near), meter: lightOn(k, q, [0, 0, 1], null) }] // otherwise someone stands in front of it
   })
-  if (paper(s).length) out.push({ where: 'backdrop', used: seen.length, gap: stops(seen.map((x) => x.photo), seen.map((x) => x.meter)) })
+  if (paper(s).length) out.push(spot('backdrop', seen.length, seen.map((x) => x.photo), seen.map((x) => x.meter)))
   return out
 }
