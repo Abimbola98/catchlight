@@ -1,6 +1,6 @@
 # Catchlight Specialist Agents
 
-Catchlight is developed with six domain-specialist agents that work across both **Antigravity** (`.agents/skills/<name>/SKILL.md`) and **Claude Code** (`.claude/agents/<name>.md`). Read `CLAUDE.md` alongside this file for repo-wide workflow, privacy, sync, and testing rules.
+Catchlight is developed with nine domain-specialist agents that work across both **Antigravity** (`.agents/skills/<name>/SKILL.md`) and **Claude Code** (`.claude/agents/<name>.md`). Read `CLAUDE.md` alongside this file for repo-wide workflow, privacy, sync, and testing rules.
 
 ## Roster and Ownership
 
@@ -12,17 +12,22 @@ Catchlight is developed with six domain-specialist agents that work across both 
 | `camera-optics` | Realistic aperture depth of field, stratified/polygonal bokeh, DoF-safe denoising, focus controls & overlays, sensor format & lens optics | `photoView`/`View` in `src/render/assemble.ts`, camera & `FILTER` DoF logic in `src/render/shaders.ts`, `CameraRig` in `src/engine/scene.ts`, `src/studio/Camera.tsx`, `PhotoView.tsx`, `PlanView.tsx`, `SideView.tsx`, lens view in `src/location/city.ts` |
 | `subjects-materials` | Physically based BRDFs (skin SSS, glass/eyewear, metals, fabrics, textured backdrops/floors) and varied portrait/product subjects & props | `M`, `surface()`, `shade()` in `src/render/shaders.ts`, material tables in `src/render/assemble.ts`, `src/render/gearMesh.ts`, subject/prop schema & UI in `src/engine/scene.ts`, `src/state.ts`, `src/studio/Inspector.tsx` |
 | `webgl-renderer` | Core WebGL2 path-tracer architecture, BVH/TLAS+BLAS instancing, GPU texture/FBO budgets, progressive scheduling, Safari/mobile reliability | `src/render/pathtracer.ts`, `src/render/bvh.ts`, `src/render/inShot.ts`, `src/studio/tracer.ts`, core GLSL structure & `src/render/*.test.ts` |
+| `geolocation` | The map, pin and place search, the day strip, sun and shade times at the pin, the forecast, and Google's 3D city, which is only looked at | `src/location/Location.tsx`, `MapView.tsx`, `DayStrip.tsx`, `PlacePanel.tsx`, `CityView.tsx`, `GoogleKey.tsx`, `google.ts`, `spot.ts`, `buildings.ts`, `land.ts`, `trees.ts`, `shade.ts`, `counted.ts`, `stance.ts`, `evenSun.ts` |
+| `real-photos` | How close the app comes to the owner's own camera: both pictures in stops, at the same places | docs/real-photos/ and a script that reads raw files, neither made yet. The photos stay in `~/Pictures/Catchlight/` |
+| `screens-and-shot-card` | Layout and wording of every screen, where a new control goes, the shot card, the mark in the top bar | `src/App.tsx`, `src/styles.css`, `src/ui/*`, `src/card/*`, `src/studio/Gear.tsx`, `SetView.tsx`, `reading.ts`, `silhouette.ts`, `README.md` |
 
 ## Cross-Agent Contracts
 
-Whenever a task crosses two domains, coordinate through these six contracts rather than making unilateral breaking changes:
+Whenever a task crosses two domains, coordinate through these eight contracts rather than making unilateral breaking changes:
 
 1. **Engine & Shader Gatekeeping (`webgl-renderer`):** `webgl-renderer` is the architectural gatekeeper for `src/render/shaders.ts`, `pathtracer.ts`, and `bvh.ts`. Before adding new textures, uniforms, G-buffer channels, bounce loops, or mesh/instance formats, align on memory and frame-time budgets with `webgl-renderer`.
 2. **Meter ↔ Shader Parity (`light-science` ↔ `subjects-materials` ↔ `webgl-renderer`):** Every incident reading comes from `src/engine/meter.ts`, and both `meter.ts` and `shaders.ts` consume `src/engine/emitter.ts` and `Ambient` (`outdoors.ts`). Change them together. BRDFs must conserve energy so an 18% grey card metered normally renders at linear `0.18`.
 3. **Human Mesh ↔ Proxy Sync (`blender-people` ↔ `light-science`):** Any change to the exported human silhouette (`figure.bin` or replacement person assets) must re-fit `src/engine/body.ts` and pass `src/engine/body.test.ts` (full-body agreement > 96%, head agreement > 94%, face spots within 17 mm of skin).
 4. **Optics ↔ Denoiser & FBO Budget (`camera-optics` ↔ `webgl-renderer`):** Older Apple GPUs and the iOS Simulator cap MRT output at **256 bits/pixel** (`LAYERS` in `pathtracer.ts`: `RGBA32F + RGBA16F + RGBA16F`). DoF sampling and `FILTER` improvements must fit inside that budget and never break Safari WebGL2.
-5. **Outdoor Shade Honesty (`blender-landscape` ↔ `light-science`):** Shade calculations use OpenStreetMap (`buildings.ts`, `trees.ts`) and Mapterhorn (`land.ts`) only — never derive measurements from Google 3D Tiles. Estimated tree heights/transmissions must cite their source in `trees.ts` and be labeled as estimates in `counted.ts`.
+5. **Outdoor Shade Honesty (`geolocation` ↔ `blender-landscape` ↔ `light-science`):** `geolocation` has the files that work out shade. Shade calculations use OpenStreetMap (`buildings.ts`, `trees.ts`) and Mapterhorn (`land.ts`) only — never derive measurements from Google 3D Tiles. Estimated tree heights/transmissions must cite their source in `trees.ts` and be labeled as estimates in `counted.ts`.
 6. **Saved-Set & Sync Compatibility (all agents):** Any change to `SetScene`, `Subject`, `CameraRig`, `LightItem`, or `PanelItem` in `src/engine/scene.ts` must keep old saved sets opening cleanly via `reopen` and `isScene` in `src/state.ts`, with coverage in `src/state.test.ts`.
+7. **Where a New Control Goes (whoever adds it ↔ `screens-and-shot-card`):** Agree its place and its words with `screens-and-shot-card` before building it. It goes beside what it changes, and has to fit at 390 px.
+8. **A Difference from a Real Photo (`real-photos` ↔ `light-science` / `camera-optics`):** `real-photos` hands over the set, the spots and the stops at each: to `light-science` for light, to `camera-optics` for focus and corners. They decide what changes, and never bend a number to fit one photo.
 
 ## Coordinate Systems & Headless Blender
 

@@ -75,7 +75,7 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 ## Specialist agents
 
-Six domain specialists live in `.claude/agents/` (and mirrored as Antigravity skills in `.agents/skills/`), with shared ownership boundaries, cross-agent contracts, and headless Blender conventions in `AGENTS.md`:
+Nine domain specialists live in `.claude/agents/` (and mirrored as Antigravity skills in `.agents/skills/`), with shared ownership boundaries, cross-agent contracts, and headless Blender conventions in `AGENTS.md`:
 
 - `light-science` — photometry, modifiers, atmosphere/sky, colorimetry, tone curve, meter ↔ shader parity.
 - `blender-people` — headless Blender (`bpy`) human models, poses, hair/clothing, eye/cornea geometry, export pipeline, and `body.ts` proxy fit.
@@ -83,4 +83,7 @@ Six domain specialists live in `.claude/agents/` (and mirrored as Antigravity sk
 - `camera-optics` — realistic aperture depth of field, bokeh sampling, DoF-safe denoising, focus controls/overlays, and lens optics.
 - `subjects-materials` — physically based BRDFs (skin, glass, metals, fabrics, backdrops) and varied portrait/product subjects and props.
 - `webgl-renderer` — core WebGL2 path-tracer architecture, BVH/instancing, GPU texture & 256-bit FBO budgets, and Safari/mobile reliability.
+- `geolocation` — the map, pin and place search, sun and shade times at the pin, the forecast, and Google's 3D city, which is only looked at.
+- `real-photos` — how close the app comes to the owner's own camera, in stops, from test shots that stay on their Mac.
+- `screens-and-shot-card` — layout and wording of every screen, where a new control goes, the shot card, and the mark in the top bar.
 
