@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { additions, addresses, blocked, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, inMessages, keys, names, newFiles, pictures, type Changed } from './rules.ts'
 
 const now = (path: string, after: string, before = ''): Changed => ({ path, before, after }), shape = 'AIza' + 'x'.repeat(35)
 
@@ -303,4 +303,23 @@ it('says nothing of an address that has gone from the code as well, or that is o
   const code = ['', '// From https://maps.org', '/* https://maps.org */', 'the maps.org map', 'https://tiles.maps.org'].map((text, n) => ({ path: `src/${n}.ts`, text }))
   expect(blocked(code, allowing('maps.org'), allowing())).toEqual([])
   expect(blocked([{ path: 'src/a.ts', text: "'https://maps.org'" }], allowing('maps.org'), '')).toEqual([])
+})
+
+it('leaves out what runs on the server, where a page’s policy doesn’t count', () => {
+  const code = [{ path: 'api/maps.ts', text: "fetch('https://maps.org')" }]
+  expect(blocked(code, allowing('maps.org'), allowing())).toEqual([])
+  expect(blocked([...code, { path: 'src/a.ts', text: code[0].text }], allowing('maps.org'), allowing()).map((f) => f.says)).toEqual(['vercel.json no longer allows maps.org, which src/a.ts still has, so the live site would block it.'])
+})
+
+it('points to a test, build or check command that is another now, or has gone', () => {
+  const file = (scripts: Record<string, string>, more = {}) => JSON.stringify({ scripts, ...more })
+  const old = file({ test: 'vitest run', build: 'vite build', check: 'node run.ts', dev: 'vite' })
+  expect(commands(old, file({ test: 'vitest run', build: 'vite build', check: 'node run.ts', dev: 'vite --open' }, { version: '2' }))).toEqual([])
+  expect(commands(old, file({ test: 'true', check: 'node run.ts' })).map((f) => [f.check, f.verdict, f.says])).toEqual([
+    ['rules', 'look', 'The “test” command in package.json has changed. See that it still does all it did. Before: vitest run. Now: true'],
+    ['rules', 'look', 'The “build” command in package.json has gone. See that nothing still needs it. Before: vite build. Now: nothing'],
+  ])
+  expect(commands(file({}), file({ check: 'node run.ts' })).map((f) => f.says)).toEqual(['The “check” command in package.json is new. See that it does its whole job. Before: nothing. Now: node run.ts'])
+  expect(commands(old, '').map((f) => f.verdict)).toEqual(['look', 'look', 'look'])
+  expect(commands(old, '{').map((f) => [f.verdict, f.says])).toEqual([['not checked', 'package.json can’t be read, so its “test”, “build” and “check” commands weren’t compared']])
 })

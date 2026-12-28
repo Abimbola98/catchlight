@@ -121,6 +121,15 @@ describe('the big drawings', () => {
     expect(moved(59.4, (x, y) => (x < 12 && y < 13 ? 0 : undefined))).toBe(true)
   })
 
+  it('are others where lines have gone, though only one way shows it', () => {
+    // Lines of the old drawing that the new one hasn't got: of the drawing's 13,200 pixels, each column of 110 is 1 in 120
+    const lost = (pixels: number) => redrawn(page(40, (x, y) => (x % 40 === 20 && y < pixels / 2 && x < 80 ? 0 : undefined)), page(59.4), { path: '', was: [0, 40, 120, 110], is: [0, 59.4, 120, 110] })
+    // The drawing's own line is in both
+    expect([lost(40), lost(88), lost(220)]).toEqual([false, false, true])
+    // The same the other way round: lines that are new
+    expect(moved(59.4, (x, y) => (x % 40 === 20 && x < 80 ? 0 : y === 50 ? 0 : undefined))).toBe(true)
+  })
+
   it('are compared as far as both pictures show them', () => {
     const low = { path: '', was: [0, 40, 120, 110] satisfies Part['box'], is: [0, 240, 120, 110] satisfies Part['box'] }
     const after = { ...page(40), pixels: new Uint8Array(200 * 300 * 3).fill(255) }
@@ -164,15 +173,31 @@ describe('judge', () => {
 
   it('judges nothing it couldn’t look at, and says which version is the reason', () => {
     for (const got of [restless, unsteady, map, untried, lost]) {
-      expect(judge(shown(), got).miss).toEqual({ verdict: 'not checked', kind: got.kind, words: got.trouble, by: 'after' })
+      expect(judge(shown(), got).miss).toEqual({ verdict: 'not checked', kind: got.kind, words: got.trouble, by: 'after', ...(got === map && { answered: true }) })
       expect(judge(got, shown()).miss).toEqual({ verdict: 'not checked', kind: got.kind, words: got.trouble, by: 'before' })
       expect(judge(got, got).miss).toEqual({ verdict: 'not checked', kind: got.kind, words: got.trouble })
     }
     // What was never tried can still be one version's doing
     expect(judge({ ...untried, by: 'after' }, { ...untried, by: 'after' }).miss).toMatchObject({ kind: 'untried', by: 'after' })
     // Without the map there is no telling why it didn't open
-    expect(judge(map, shut)).toMatchObject({ miss: { kind: 'map', by: 'before' } })
+    expect(judge(shut, map)).toMatchObject({ miss: { kind: 'map', by: 'after' } })
     expect(judge(map, none('map', 'https://a.org/1 https://b.org/2')).miss).toEqual({ verdict: 'not checked', kind: 'map', words: 'https://a.org/1 https://b.org/2' })
+  })
+
+  it('still says what the new version did where only the old one went without the map', () => {
+    expect(judge(map, shut).miss).toEqual({ verdict: 'not checked', kind: 'shut now', words: shut.trouble })
+    for (const got of [busy, restless, unsteady, lost]) expect(judge(map, got).miss).toEqual({ verdict: 'not checked', kind: got.kind, words: got.trouble, by: 'after' })
+    for (const got of [shown(), untried, null]) expect(judge(map, got).miss).toMatchObject({ kind: 'map', by: 'before' })
+  })
+
+  it('says the old version had its answers only where it was looked at', () => {
+    expect(judge(shown(), map).miss).toMatchObject({ by: 'after', answered: true })
+    for (const before of [null, shut, restless, busy, untried, lost, map]) expect(judge(before, map).miss).not.toHaveProperty('answered')
+  })
+
+  it('keeps an address with spaces in it whole', () => {
+    const fonts = ['https://a.org/fonts/Noto Sans Regular/0.pbf', 'https://a.org/fonts/Noto Sans Bold/0.pbf']
+    expect(judge(none('map', fonts.join(' ')), none('map', fonts[0])).miss?.words).toBe(fonts.join(' '))
   })
 
   it('keeps what is wrong in something that has nothing to be set against', () => {

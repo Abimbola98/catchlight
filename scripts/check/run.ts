@@ -10,7 +10,7 @@ import { photo } from './photo.ts'
 import { screens } from './screens.ts'
 import { ALWAYS, CALLED, needed, unseen, type Check } from './sums/needed.ts'
 import { report, type Finding } from './sums/report.ts'
-import { additions, addresses, blocked, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
+import { additions, addresses, blocked, commands, goneAgain, inMessages, keys, names, newFiles, pictures, shipped } from './sums/rules.ts'
 import { HOME, ROOT, build, git, listed, run, scratch, stopAll, tidy, unpack, versions, why, type Version } from './versions.ts'
 
 /** What every check is handed. */
@@ -191,6 +191,7 @@ async function workingRules({ before, after, files }: Job): Promise<Finding[]> {
     ...inMessages(log('--no-diff-merges', '--format=%x01%h%x00%B')),
     ...addresses(changed, now.read('vercel.json'), now.read('README.md'), old.tracked.filter(shipped).map(old.read)),
     ...noLongerAllowed(old, now),
+    ...commands(old.read('package.json'), now.read('package.json')),
   ]
   return wrong.length ? wrong : [{ check: 'rules', verdict: 'passed', says: 'No keys or photos, no new outside address written out in the code that isn’t listed, and none that vercel.json no longer allows' }]
 }

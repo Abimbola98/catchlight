@@ -1,6 +1,6 @@
 /** Puts into words what came of the screens, each thing said once. `layout.ts` finds it. */
 
-import { type Miss, type Result, type Side, type View, type Width, SCREENS, WIDTHS, apart, called, changed, kinds } from './layout.ts'
+import { type Miss, type Result, type Side, type View, type Width, SCREENS, WIDTHS, apart, called, changed, kinds, whole } from './layout.ts'
 import type { Engine, Verdict } from './report.ts'
 
 /** A finding, and the view and browser whose picture shows it, or every view that passed. */
@@ -85,11 +85,11 @@ function faults(results: Result[]): Said[] {
 const version = (side?: Side) => (side ? ` in the ${side === 'before' ? 'old' : 'new'} version` : '')
 
 const SERVICES: Record<string, string> = { 'tiles.openfreemap.org': 'OpenFreeMap (the map)', 'tiles.mapterhorn.com': 'Mapterhorn (the hills)', 'postpass.geofabrik.de': 'Postpass (single trees)' }
-const services = (addresses: string) => [...new Set(addresses.split(' ').map((address) => address.split('/')[2]))].map((host) => SERVICES[host] ?? host ?? 'a map service')
+const services = (addresses: string) => [...new Set(whole(addresses).map((address) => address.split('/')[2]))].map((host) => SERVICES[host] ?? host ?? 'a map service')
 
 const REST = 'Its words were, and where everything stands'
 /** Why a view couldn't be compared, or only in part. `where` is the version that is the reason, if it is only one. */
-const WHY: Record<Miss['kind'], (where: string, words: string) => string> = {
+const WHY: Record<Miss['kind'], (where: string, words: string, answered?: boolean) => string> = {
   shut: () => 'doesn’t open any more',
   'shut both': () => 'doesn’t open, and didn’t before this job either',
   'shut new': () => 'is new, and doesn’t open',
@@ -103,11 +103,11 @@ const WHY: Record<Miss['kind'], (where: string, words: string) => string> = {
   busy: (where) => `hadn’t finished${where} when time was up, so it wasn’t looked at`,
   restless: (where) => `never came to rest${where}, so it wasn’t looked at`,
   unsteady: (where) => `couldn’t be looked at in the same way twice${where}`,
-  map: (where, words) => `wasn’t checked, because ${list(services(words))} gave no answer${where}. ${where === version('after') ? 'The old one had its answers, so this job may have changed what it asks for. If not, trying' : 'Trying'} again may be enough`,
+  map: (where, words, answered) => `wasn’t checked, because ${list(services(words))} gave no answer${where}. ${answered ? 'The old one had its answers, so this job may have changed what it asks for. If not, trying' : 'Trying'} again may be enough`,
   outgrown: () => `is taller than its picture, so how its end looks wasn’t compared. ${REST}`,
   unread: () => `has a picture that couldn’t be read, so how it looks wasn’t compared. ${REST}`,
 }
-const reason = ({ kind, words, by }: Miss) => WHY[kind](version(by), words)
+const reason = ({ kind, words, by, answered }: Miss) => WHY[kind](version(by), words, answered)
 /** The same with the words it goes by, for whoever has to mend it. */
 const inWhole = (miss: Miss) => `${reason(miss)}${miss.words && `: ${miss.words}`}`
 const inShort = (miss: Miss) => (['map', 'unread'].includes(miss.kind) ? reason(miss) : inWhole(miss))
@@ -121,7 +121,7 @@ function misses(results: Result[]): Said[] {
   const all = results.flatMap((result) => [...(result.miss ? [result.miss] : []), ...lacking(result)].map((miss) => ({ result, miss })))
   /** What makes it another finding: which thing is gone or new, or the kind of screen. These two have one cause, whichever screens it keeps from being looked at. */
   const about = ({ kind, words }: Miss, { of, name }: View) => (['gone', 'new', 'shut new'].includes(kind) ? name : kind === 'map' ? services(words).join() : kind === 'untried' ? '' : of)
-  return grouped(all, ({ result, miss }) => [miss.kind, miss.by, about(miss, result.view)].join(' | ')).map((group) => {
+  return grouped(all, ({ result, miss }) => [miss.kind, miss.by, miss.answered, about(miss, result.view)].join(' | ')).map((group) => {
     const [{ result, miss }] = group
     return finding(miss.verdict, `${called(result.view)}, ${inShort(miss)}`, group.map((one) => one.result), results)
   })

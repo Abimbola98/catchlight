@@ -122,10 +122,28 @@ export function addresses(files: Changed[], vercel: string, readme: string, old 
 /** Addresses that the old version's site let a page ask and the new one's doesn't, though the code it is made of still has them. */
 export function blocked(code: { path: string; text: string }[], before: string, after: string): Finding[] {
   const could = lets(before), can = lets(after), still = new Map<string, string[]>()
-  for (const { path, text } of code) for (const host of hosts(text)) if (could(host) && !can(host)) still.set(host, [...(still.get(host) ?? []), path])
+  // What is under `api/` runs on the server, where a page's policy doesn't count
+  const asking = code.filter(({ path }) => !path.startsWith('api/'))
+  for (const { path, text } of asking) for (const host of hosts(text)) if (could(host) && !can(host)) still.set(host, [...(still.get(host) ?? []), path])
   return [...still].map(([host, [first, ...more]]) => {
     const have = more.length ? ` and ${more.length} more ${more.length === 1 ? 'file' : 'files'} still have` : ' still has'
     return rule('fault', `vercel.json no longer allows ${host}, which ${first}${have}, so the live site would block it.`)
+  })
+}
+
+const COMMANDS = ['test', 'build', 'check']
+
+/** The lines of package.json that the tests, the build and the check are run by. With one changed, tests can be switched off and nothing else would say. */
+export function commands(before: string, after: string): Finding[] {
+  let old: Record<string, string>, now: Record<string, string>
+  try {
+    [old, now] = [before, after].map((text) => JSON.parse(text || '{}').scripts ?? {})
+  } catch {
+    return [rule('not checked', 'package.json can’t be read, so its “test”, “build” and “check” commands weren’t compared')]
+  }
+  return COMMANDS.filter((name) => old[name] !== now[name]).map((name) => {
+    const what = now[name] === undefined ? 'has gone. See that nothing still needs it' : old[name] === undefined ? 'is new. See that it does its whole job' : 'has changed. See that it still does all it did'
+    return rule('look', `The “${name}” command in package.json ${what}. Before: ${old[name] ?? 'nothing'}. Now: ${now[name] ?? 'nothing'}`)
   })
 }
 

@@ -156,9 +156,9 @@ function cutOut(pictures: Picture[], boxes: Box[]): Picture[] {
   })
 }
 
-const FEW = 1 / 200
-/** Whether more than a few pixels of `a` are clearly unlike everything in `b` that is within a pixel of their place. */
-function strays({ w, h, pixels: a }: Picture, { pixels: b }: Picture): boolean {
+const FEW = 1 / 200, MANY = 1 / 100
+/** Whether more than this share of the pixels of `a` are clearly unlike everything in `b` that is within a pixel of their place. */
+function strays({ w, h, pixels: a }: Picture, { pixels: b }: Picture, share: number): boolean {
   const alone = (x: number, y: number, c: number) => {
     const own = a[(y * w + x) * 3 + c]
     if (Math.abs(own - b[(y * w + x) * 3 + c]) <= CLEARLY) return false
@@ -173,20 +173,22 @@ function strays({ w, h, pixels: a }: Picture, { pixels: b }: Picture): boolean {
     return own < low - CLEARLY || own > high + CLEARLY
   }
   let some = 0
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((alone(x, y, 0) || alone(x, y, 1) || alone(x, y, 2)) && ++some > w * h * FEW) return true
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((alone(x, y, 0) || alone(x, y, 1) || alone(x, y, 2)) && ++some > w * h * share) return true
   return false
 }
 
 /**
  * Whether the second picture has another drawing there. One that stands part of a pixel off, or is part of a pixel smaller, is drawn afresh: its
  * lines come out up to a pixel away, and thin ones paler. For that alone, the same map has had 1,977 pixels clearly off, where 10 are allowed. So there
- * it has to be more than a few that are off both ways: in the same plan, one pixel lower, they were 1 in 700.
+ * it has to be more than a few that are off both ways. Lines that have gone, or are new, are off one way only, so many that are off one way count too.
+ * In drawings that nobody had changed, at most 1 in 801 were off both ways and 1 in 326 one way. Lines that had gone left 1 in 54 to 1 in 18.
  */
 export function redrawn(before: Picture, after: Picture, { was, is }: Drawing): boolean {
   const [a, b] = cutOut([before, after], [was, is])
   const same = (n: number, m: number) => Math.abs(n - m) < 0.005
   const exactly = [0, 1].every((i) => same(was[i] - is[i], Math.round(was[i] - is[i]))) && [2, 3].every((i) => same(was[i], is[i]))
-  return exactly ? differs(a.pixels, b.pixels, 3) : strays(a, b) && strays(b, a)
+  if (exactly) return differs(a.pixels, b.pixels, 3)
+  return (strays(a, b, FEW) && strays(b, a, FEW)) || strays(a, b, MANY) || strays(b, a, MANY)
 }
 
 export const WIDTHS = ['phone', 'tablet', 'desktop'] as const
@@ -219,6 +221,7 @@ export interface Miss {
   kind: None['kind'] | 'shut both' | 'shut new' | 'shut now' | 'endless' | 'gone' | 'new' | 'old' | 'outgrown' | 'unread'
   words: string
   by?: Side
+  answered?: boolean // the old version was looked at, so it had the map's answers that the new one didn't
 }
 /** What came of a view in one browser. */
 export interface Result {
@@ -235,15 +238,24 @@ export interface Result {
 }
 type Judged = Pick<Result, 'changes' | 'taller' | 'outgrown' | 'miss'>
 
+/** Addresses that were joined by spaces. One may have spaces of its own, as the map's fonts do. */
+export const whole = (joined: string) => joined.split(/ (?=https?:\/\/)/)
+
 /** Sets the new version's view beside the old one's. None is for a version that has no such thing. */
 export function judge(before: Got | null, after: Got | null): Judged {
-  const [was, is] = [before, after].map((got) => (got && 'kind' in got ? got : null))
+  let [was, is] = [before, after].map((got) => (got && 'kind' in got ? got : null))
   // It may have been wrong before as well, but nobody can tell
   const wrong = after && 'seen' in after ? after.seen.wrong : []
   const miss = (kind: Miss['kind'], words = '', by?: Side, verdict: Miss['verdict'] = 'not checked'): Judged => ({ changes: { ...NONE, wrong }, miss: { verdict, kind, words, ...(by && { by }) } })
   // First of all, as without the map nobody can tell why it didn't open
   const without = [was, is].filter((got) => got?.kind === 'map')
-  if (without.length) return miss('map', [...new Set(without.flatMap((got) => got!.trouble.split(' ')))].join(' '), without.length > 1 ? undefined : was === without[0] ? 'before' : 'after')
+  // But where only the old one went without, and something came of the new one, that still has to be told
+  if (without.length && (!is || is.kind === 'map' || is.kind === 'untried')) {
+    const by = without.length > 1 ? undefined : was === without[0] ? 'before' : 'after'
+    const missed = miss('map', [...new Set(without.flatMap((got) => whole(got!.trouble)))].join(' '), by)
+    return by === 'after' && before && !was ? { ...missed, miss: { ...missed.miss!, answered: true } } : missed
+  }
+  if (was?.kind === 'map') was = { ...was, kind: 'untried' }
   if (!after) return miss('gone', '', undefined, 'fault')
   if (is?.kind === 'shut') {
     if (!before) return miss('shut new', is.trouble, undefined, 'fault')

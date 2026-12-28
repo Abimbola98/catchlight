@@ -187,9 +187,23 @@ describe('tell', () => {
     expect(said(results(() => missed('lost')))[0]).toContain('couldn’t be found')
   })
 
+  it('takes an address with spaces in it for the one service', () => {
+    const fonts = 'https://tiles.openfreemap.org/fonts/Noto Sans Regular/0-255.pbf https://tiles.openfreemap.org/fonts/Noto Sans Italic/0-255.pbf'
+    expect(said(results((v) => (v === first ? missed('map', fonts) : undefined)))[0]).toBe('not checked: Set at phone width, as it first opens, wasn’t checked, because OpenFreeMap (the map) gave no answer. Trying again may be enough')
+  })
+
+  it('doesn’t say the old version had its answers where that isn’t known', () => {
+    const map = 'https://tiles.openfreemap.org/planet'
+    const all = said(results((v) => (v === first ? missed('map', map, 'after') : v === two ? { miss: { ...missed('map', map, 'after').miss!, answered: true } } : undefined)))
+    expect(all.slice(0, 2)).toEqual([
+      'not checked: Set at phone width, as it first opens, wasn’t checked, because OpenFreeMap (the map) gave no answer in the new version. Trying again may be enough',
+      expect.stringContaining('with two people, wasn’t checked, because OpenFreeMap (the map) gave no answer in the new version. The old one had its answers'),
+    ])
+  })
+
   it('says which map service gave no answer, and to which version', () => {
     const [map, hills] = ['https://tiles.openfreemap.org/planet https://tiles.openfreemap.org/planet/14', 'https://tiles.mapterhorn.com/12/1.webp https://postpass.geofabrik.de/api?data=1']
-    const all = said(results((v) => (v === first ? missed('map', map) : v === two ? missed('map', hills, 'after') : v === card ? missed('map', map, 'before') : undefined)))
+    const all = said(results((v) => (v === first ? missed('map', map) : v === two ? { miss: { ...missed('map', hills, 'after').miss!, answered: true } } : v === card ? missed('map', map, 'before') : undefined)))
     expect(all.slice(0, 3)).toEqual([
       'not checked: Set at phone width, as it first opens, wasn’t checked, because OpenFreeMap (the map) gave no answer. Trying again may be enough',
       'not checked: Set at phone width, with two people, wasn’t checked, because Mapterhorn (the hills) and Postpass (single trees) gave no answer in the new version. The old one had its answers, so this job may have changed what it asks for. If not, trying again may be enough',
@@ -229,7 +243,7 @@ it('writes everything down in full, for whoever mends it', () => {
   const text = inFull(results((v) => (v === two ? { changes, alike: false, drawn: ['div.plan>svg'], again: { before: 'The app has stopped' } } : undefined)))
   expect(text).toBe([`${called(two)}: Chrome, Safari’s engine`, '  fault: cut | h2 | Loop', '  another size: h2 | Loop', '  drawn differently: div.plan>svg', '  moved: 2', '  the pictures differ', '  at the first try in the old version: The app has stopped', ''].join('\n'))
   // Whole addresses, and what is wrong where nothing could be compared
-  const map = missed('map', 'https://tiles.openfreemap.org/planet https://tiles.openfreemap.org/14', 'after')
+  const map: Pick<Result, 'miss'> = { miss: { ...missed('map', 'https://tiles.openfreemap.org/planet https://tiles.openfreemap.org/14', 'after').miss!, answered: true } }
   expect(inFull(results((v) => (v === two ? map : undefined), ['chrome']))).toContain('gave no answer in the new version. The old one had its answers, so this job may have changed what it asks for. If not, trying again may be enough: https://tiles.openfreemap.org/planet https://tiles.openfreemap.org/14\n')
   expect(inFull(results((v) => (v === two ? { changes, unread: 'odd.png isn’t a picture', ...missed('new') } : undefined), ['chrome']))).toMatch(/not checked: is new, .+\n {2}wrong, with nothing to compare: cut \| h2 \| Loop\n(.+\n)* {2}has a picture that couldn’t be read, .+: odd\.png isn’t a picture\n/)
 })

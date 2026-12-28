@@ -268,6 +268,16 @@ describe('the command, in a made-up project', () => {
     expect(out).toMatch(/^# 5 faults found/m)
     expect(out).not.toContain(shape)
   }, 60_000)
+  it('points to a command in package.json that is another now', async () => {
+    const file = (test: string) => JSON.stringify({ type: 'module', scripts: { test, build: 'node build.js' } })
+    git('checkout', '-qb', 'commands')
+    const base = commit({ 'package.json': file('node test.js --all') })
+    const after = commit({ 'package.json': file('node test.js --quick') })
+    git('checkout', '-q', 'main')
+
+    const { code, out } = await command('rules', '--before', base, '--after', after)
+    expect([code, out]).toEqual([0, expect.stringContaining('The “test” command in package.json has changed. See that it still does all it did. Before: node test.js --all. Now: node test.js --quick')])
+  }, 60_000)
   // The file that uses it hasn't changed
   it('names an address that the site has stopped allowing, and says so when it can’t tell', async () => {
     const site = (asks: string, more = {}) => JSON.stringify({ headers: [{ source: '/(.*)', ...more, headers: [{ key: 'Content-Security-Policy', value: `connect-src 'self' ${asks}` }] }] })
