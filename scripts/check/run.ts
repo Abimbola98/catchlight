@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { KEPT, todays, type Figures } from './figures.ts'
+import { ipad } from './ipad.ts'
 import { keepFile, oldSets } from './oldSets.ts'
 import { photo } from './photo.ts'
 import { screens } from './screens.ts'
@@ -235,7 +236,7 @@ async function theSize({ before, after, unpack, build, figures }: Job): Promise<
 }
 
 // A check with no line here counts as one that wasn't run
-const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets, photo: thePhoto, time: theTime, size: theSize }
+const CHECKS: Partial<Record<Check, (job: Job) => Promise<Finding[]>>> = { tests, rules: workingRules, names: guideNames, screens: everyScreen, sets: savedSets, photo: thePhoto, time: theTime, size: theSize, ipad: async (job) => [await ipad(await job.unpack(job.after))] }
 
 function asked(args: string[]) {
   const text = { type: 'string' } as const

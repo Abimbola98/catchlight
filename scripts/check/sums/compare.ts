@@ -8,6 +8,7 @@ export interface Drawing { failed: string; passes: number; ready: number; ms: nu
 
 // In stops: how much further from a reading a photo may get, what is only grain, and how far apart the two browsers may draw
 export const LIMIT = 0.05, GRAIN = 0.1, ENGINES = 0.5
+const IPAD = 20 // out of 255: how far apart Chrome and the simulated iPad may show a square
 const BLACK = 0.18 / 64 // added to every block, so that the grain in a black one doesn't count for stops
 
 const found = (verdict: Verdict, says: string): Finding => ({ check: 'photo', verdict, says })
@@ -18,7 +19,7 @@ export const stops = (n: number) => `${Math.abs(n).toFixed(2)} ${Math.abs(n) < 1
 const way = (n: number) => (n < 0 ? 'darker' : 'brighter')
 const at = (where: string) => (where === 'backdrop' ? 'the backdrop' : where)
 // Running out of time with some of it drawn says that this Mac was busy or the photo is slower, and neither is a fault
-const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
+export const onlySlow = (failed: string) => /^only [1-9]\d* of /.test(failed)
 
 /** A finding, and what it is about, so that the same from both browsers is said once. */
 export interface About { key: string; finding: Finding }
@@ -104,3 +105,20 @@ export function once<T extends About>(found: { browser: string; all: T[] }[]): {
     return { browser: first.browser, about: { ...first.about, finding: { ...finding, says: `In ${first.browser}, ${finding.says}` } } }
   })
 }
+
+/** The photo as the simulated iPad shows it against Chrome's: how bright each square is, out of 255. */
+export function judgeIpad(chrome: number[], ipad: number[]): Finding {
+  const says = (verdict: Verdict, words: string): Finding => ({ check: 'ipad', verdict, says: words })
+  if (!ipad.length || ipad.length !== chrome.length || ![...chrome, ...ipad].every(real)) return says('not checked', 'Couldn’t compare the simulated iPad’s photo with Chrome’s, as they can’t be measured alike')
+  // Named for what it is: this is how an image too many has shown itself
+  if (ipad.every((n) => n < 1)) return says('fault', 'The photo comes out black in the simulated iPad')
+  const worst = Math.ceil(Math.max(...ipad.map((n, i) => Math.abs(n - chrome[i]))))
+  if (worst > IPAD) return says('fault', `The simulated iPad draws a different photo from Chrome: where they differ most, by ${worst} out of 255`)
+  return says('passed', `The simulated iPad shows the photo as Chrome does, within ${worst} out of 255`)
+}
+
+/**
+ * Whether these images are more than an older iPad's chip holds for one pixel, which is 256 bits. Each name says
+ * how many bits each of its four numbers has.
+ */
+export const roomy = (layers: string) => layers.split(' ').reduce((bits, name) => bits + 4 * Number(/\d+/.exec(name)), 0) > 256

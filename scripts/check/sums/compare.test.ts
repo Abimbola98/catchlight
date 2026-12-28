@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apart, judgeEngines, judgePicture, judgeReadings, once, readings, type Drawing } from './compare.ts'
+import { apart, judgeEngines, judgeIpad, judgePicture, judgeReadings, once, readings, roomy, type Drawing } from './compare.ts'
 
 const drawn = (gap: number, used = 300): Drawing => ({
   failed: '', passes: 120, ready: 0, ms: 30, layers: 'RGBA32F', spots: [{ where: 'Person 1, camera right', gap, used }], blocks: [0.18, 0.18], shown: [118, 118], across: 2, picture: '',
@@ -64,4 +64,21 @@ describe('said once for both browsers', () => {
     expect(once([{ browser: 'Chrome', all: chrome }, { browser: 'Safari’s engine', all: safari }])).toEqual([{ about: chrome[0] }]))
   it('names the browser where only one says it', () =>
     expect(once([{ browser: 'Chrome', all: [] }, { browser: 'Safari’s engine', all: safari }])[0].about.finding.says).toMatch(/^In Safari’s engine, x: at Person 1/))
+})
+
+describe('the simulated iPad against Chrome', () => {
+  const chrome = [118, 40, 200]
+  it('passes what differs by 4 out of 255', () => expect(judgeIpad(chrome, [118, 44, 200])).toMatchObject({ check: 'ipad', verdict: 'passed' }))
+  it('allows 20 and no more', () => {
+    expect(judgeIpad(chrome, [118, 60, 200]).verdict).toBe('passed')
+    expect(judgeIpad(chrome, [118, 61, 200]).verdict).toBe('fault')
+  })
+  it('finds a square 130 out', () => expect(judgeIpad(chrome, [118, 170, 200])).toMatchObject({ verdict: 'fault', says: expect.stringContaining('130 out of 255') }))
+  it('finds a black photo, and calls it black', () => expect(judgeIpad(chrome, [0, 0, 0])).toMatchObject({ verdict: 'fault', says: expect.stringContaining('black') }))
+  it.each([[[]], [[118, 40]], [[118, null as never, 200]]])('never passes what it could not compare (%j)', (ipad) =>
+    expect(judgeIpad(chrome, ipad).verdict).toBe('not checked'))
+  it('knows the images an older iPad has no room for', () => {
+    expect(roomy('RGBA32F RGBA16F RGBA16F')).toBe(false)
+    expect(roomy('RGBA32F RGBA32F RGBA32F')).toBe(true)
+  })
 })

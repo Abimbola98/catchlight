@@ -135,7 +135,10 @@ const draw = (set: Saved, how: How = {}) => drawing(set, how, true)
 declare global { interface Window { photo: { draw: typeof draw } } }
 window.photo = { draw }
 
-/** For a browser that no script can steer, such as the simulator's: opened with `?post`, it posts what it drew. */
+/**
+ * For a browser that no script can steer, such as the simulator's: opened with `?post`, it posts what it drew. It
+ * sends back what it was opened with, so that a page left open from an earlier check isn't taken for this one.
+ */
 async function post() {
   let answer
   try {
@@ -145,6 +148,6 @@ async function post() {
   } catch (e) {
     answer = { failed: (e as Error).message, layers: '', shown: [], picture: '' }
   }
-  await fetch('/answer', { method: 'POST', body: JSON.stringify(answer) })
+  await fetch('/answer', { method: 'POST', body: JSON.stringify({ asked: location.search, ...answer }) })
 }
-if (location.search === '?post') void post()
+if (location.search.startsWith('?post')) void post()
