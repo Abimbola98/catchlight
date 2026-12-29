@@ -126,7 +126,7 @@ describe('drawing the photo on different graphics cards', () => {
   })
 
   it.each([512, 256])('wires uDof, uDemod, and uAperture correctly on a %i-bit card for lens > 0 vs lens === 0', (room) => {
-    // PhotoView (lens > 0) with custom diaphragm profile while filtering is active (samples < 400)
+    // PhotoView (lens > 0) with custom diaphragm profile
     const onPhoto = card(room)
     const ap = { blades: 9, roundness: 0.35, rot: 0.17, catEye: 0.28 }
     const photo = start(onPhoto, (v) => ({ ...v, aperture: ap }))
@@ -139,7 +139,7 @@ describe('drawing the photo on different graphics cards', () => {
     expect(photo.failed).not.toHaveBeenCalled()
     photo.tracer.dispose()
 
-    // SetView (lens === 0): keeps legacy demodulation while filtering (samples < 400), turns off uDemod once converged (>= 400)
+    // SetView (lens === 0): keeps legacy demodulation for as long as it filters, which is to the last pass
     const onSet = card(room)
     const setView = start(onSet, (v) => ({ ...v, lens: 0, aperture: undefined }))
     setView.tracer.target = 64
@@ -151,9 +151,26 @@ describe('drawing the photo on different graphics cards', () => {
     setView.tracer.target = 500
     setView.run(20)
     expect(setView.tracer.count).toBe(500)
-    expect(onSet.uniforms.uDemod).toBe(0)
+    expect(onSet.uniforms.uDemod).toBe(1)
     expect(setView.failed).not.toHaveBeenCalled()
     setView.tracer.dispose()
+  })
+
+  it.each([['the photo', 0.005], ['the 3D view', 0]])('goes on smoothing %s to the last pass, so that its grain never comes back', (_, lens) => {
+    const on = card(512)
+    const { tracer, run } = start(on, (v) => ({ ...v, lens }))
+    const times = [1, 3, 4, 31, 32, 127, 128, 330, 399, 400, 420, tracer.target].map((passes) => {
+      tracer.target = passes
+      run(40)
+      expect(tracer.count).toBe(passes)
+      on.drawn.length = 0
+      void tracer.snapshot()
+      return on.drawn.filter((into) => into === 'RGBA32F').length
+    })
+    expect(times.at(-1)).toBeGreaterThan(0)
+    // Never more than one time fewer than just before, or what that took off would come back all at once
+    times.slice(1).forEach((now, i) => expect(times[i] - now).toBeLessThanOrEqual(1))
+    tracer.dispose()
   })
 
   it('says so when there is not enough room even for that', () => {
