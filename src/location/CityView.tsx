@@ -101,6 +101,17 @@ export default function CityView({ day }: { day: DayLine }) {
   const frame = finder(frameTangents(camera), size[0], size[1])
   const refused = state?.phase === 'refused'
   const showing = !asking && !refused
+  // A phone's view is so small that at the top they would lie over somebody's face
+  const small = size[0] < 490 && size[1] < 500
+  const dials = mode === 'lens' && (
+    <>
+      <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => set({ focal }, 'focal')} />
+      <Length
+        label="Distance" value={away} min={0.35} max={20}
+        onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); set({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
+      />
+    </>
+  )
 
   return (
     <div ref={box} className="city">
@@ -115,15 +126,8 @@ export default function CityView({ day }: { day: DayLine }) {
       {showing && (
         <div className="city-tools">
           <Segmented label="Where you look from" value={mode} options={[{ id: 'round', name: 'Look round' }, { id: 'lens', name: 'Through the lens' }]} onChange={setMode} />
-          {mode === 'lens' ? (
-            <>
-              <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => set({ focal }, 'focal')} />
-              <Length
-                label="Distance" value={away} min={0.35} max={20}
-                onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); set({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
-              />
-            </>
-          ) : <button type="button" className="btn small" onClick={() => city.current?.home()}>Reset view</button>}
+          {mode === 'round' && <button type="button" className="btn small" onClick={() => city.current?.home()}>Reset view</button>}
+          {!small && dials}
           {(state?.gap ?? 0) > 1.5 && (
             <Segmented label="Where they stand" value={onTop ? 'top' : 'ground'} options={[{ id: 'ground', name: 'On the ground' }, { id: 'top', name: 'On top', title: 'For a bridge, a roof or raised steps' }]} onChange={(v) => setChoice(v === 'top')} />
           )}
@@ -159,13 +163,16 @@ export default function CityView({ day }: { day: DayLine }) {
           </div>
         </div>
       )}
-      {state && showing && state.progress < 0.98 && <p className="city-wait" role="status">{kind === 'google' ? `Loading the city, ${Math.round(state.progress * 100)}%` : 'Loading the buildings…'}</p>}
       {showing && (
-        <p className="city-credit">
-          {kind === 'google' && <b translate="no">Google Maps</b>}
-          {state?.credits && <span>{state.credits}</span>}
-          {kind === 'google' && <span>Person, camera, sun and shadows added by Catchlight</span>}
-        </p>
+        <div className="city-foot">
+          {state && state.progress < 0.98 && <p className="city-wait" role="status">{kind === 'google' ? `Loading the city, ${Math.round(state.progress * 100)}%` : 'Loading the buildings…'}</p>}
+          {small && dials && <div className="city-dials">{dials}</div>}
+          <p className="city-credit">
+            {kind === 'google' && <b translate="no">Google Maps</b>}
+            {state?.credits && <span>{state.credits}</span>}
+            {kind === 'google' && <span>Person, camera, sun and shadows added by Catchlight</span>}
+          </p>
+        </div>
       )}
     </div>
   )

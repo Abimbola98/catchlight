@@ -1,14 +1,16 @@
 import { formatStops } from '../engine/photometry.ts'
 import type { Units } from '../state.ts'
 
-/** Lengths as people say them on set: 1.35 m, or 4′ 5″. */
-export function formatLength(m: number, units: Units): string {
-  if (units === 'm') return `${m.toFixed(2)} m`
-  const inches = Math.round(m * 39.3700787)
+/** 4′ 5″, or 4′ 5.2″ with one decimal. */
+function feetAndInches(m: number, decimals = 0): string {
+  const inches = Number((m * 39.3700787).toFixed(decimals))
   const feet = Math.floor(Math.abs(inches) / 12)
-  const rest = Math.abs(inches) % 12
-  return `${inches < 0 ? '−' : ''}${feet}′${rest ? ` ${rest}″` : ''}`
+  const rest = (Math.abs(inches) % 12).toFixed(decimals)
+  return `${inches < 0 ? '−' : ''}${feet}′${Number(rest) ? ` ${rest}″` : ''}`
 }
+
+/** Lengths as people say them on set: 1.35 m, or 4′ 5″. */
+export const formatLength = (m: number, units: Units): string => (units === 'm' ? `${m.toFixed(2)} m` : feetAndInches(m))
 
 /** A depth span as photographers say it: 15 cm, 4.5 cm, 1.45 m, or 6″, 4′ 9″. */
 export function formatDepth(metres: number, units: Units): string {
@@ -31,19 +33,25 @@ export function formatSharpRange(near: number, far: number, units: Units): strin
   return `${formatLength(near, 'ft')} to ${formatLength(far, 'ft')}`
 }
 
-/** Compact sharp range for tight labels and shot cards: "1.9–2.1 m", "1.97–2.03 m", or "1.9 m–∞". */
+/** How many decimals tell two figures apart that differ by this much. */
+const telling = (apart: number) => Math.min(6, Math.max(0, Math.ceil(-Math.log10(apart))))
+
+/**
+ * Compact sharp range for tight labels and shot cards: "1.9–2.1 m", "1.97–2.03 m", or "1.9 m–∞". The shallower it is, the
+ * finer the figures, however far away, so that it never says the same distance twice.
+ */
 export function formatSharpCompact(near: number, far: number, units: Units): string {
   if (!Number.isFinite(far)) {
     if (units === 'm') return `${near.toFixed(near < 10 ? 1 : 0)} m–∞`
     return `${formatLength(near, 'ft')}–∞`
   }
+  const deep = far - near
   if (units === 'm') {
-    const tight = far - near < 0.3 && far < 10
-    const a = near.toFixed(tight ? 2 : near < 10 ? 1 : 0)
-    const b = far.toFixed(tight ? 2 : far < 10 ? 1 : 0)
-    return `${a}–${b} m`
+    const say = (m: number) => m.toFixed(Math.max(telling(deep), deep < 0.3 ? 2 : deep < 3 || m < 10 ? 1 : 0))
+    return `${say(near)}–${say(far)} m`
   }
-  return `${formatLength(near, 'ft')}–${formatLength(far, 'ft')}`
+  const decimals = telling(deep * 39.3700787)
+  return `${feetAndInches(near, decimals)}–${feetAndInches(far, decimals)}`
 }
 
 /** Reads "1.35", "135cm", "4'5", "4 ft 5 in" or "53in" and gives metres. */

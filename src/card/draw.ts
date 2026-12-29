@@ -14,7 +14,7 @@ import { clock } from '../location/spot.ts'
 import { isBare } from '../location/trees.ts'
 import type { Units } from '../state.ts'
 import { type Now, readLight, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
+import { NOSE, type P2, SHOULDERS, type Box as Spot, around, boardOutline, gearPoints, hull, labelSpot, noteSpot, settle } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
 import type { CardItem, CardText, Cell } from './facts.ts'
 
@@ -99,13 +99,21 @@ function line(g: G, a: P2, b: P2, stroke: string, width = 2, dash: number[] = []
   g.setLineDash([])
 }
 
-/** A small white label, optionally led by a light's letter. */
-function pill(g: G, words: string, x: number, y: number, b: Box, letter?: { tag: string; color: string }) {
+/** A small white label and where its middle belongs, optionally led by a light's letter. */
+interface Label { words: string; at: P2; letter?: { tag: string; color: string } }
+
+const TALL = 38
+/** Where a label can stand in the box, with half its width and height. */
+function stand(g: G, b: Box, { words, at, letter }: Label): Spot {
   g.font = figures(25)
-  const w = g.measureText(words).width + 22 + (letter ? 32 : 0)
-  const h = 38
-  const cx = Math.min(b.x + b.w - w / 2 - 8, Math.max(b.x + w / 2 + 8, x))
-  const cy = Math.min(b.y + b.h - h / 2 - 8, Math.max(b.y + h / 2 + 8, y))
+  const [w, h] = [(g.measureText(words).width + 22 + (letter ? 32 : 0)) / 2, TALL / 2]
+  return [clamp(at[0], b.x + w + 8, b.x + b.w - w - 8), clamp(at[1], b.y + h + 8, b.y + b.h - h - 8), w, h]
+}
+
+function pill(g: G, b: Box, label: Label) {
+  const { words, letter } = label
+  const [cx, cy, half] = stand(g, b, label)
+  const [w, h] = [half * 2, TALL]
   g.beginPath()
   g.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2)
   g.fillStyle = '#fffffff2'
@@ -220,7 +228,6 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
     sun = at
     line(g, at, them, SUN, 4, [14, 9])
     sunMark(g, ...at, 19)
-    pill(g, `${Math.round(outdoors.altitude)}° up`, at[0], at[1] + 44, b)
   }
 
   const lit = s.lights.flatMap((l, i) => (l.on ? [{ l, e: emitters[i], r: readLight(now, i), mod: modifierFor(lightSpec(l.specId), l.modifierId) }] : []))
@@ -266,9 +273,7 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   }
   cameraMark(g, ...eye, -turn, Math.max(2, v.k / 75))
 
-  // Labels last, so that nothing covers them
   const along = (a: P2, c: P2, t: number): P2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t]
-  pill(g, formatLength(Math.hypot(camera.x - mid.x, camera.z - mid.z), units), ...along(them, eye, 0.62), b)
   const tags = lit.map(({ l, e, mod }): P2 => {
     const from = standpoint(l.aim, s)
     const out = Math.atan2(l.x - from.x, l.z - from.z)
@@ -279,17 +284,34 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.filter(isUp).map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
   const pair = s.second ? people(s).map((p): P2 => [X(p.x), Y(p.z)]) : []
   const named = pair.map((q, i) => labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28))
-  lit.forEach(({ l, e, r }, i) => {
-    const at = P(e.pos)
-    const goal = P(r.from)
-    if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) > 100) pill(g, formatLength(r.distance, units), ...noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45), b)
-    pill(g, formatPower(l.power), ...tags[i], b, { tag: l.tag, color: tagColor(l.tag) })
-  })
-  named.forEach((q, i) => {
-    const { total } = faces(reading)[i]
-    pill(g, total > 0 ? formatAperture(metered(total, camera)) : 'no light', ...q, b, { tag: `${i + 1}`, color: '#dcdcd7' })
-  })
-  say(g, 'Each square is 1 m', b.x + 16, b.y + b.h - 16, text(20), SOFT)
+  const labels: Label[] = [
+    ...(sun ? [{ words: `${Math.round(outdoors!.altitude)}° up`, at: [sun[0], sun[1] + 44] as P2 }] : []),
+    { words: formatLength(Math.hypot(camera.x - mid.x, camera.z - mid.z), units), at: along(them, eye, 0.62) },
+    ...lit.map(({ l }, i) => ({ words: formatPower(l.power), at: tags[i], letter: { tag: l.tag, color: tagColor(l.tag) } })),
+    ...named.map((at, i) => {
+      const { total } = faces(reading)[i]
+      return { words: total > 0 ? formatAperture(metered(total, camera)) : 'no light', at, letter: { tag: `${i + 1}`, color: '#dcdcd7' } }
+    }),
+    ...lit.flatMap(({ e, r }) => {
+      const [at, goal] = [P(e.pos), P(r.from)]
+      if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) <= 100) return []
+      return [{ words: formatLength(r.distance, units), at: noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45) }]
+    }),
+  ]
+  const squares = 'Each square is 1 m'
+  say(g, squares, b.x + 16, b.y + b.h - 16, text(20), SOFT)
+  const long = g.measureText(squares).width / 2
+  // Labels last, so that nothing covers them. If two would lie on top of each other, the later one makes way.
+  const mark = Math.max(2, v.k / 75)
+  // `settle` counts from the corner of its page and keeps 4 pixels off its edge, and a label here keeps 8 off the plan's
+  const paged = ([x, y, ...size]: Spot): Spot => [x - b.x - 4, y - b.y - 4, ...size]
+  const spots = settle(
+    labels.map((l) => paged(stand(g, b, l))),
+    [paged([b.x + 16 + long, b.y + b.h - 22, long, 10])],
+    [...people(s).map((p): Spot => [X(p.x), Y(p.z), (0.26 * v.k * p.tall) / 1.75, (0.16 * v.k * p.tall) / 1.75]), [...eye, 10 * mark, 15 * mark] as Spot, ...lit.map(({ e }): Spot => [...P(e.pos), 24, 24])].map(paged),
+    [b.w - 8, b.h - 8],
+  )
+  labels.map((l, i): Label => ({ ...l, at: [spots[i][0] + b.x + 4, spots[i][1] + b.y + 4] })).reverse().forEach((l) => pill(g, b, l))
 }
 
 /** The street from above with north up, as the sun leaves it at the chosen time. */
@@ -341,7 +363,7 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
     line(g, pin, at, '#7a4d00', 7)
     line(g, pin, at, '#ffc21a', 4)
     sunMark(g, ...at, 20)
-    pill(g, clock(plan.minutes), at[0], at[1] + (at[1] > pin[1] ? -42 : 42), b)
+    pill(g, b, { words: clock(plan.minutes), at: [at[0], at[1] + (at[1] > pin[1] ? -42 : 42)] })
   }
   cameraMark(g, ...eye, plan.heading * RAD + Math.PI, 2.1)
   g.beginPath()
@@ -363,25 +385,35 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
   say(g, site ? `© OpenStreetMap contributors${site.land ? ', Mapterhorn' : ''}` : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
 }
 
-/** Small labels with large figures under them, in columns this wide. */
-function row(g: G, cells: Cell[], x: number, y: number, wide: number[], px: number) {
+/** How wide each column is, and how large the figures are. */
+interface Columns { wide: number[]; px: number }
+/** How far a figure keeps from the next column. */
+const APART = 14
+
+/** Small labels with large figures under them. */
+function row(g: G, cells: Cell[], x: number, y: number, { wide, px }: Columns) {
   cells.forEach(([label, value], i) => {
     if (value) {
       say(g, label, x, y + 20, text(21), SOFT, wide[i] - 10)
-      say(g, value, x, y + 26 + px, figures(px), INK, wide[i] - 14)
+      say(g, value, x, y + 26 + px, figures(px), INK, wide[i] - APART)
     }
     x += wide[i]
   })
 }
 
-/** The camera's settings on one line. Each column is as wide as its words, so that none is cut, and the figures are smaller if they must be. */
-function cameraRow(g: G, cells: Cell[], x: number, y: number, w: number) {
+/**
+ * Columns that these rows can share. Each is as wide as its words, so that none is cut, and the figures are smaller if they
+ * must be. `even` ones are all as wide as each other, as long as everything fits.
+ */
+function columns(g: G, rows: Cell[][], w: number, px: number, even = false): Columns {
+  const count = Math.max(0, ...rows.map((cells) => cells.length))
   const width = (words: string, font: string) => { g.font = font; return g.measureText(words).width }
-  const need = (px: number) => cells.map(([label, value]) => Math.max(width(label, text(21)), width(value, figures(px))))
-  const spare = (px: number) => (w - need(px).reduce((sum, n) => sum + n, 0)) / cells.length
-  let px = cells.length > 9 ? 34 : cells.length > 8 ? 36 : 42
+  const widest = (px: number) => Array.from({ length: count }, (_, i) =>
+    Math.max(...rows.map((cells) => (cells[i][1] ? Math.max(width(cells[i][0], text(21)), width(cells[i][1], figures(px))) : 0))))
+  if (even && widest(px).every((n) => n + APART <= w / count)) return { wide: Array(count).fill(w / count), px }
+  const spare = (px: number) => (w - widest(px).reduce((sum, n) => sum + n, 0)) / count
   while (spare(px) < 20 && px > 24) px -= 2
-  row(g, cells, x, y, need(px).map((n) => n + spare(px)), px)
+  return { wide: widest(px).map((n) => n + spare(px)), px }
 }
 
 const rule = (g: G, y: number) => { g.fillStyle = RULE; g.fillRect(M, y, IN, 2) }
@@ -410,10 +442,13 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))
   y += photo.h + 30
 
-  cameraRow(g, t.camera, M, y, IN)
+  row(g, t.camera, M, y, columns(g, [t.camera], IN, t.camera.length > 9 ? 34 : t.camera.length > 8 ? 36 : 42))
   y += 96
 
   const names = 500
+  const entries = [...t.people, ...t.items]
+  // The same columns all the way down, so that each entry's figures stand under the last one's. With two people there is a reading for each, which takes one more.
+  const shared = columns(g, entries.map((i) => i.cells), IN - names, t.people.length ? 30 : 34, true)
   const entry = (i: CardItem) => {
     rule(g, y)
     y += 24
@@ -429,12 +464,10 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     }
     say(g, i.name, M + 72, y + 26, text(31, 600), INK, names - 90)
     const under = wrap(g, i.detail, M + 72, y + 36, 25, names - 90)
-    // Equal columns, so that each entry's figures stand under the last one's. With two people there is a reading for each, which takes one more.
-    row(g, i.cells, M + names, y - 4, i.cells.map(() => (IN - names) / i.cells.length), i.cells.length > 5 ? 30 : 34)
+    row(g, i.cells, M + names, y - 4, shared)
     y = Math.max(y + 84, under + 14)
   }
-  t.people.forEach(entry)
-  t.items.forEach(entry)
+  entries.forEach(entry)
 
   if (t.place) {
     rule(g, y)

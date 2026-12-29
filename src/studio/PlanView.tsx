@@ -4,13 +4,13 @@ import { lightSpec, modifierFor } from '../engine/gear.ts'
 import { bounces, faces, glance, metered, panelCard, standing } from '../engine/meter.ts'
 import { depthOfField, focusDistanceOf } from '../engine/optics.ts'
 import { exposureScale, formatAperture, formatStops, luxSecondsFor } from '../engine/photometry.ts'
-import { NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint, withPerson } from '../engine/scene.ts'
+import { type LightItem, NAMES, WHO, aimPoint, asItStands, cameraFrame, frameTangents, headPoint, isUp, middle, people, standpoint, withPerson } from '../engine/scene.ts'
 import { type Vec3, DEG, clamp } from '../engine/vec.ts'
 import { type Selection, useApp } from '../state.ts'
 import { aside, formatLength } from '../ui/format.ts'
 import { type Line, contour, lightField } from './field.ts'
 import { readLight, tagColor, useChanges, useNow } from './reading.ts'
-import { type Box, NOSE, type P2, type PlanFrame, SHOULDERS, around, beside, boardOutline, gearPoints, hull, labelSpot, nearby, noteSpot, overlap, path } from './silhouette.ts'
+import { type Box, NOSE, type P2, type PlanFrame, SHOULDERS, around, beside, boardOutline, gearPoints, hull, labelSpot, nearby, noteSpot, overlap, path, settle } from './silhouette.ts'
 
 const tone = (v: number) => {
   const x = 0.2 * (v / 0.18) ** 1.18
@@ -18,7 +18,16 @@ const tone = (v: number) => {
   return y <= 0.0031308 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055
 }
 
-export function PlanView() {
+/** Half the width and height of a light's or a person's label, and a pixel to spare. */
+const TAG = [34, 11] as const
+
+function lightName(l: LightItem) {
+  const spec = lightSpec(l.specId)
+  return `${l.tag}: ${spec.short}, ${modifierFor(spec, l.modifierId).short}`
+}
+
+/** `start` is the size it has until the page has given it one. */
+export function PlanView({ start = [600, 500] }: { start?: P2 }) {
   const now = useNow()
   const { scene, emitters, reading, outdoors } = now
   const does = useChanges()
@@ -28,7 +37,7 @@ export function PlanView() {
   const units = useApp((s) => s.units)
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [size, setSize] = useState<P2>([600, 500])
+  const [size, setSize] = useState(start)
   const [own, setOwn] = useState<PlanFrame | null>(null)
   const [held, setHeld] = useState<PlanFrame | null>(null)
   const [levels, setLevels] = useState<{ f: number; own: boolean; lines: Line[] }[]>([])
@@ -56,22 +65,41 @@ export function PlanView() {
   const mid = middle(scene)
   const face = all.reduce((sum, s) => sum + headPoint(s)[1], 0) / all.length
 
+  const frame = cameraFrame(camera, mid)
+  const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
+  /** How large the camera is drawn: it grows with the plan, but stays large enough to see. */
+  const cameraSize = Math.max(v.k, 70) / 100
+
+  const bar = v.k > 90 ? 0.5 : v.k > 40 ? 1 : 2
+  /** What words keep clear of when they have to move: everyone, the camera and the lights. */
+  const drawn = useMemo((): Box[] => [
+    ...people(scene).map((s): Box => [X(s.x), Y(s.z), (0.26 * v.k * s.tall) / 1.75, (0.16 * v.k * s.tall) / 1.75]), [X(scene.camera.x), Y(scene.camera.z), 14, 16],
+    ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16]),
+  ], [scene, v, X, Y])
+  /** The same for words that the camera is drawn over, as it would hide them: all that it covers, whichever way it is turned. */
+  const drawnOver = useMemo((): Box[] => {
+    // With its outline it reaches 9.2 to either side and 15.7 to the back
+    const [sin, cos] = [Math.abs(Math.sin(camYaw)) * cameraSize, Math.abs(Math.cos(camYaw)) * cameraSize]
+    return [...drawn, [X(scene.camera.x), Y(scene.camera.z), 9.2 * cos + 15.7 * sin, 9.2 * sin + 15.7 * cos]]
+  }, [drawn, scene, X, Y, camYaw, cameraSize])
+  /** The scale bar and its words. */
+  const scaleBox = useMemo((): Box => [35 + (bar * v.k) / 2, h - 19, 21 + (bar * v.k) / 2, 7], [bar, v, h])
   /** Where each light's label goes: behind it, seen from what it points at. */
-  const lightTags = useMemo(() => scene.lights.map((l): P2 => {
+  const lightTags = useMemo(() => settle(scene.lights.map((l): Box => {
     const from = standpoint(l.aim, scene)
     const away = Math.atan2(l.x - from.x, l.z - from.z)
     const back = (0.3 + modifierFor(lightSpec(l.specId), l.modifierId).depth) * v.k
-    return [clamp(X(l.x) + Math.sin(away) * back, 46, w - 46), clamp(Y(l.z) + Math.cos(away) * back, 16, h - 16)]
-  }), [scene, v, w, h, X, Y])
+    return [clamp(X(l.x) + Math.sin(away) * back, 46, w - 46), clamp(Y(l.z) + Math.cos(away) * back, 16, h - 16), ...TAG]
+  }), [scaleBox], drawnOver, [w, h]), [scene, v, w, h, X, Y, scaleBox, drawnOver])
   /** Where two people stand on the screen. One person needs no labels, so none then. */
   const pair = useMemo(() => (scene.second ? people(scene).map((s): P2 => [X(s.x), Y(s.z)]) : []), [scene, X, Y])
   const tags = useMemo(() => {
     const busy: P2[] = [...lightTags, ...[...scene.lights, ...scene.panels, scene.camera].map((o): P2 => [X(o.x), Y(o.z)])]
-    return pair.map((q, i): P2 => {
+    return settle(pair.map((q, i): Box => {
       const [x, y] = labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 38, 0.2 * v.k + 16)
-      return [clamp(x, 40, w - 40), clamp(y, 16, h - 16)]
-    })
-  }, [scene, pair, lightTags, v, w, h, X, Y])
+      return [clamp(x, 40, w - 40), clamp(y, 16, h - 16), ...TAG]
+    }), [scaleBox, ...lightTags.map((at): Box => [...at, ...TAG])], drawnOver, [w, h])
+  }, [scene, pair, lightTags, v, w, h, X, Y, scaleBox, drawnOver])
 
   // The light on the floor plan, at the height of the face
   const quick = !!held
@@ -224,9 +252,7 @@ export function PlanView() {
 
   /* ---- Drawing ---- */
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
-  const frame = cameraFrame(camera, mid)
   const [tanX] = frameTangents(camera)
-  const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
   const dof = depthOfField(camera, focusDistanceOf(scene))
   const horiz = Math.hypot(frame.fwd[0], frame.fwd[2]) || 1
   const floorRun = (d: number) => (d - (face - camera.height) * frame.fwd[1]) / horiz
@@ -257,7 +283,6 @@ export function PlanView() {
     return out.join('')
   }, [world, w, h, v.k, X, Y])
 
-  const bar = v.k > 90 ? 0.5 : v.k > 40 ? 1 : 2
   const turnHandle = (sel: NonNullable<Selection>, x: number, z: number, yaw: number, len: number) => {
     const a = (yaw * Math.PI) / 180
     const [hx, hy] = [X(x) + Math.sin(a) * len, Y(z) + Math.cos(a) * len]
@@ -272,11 +297,7 @@ export function PlanView() {
   }
 
   // What each board does goes beside it, where it covers nothing
-  const written = [...lightTags, ...tags].map(([x, y]): Box => [x, y, 34, 11])
-  const busy: Box[] = [
-    ...all.map((s): Box => [X(s.x), Y(s.z), (0.26 * v.k * s.tall) / 1.75, (0.16 * v.k * s.tall) / 1.75]), [X(camera.x), Y(camera.z), 14, 16],
-    ...written, ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16]),
-  ]
+  const written = [scaleBox, ...[...lightTags, ...tags].map((at): Box => [...at, ...TAG])]
   const boards = scene.panels.map((p) => {
     const outline = boardOutline(panelCard(p), P)
     const on = is('panel', p.id)
@@ -284,8 +305,8 @@ export function PlanView() {
     const most = mainChange(p, list)
     const words = !isUp(p) ? 'off' : most ? `${formatStops(most.stops)}${on ? ` ${partName(most)}` : ''}` : list ? 'no change' : ''
     const half = 9 + words.length * 2.9
-    const at = beside(outline, Math.atan2(p.x - mid.x, p.z - mid.z), half, 10, busy, [w, h])
-    if (words) for (const list of [written, busy]) list.push([...at, half, 10])
+    const [at] = settle([[...beside(outline, Math.atan2(p.x - mid.x, p.z - mid.z), half, 10, [...drawn, ...written], [w, h]), half, 10]], written, drawn, [w, h])
+    if (words) written.push([...at, half, 10])
     return { p, outline, on, words, half, at, quiet: !most }
   })
   // How far the chosen light is goes along its line, or as near there as it covers no other words
@@ -299,13 +320,14 @@ export function PlanView() {
     const words = [formatLength(r.distance, units), aside(r.fromLens)]
     const half = Math.max(...words.map((t) => t.length)) * 2.4
     const along = noteSpot(from, to, 0.5, [...pair, ...tags], 0.27 * v.k + 24)
-    const at = overlap(along, half, 14, written) ? nearby(along, half, 14, busy, [w, h]) : along
+    const at = overlap(along, half, 14, written) ? nearby(along, half, 14, [...drawnOver, ...written], [w, h]) : along
     // A line's label keeps 5 pixels off a box, which bare words can do without
-    busy.push([...at, half - 5, 9])
+    written.push([...at, half - 5, 9])
     return { words, at }
   })()
   // Each line is labelled where there is room and nothing else is written, close to the subject if possible
   const taken: P2[] = [...all, camera, ...scene.lights, ...scene.panels].map((o) => [o.x, o.z])
+  const busy = [...drawn, ...written]
   const labels = levels.map(({ lines }) => {
     let best = 0.1
     let label: P2 | null = null
@@ -392,11 +414,8 @@ export function PlanView() {
 
         {scene.lights.map((l, i) => {
           const e = emitters[i]
-          const spec = lightSpec(l.specId)
-          const mod = modifierFor(spec, l.modifierId)
-          const g = gearPoints(e, mod)
+          const g = gearPoints(e, modifierFor(lightSpec(l.specId), l.modifierId))
           const on = is('light', l.id)
-          const r = readLight(now, i)
           const shell = hull([...g.shell, ...g.head].map(P))
           const [lx, ly] = P(e.pos)
           const target = aimPoint(l.aim, scene)
@@ -407,13 +426,23 @@ export function PlanView() {
               <circle cx={lx} cy={ly} r={20} className="hit" />
               <path d={path(shell)} className="shell" />
               <path d={path(hull(g.face.map(P)))} className="glow" />
+              <title>{lightName(l)}</title>
+            </g>
+          )
+        })}
+        {/* Their words come after all of them, as one light may stand over another */}
+        {scene.lights.map((l, i) => {
+          const on = is('light', l.id)
+          const r = readLight(now, i)
+          return (
+            <g key={l.id} className={`item light${on ? ' on' : ''}`} style={{ color: tagColor(l.tag) }} onPointerDown={grab({ kind: 'light', id: l.id })}>
               <g transform={`translate(${lightTags[i][0]} ${lightTags[i][1]})`} className="tag">
                 <rect x={-33} y={-10} width={66} height={20} rx={10} />
                 <circle cx={-23} cy={0} r={7.5} />
                 <text x={-23} y={3.6} textAnchor="middle" className="letter">{l.tag}</text>
                 <text x={9} y={4} textAnchor="middle">{l.on ? (r.lux > 0 ? `${formatAperture(metered(r.lux, camera))}` : 'no hit') : 'off'}</text>
               </g>
-              <title>{`${l.tag}: ${spec.short}, ${mod.short}`}</title>
+              <title>{lightName(l)}</title>
               {on && l.aim === 'free' && turnHandle({ kind: 'light', id: l.id }, l.x, l.z, l.yaw, 54)}
               {on && note && (
                 <g transform={`translate(${note.at[0]} ${note.at[1]})`} className="note">
@@ -444,7 +473,7 @@ export function PlanView() {
         <g className={`item camera${is('camera') ? ' on' : ''}`} onPointerDown={grab({ kind: 'camera' })} transform={`translate(${X(camera.x)} ${Y(camera.z)}) rotate(${-camYaw * DEG})`}>
           <title>Camera</title>
           <circle r={20} className="hit" />
-          <g transform={`scale(${Math.max(v.k, 70) / 100})`}>
+          <g transform={`scale(${cameraSize})`}>
             <rect x={-8.5} y={-15} width={17} height={9} rx={1.6} />
             <rect x={-4.6} y={-7} width={9.2} height={7 + Math.min(9, camera.focal * 0.05)} rx={1} />
           </g>

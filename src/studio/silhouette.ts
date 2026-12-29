@@ -142,13 +142,18 @@ export function beside(shape: P2[], way: number, w: number, h: number, busy: Box
   return best
 }
 
-/** The nearest place to `at` where a label covers nothing `busy`, or the one near there where it covers least. */
-export function nearby(at: P2, w: number, h: number, busy: Box[], page: P2): P2 {
+/** Directions to try, in radians round from the right. */
+const ROUND = Array.from({ length: 16 }, (_, i) => (i * Math.PI) / 8)
+
+/**
+ * The nearest place to `at` where a label covers nothing `busy`, or the one within three times its height where it covers
+ * least. Of two as near as each other it takes the one that comes first in `ways`.
+ */
+export function nearby(at: P2, w: number, h: number, busy: Box[], page: P2, ways = ROUND): P2 {
   let best = at
   let least = overlap(at, w, h, busy)
-  for (let off = 4; off <= 60 && least > 0; off += 4) {
-    for (let i = 0; i < 16; i++) {
-      const turn = (i * Math.PI) / 8
+  for (let off = 4; off <= h * 6 && least > 0; off += 4) {
+    for (const turn of ways) {
       const q: P2 = [clamp(at[0] + Math.cos(turn) * off, w + 4, page[0] - w - 4), clamp(at[1] + Math.sin(turn) * off, h + 4, page[1] - h - 4)]
       const clash = overlap(q, w, h, busy)
       if (clash < least) {
@@ -158,6 +163,20 @@ export function nearby(at: P2, w: number, h: number, busy: Box[], page: P2): P2 
     }
   }
   return best
+}
+
+/**
+ * Puts labels down one after another: each where it belongs, unless words are there already. Then as near as it covers
+ * neither what is `written` nor what is `drawn`, straight below or above if it can, with a little air between.
+ */
+export function settle(labels: Box[], written: Box[], drawn: Box[], page: P2): P2[] {
+  const words = [...written]
+  return labels.map(([x, y, w, h]) => {
+    let at: P2 = [x, y]
+    if (overlap(at, w, h, words)) at = nearby(at, w + h * 0.15, h * 1.15, [...words, ...drawn], page, [Math.PI / 2, -Math.PI / 2, ...ROUND])
+    words.push([...at, w, h])
+    return at
+  })
 }
 
 const ball = (c: Vec3, r: number): Vec3[] =>
