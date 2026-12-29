@@ -30,3 +30,11 @@ Flash and shadows fall on the ground, not on walls. The quick view has no flash 
 
 - Tests: exposure, two stops of shutter, flash power, time of day, sun and shade against the photo's ground, the view turned into the set's axes, the shader text.
 - In a browser: the lit and the shadow cheek against the Set's photo, within a tenth of a stop; lined up at 390, 820 and 1280 px through a resize and a turn, in Chrome, Safari's engine and the iPhone simulator, over the plain city and over a stand-in for Google's made of our own textured boxes.
+
+## As built
+
+- Their shadow, and their gear's, falls on walls as well as on the ground. A flash still lights only the ground.
+- By their feet the ground takes the same share of the sun as they do, trees included.
+- Over Google's city a flash takes the ground colour chosen in the plan, so that no colour is read from Google's pictures.
+- Nights are too dark for the pictures of the place to hold, so those are taken brighter, and the photo turns them down again.
+- The sun's path is drawn over the finished picture. Mixed in as light, it was lost in a bright sky.
