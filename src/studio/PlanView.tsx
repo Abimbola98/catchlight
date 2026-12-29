@@ -65,12 +65,23 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
   const mid = middle(scene)
   const face = all.reduce((sum, s) => sum + headPoint(s)[1], 0) / all.length
 
+  const frame = cameraFrame(camera, mid)
+  const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
+  /** How large the camera is drawn: it grows with the plan, but stays large enough to see. */
+  const cameraSize = Math.max(v.k, 70) / 100
+
   const bar = v.k > 90 ? 0.5 : v.k > 40 ? 1 : 2
   /** What words keep clear of when they have to move: everyone, the camera and the lights. */
   const drawn = useMemo((): Box[] => [
     ...people(scene).map((s): Box => [X(s.x), Y(s.z), (0.26 * v.k * s.tall) / 1.75, (0.16 * v.k * s.tall) / 1.75]), [X(scene.camera.x), Y(scene.camera.z), 14, 16],
     ...scene.lights.map((l): Box => [X(l.x), Y(l.z), 16, 16]),
   ], [scene, v, X, Y])
+  /** The same for words that the camera is drawn over, as it would hide them: all that it covers, whichever way it is turned. */
+  const drawnOver = useMemo((): Box[] => {
+    // With its outline it reaches 9.2 to either side and 15.7 to the back
+    const [sin, cos] = [Math.abs(Math.sin(camYaw)) * cameraSize, Math.abs(Math.cos(camYaw)) * cameraSize]
+    return [...drawn, [X(scene.camera.x), Y(scene.camera.z), 9.2 * cos + 15.7 * sin, 9.2 * sin + 15.7 * cos]]
+  }, [drawn, scene, X, Y, camYaw, cameraSize])
   /** The scale bar and its words. */
   const scaleBox = useMemo((): Box => [35 + (bar * v.k) / 2, h - 19, 21 + (bar * v.k) / 2, 7], [bar, v, h])
   /** Where each light's label goes: behind it, seen from what it points at. */
@@ -79,7 +90,7 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
     const away = Math.atan2(l.x - from.x, l.z - from.z)
     const back = (0.3 + modifierFor(lightSpec(l.specId), l.modifierId).depth) * v.k
     return [clamp(X(l.x) + Math.sin(away) * back, 46, w - 46), clamp(Y(l.z) + Math.cos(away) * back, 16, h - 16), ...TAG]
-  }), [scaleBox], drawn, [w, h]), [scene, v, w, h, X, Y, scaleBox, drawn])
+  }), [scaleBox], drawnOver, [w, h]), [scene, v, w, h, X, Y, scaleBox, drawnOver])
   /** Where two people stand on the screen. One person needs no labels, so none then. */
   const pair = useMemo(() => (scene.second ? people(scene).map((s): P2 => [X(s.x), Y(s.z)]) : []), [scene, X, Y])
   const tags = useMemo(() => {
@@ -87,8 +98,8 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
     return settle(pair.map((q, i): Box => {
       const [x, y] = labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 38, 0.2 * v.k + 16)
       return [clamp(x, 40, w - 40), clamp(y, 16, h - 16), ...TAG]
-    }), [scaleBox, ...lightTags.map((at): Box => [...at, ...TAG])], drawn, [w, h])
-  }, [scene, pair, lightTags, v, w, h, X, Y, scaleBox, drawn])
+    }), [scaleBox, ...lightTags.map((at): Box => [...at, ...TAG])], drawnOver, [w, h])
+  }, [scene, pair, lightTags, v, w, h, X, Y, scaleBox, drawnOver])
 
   // The light on the floor plan, at the height of the face
   const quick = !!held
@@ -241,9 +252,7 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
 
   /* ---- Drawing ---- */
   const is = (kind: string, id?: string) => selected?.kind === kind && (!id || (selected as { id?: string }).id === id)
-  const frame = cameraFrame(camera, mid)
   const [tanX] = frameTangents(camera)
-  const camYaw = Math.atan2(frame.fwd[0], frame.fwd[2])
   const dof = depthOfField(camera, focusDistanceOf(scene))
   const horiz = Math.hypot(frame.fwd[0], frame.fwd[2]) || 1
   const floorRun = (d: number) => (d - (face - camera.height) * frame.fwd[1]) / horiz
@@ -311,7 +320,7 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
     const words = [formatLength(r.distance, units), aside(r.fromLens)]
     const half = Math.max(...words.map((t) => t.length)) * 2.4
     const along = noteSpot(from, to, 0.5, [...pair, ...tags], 0.27 * v.k + 24)
-    const at = overlap(along, half, 14, written) ? nearby(along, half, 14, [...drawn, ...written], [w, h]) : along
+    const at = overlap(along, half, 14, written) ? nearby(along, half, 14, [...drawnOver, ...written], [w, h]) : along
     // A line's label keeps 5 pixels off a box, which bare words can do without
     written.push([...at, half - 5, 9])
     return { words, at }
@@ -464,7 +473,7 @@ export function PlanView({ start = [600, 500] }: { start?: P2 }) {
         <g className={`item camera${is('camera') ? ' on' : ''}`} onPointerDown={grab({ kind: 'camera' })} transform={`translate(${X(camera.x)} ${Y(camera.z)}) rotate(${-camYaw * DEG})`}>
           <title>Camera</title>
           <circle r={20} className="hit" />
-          <g transform={`scale(${Math.max(v.k, 70) / 100})`}>
+          <g transform={`scale(${cameraSize})`}>
             <rect x={-8.5} y={-15} width={17} height={9} rx={1.6} />
             <rect x={-4.6} y={-7} width={9.2} height={7 + Math.min(9, camera.focal * 0.05)} rx={1} />
           </g>

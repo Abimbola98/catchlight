@@ -28,10 +28,36 @@ const labels = (plan: string) =>
     return { ...all, x: x + half, y: y - 3, w: half, h: 5 }
   })
 
+type Spot = Pick<ReturnType<typeof labels>[number], 'x' | 'y' | 'w' | 'h'>
+const meet = (a: Spot, b: Spot) => Math.abs(a.x - b.x) < a.w + b.w && Math.abs(a.y - b.y) < a.h + b.h
+
 /** The words that lie on top of others, two by two. */
 const clashes = (plan: string) => {
   const all = labels(plan)
-  return all.flatMap((a, i) => all.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < a.w + b.w && Math.abs(a.y - b.y) < a.h + b.h).map((b) => `${a.words} / ${b.words}`))
+  return all.flatMap((a, i) => all.slice(i + 1).filter((b) => meet(a, b)).map((b) => `${a.words} / ${b.words}`))
+}
+
+/** The words that the camera is drawn over. */
+const hidden = (plan: string) => {
+  const [before, camera] = plan.split('class="item camera')
+  const [, x, y, turned, size] = camera.match(/translate\((\S+) (\S+)\) rotate\((\S+)\).*?scale\((\S+)\)/)!.map(Number)
+  const [sin, cos] = [Math.sin((turned * Math.PI) / 180) * size, Math.cos((turned * Math.PI) / 180) * size]
+  const parts = [...camera.matchAll(/<rect x="(\S+)" y="(\S+)" width="(\S+)" height="(\S+)"/g)].slice(0, 2).map((part): Spot => {
+    const [, left, top, wide, high] = part.map(Number)
+    const [mx, my] = [left + wide / 2, top + high / 2]
+    return { x: x + mx * cos - my * sin, y: y + mx * sin + my * cos, w: (Math.abs(wide * cos) + Math.abs(high * sin)) / 2, h: (Math.abs(wide * sin) + Math.abs(high * cos)) / 2 }
+  })
+  return labels(before).filter((a) => parts.some((b) => meet(a, b))).map((a) => a.words)
+}
+
+/** The same set-up with its camera and lights this many degrees round the person. */
+const round = (s: SetScene, degrees: number): SetScene => {
+  const [sin, cos] = [Math.sin((degrees * Math.PI) / 180), Math.cos((degrees * Math.PI) / 180)]
+  const go = <T extends { x: number; z: number }>(o: T): T => {
+    const [x, z] = [o.x - s.subject.x, o.z - s.subject.z]
+    return { ...o, x: s.subject.x + x * cos + z * sin, z: s.subject.z + z * cos - x * sin }
+  }
+  return { ...s, camera: go(s.camera), lights: s.lights.map(go) }
 }
 
 const sets = [
@@ -42,19 +68,25 @@ const sets = [
   // The checks' own, with four lights and four boards
   ...(['one', 'two'] as const).map((name): [string, SetScene] => [`the checks’ “${name}”`, layouts[name].scene as SetScene]),
 ]
-// What it measures in windows 390, 820 and 1280 pixels wide
-const SIZES: [string, P2][] = [['phone', [390, 374]], ['tablet', [440, 625]], ['desktop', [581, 721]]]
+// What it measures in windows 390, 820, 1280, 1680 and 2560 pixels wide
+const SIZES: [string, P2][] = [['phone', [390, 374]], ['tablet', [440, 625]], ['desktop', [581, 721]], ['large desktop', [857, 871]], ['largest desktop', [1464, 1261]]]
 
 describe('the plan', () => {
-  it.each(sets)('writes no label over another, whatever is chosen: %s', (_, scene) => {
+  it.each(sets)('writes no label over another or behind the camera, whatever is chosen: %s', (_, scene) => {
     const chosen: Selection[] = [null, ...scene.lights.map(({ id }) => ({ kind: 'light' as const, id })), ...scene.panels.map(({ id }) => ({ kind: 'panel' as const, id }))]
     for (const [size, start] of SIZES) {
       for (const one of chosen) {
         const plan = drawn(scene, one, start)
         expect(labels(plan).filter((a) => a.kind === 'tag').length).toBeGreaterThanOrEqual(scene.lights.length + (scene.second ? 2 : 0))
         expect(clashes(plan), `${size}, ${JSON.stringify(one)}`).toEqual([])
+        expect(hidden(plan), `behind the camera: ${size}, ${JSON.stringify(one)}`).toEqual([])
       }
     }
+  })
+  it.each([-150, -90, -40, 0, 25, 60, 115])('moves no label behind the camera, whichever way that looks: %s° round', (degrees) => {
+    // Its lights stand in line with the lens, so B's label has to make way for A's
+    const scene = round(buildRecipe('clamshell'), degrees)
+    for (const [size, start] of SIZES) expect(hidden(drawn(scene, null, start)).filter((words) => words.startsWith('B')), size).toEqual([])
   })
   it('writes over the lights, not under them', () => {
     // The two stand in line with the lens, and the second is drawn over the first
