@@ -4,7 +4,7 @@ import { buildEmitter } from '../engine/emitter.ts'
 import { readSet } from '../engine/meter.ts'
 import type { OutdoorPlan } from '../engine/outdoors.ts'
 import { RECIPES, buildRecipe, personBeside } from '../engine/presets.ts'
-import { type SetScene, withSecond } from '../engine/scene.ts'
+import { type SetScene, middle, withSecond } from '../engine/scene.ts'
 import { dayLine } from '../location/spot.ts'
 import type { Units } from '../state.ts'
 import { drawCard } from './draw.ts'
@@ -80,11 +80,32 @@ describe('the shot card', () => {
       expect(over).toEqual([])
     }
   })
-  it('keeps the columns of the lights and people in line', () => {
-    const all = written(two, 'm')
-    const down = (label: string) => all.filter((w) => w.words === label).map((w) => w.x)
-    // The first height is the camera's
-    expect(new Set(down('Height').slice(1)).size).toBe(1)
-    expect(new Set(down('On Person 2')).size).toBe(1)
+  /** With its first light in line with the camera and the people, this much of the way to the camera. */
+  const inLine = (s: SetScene, on: number): SetScene => {
+    const mid = middle(s)
+    const [first, ...rest] = s.lights
+    return { ...s, lights: [{ ...first, aim: s.second ? 'both' : 'subject', x: mid.x + (s.camera.x - mid.x) * on, z: mid.z + (s.camera.z - mid.z) * on }, ...rest] }
+  }
+  it.each<[string, SetScene, RegExp]>([
+    ['one person', one, /° left$/], ['two people', two, /° left$/], ['every setting there is', full(two), /° left$/],
+    ['a light over the lens', buildRecipe('clamshell'), /^over the lens$/], ['a light and a reflector over the lens', buildRecipe('butterfly'), /^over the lens$/],
+    ['a light over the lens, two people', inLine(two, 0.4), /^over the lens$/],
+    ['a light straight behind', inLine(one, -0.4), /^straight behind$/], ['a light straight behind, two people', inLine(two, -0.4), /^straight behind$/],
+  ])('writes the lights, people and reflectors out in full, in the same columns: %s', (_, scene, from) => {
+    for (const units of ['m', 'ft'] as const) {
+      const all = written(scene, units)
+      // The figures of each row stand to the right of the names, and the first of them are the camera's
+      const top = all.find((w) => w.words === 'Lens')!.y + 60
+      const last = Math.max(...all.filter((w) => w.words === 'Height').map((w) => w.y)) + 60
+      const cells = all.filter((w) => w.x >= 572 && w.y > top && w.y < last)
+      expect(cells.some((w) => from.test(w.words))).toBe(true)
+      expect(cells.map((w) => w.words).filter((w) => w.endsWith('…'))).toEqual([])
+      for (const y of new Set(cells.map((w) => w.y))) {
+        const row = cells.filter((w) => w.y === y)
+        row.slice(1).forEach((w, i) => expect(w.x - row[i].end, `${row[i].words} to ${w.words}`).toBeGreaterThan(12))
+        expect(row.at(-1)!.end).toBeLessThanOrEqual(1500 - 72)
+      }
+      expect(new Set(cells.map((w) => w.x)).size).toBe(scene.second ? 6 : 5)
+    }
   })
 })

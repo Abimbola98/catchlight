@@ -385,25 +385,35 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
   say(g, site ? `© OpenStreetMap contributors${site.land ? ', Mapterhorn' : ''}` : 'The map could not load', b.x + b.w - 14, base + 2, text(18), SOFT, b.w - 60 * per, 'right')
 }
 
-/** Small labels with large figures under them, in columns this wide. */
-function row(g: G, cells: Cell[], x: number, y: number, wide: number[], px: number) {
+/** How wide each column is, and how large the figures are. */
+interface Columns { wide: number[]; px: number }
+/** How far a figure keeps from the next column. */
+const APART = 14
+
+/** Small labels with large figures under them. */
+function row(g: G, cells: Cell[], x: number, y: number, { wide, px }: Columns) {
   cells.forEach(([label, value], i) => {
     if (value) {
       say(g, label, x, y + 20, text(21), SOFT, wide[i] - 10)
-      say(g, value, x, y + 26 + px, figures(px), INK, wide[i] - 14)
+      say(g, value, x, y + 26 + px, figures(px), INK, wide[i] - APART)
     }
     x += wide[i]
   })
 }
 
-/** The camera's settings on one line. Each column is as wide as its words, so that none is cut, and the figures are smaller if they must be. */
-function cameraRow(g: G, cells: Cell[], x: number, y: number, w: number) {
+/**
+ * Columns that these rows can share. Each is as wide as its words, so that none is cut, and the figures are smaller if they
+ * must be. `even` ones are all as wide as each other, as long as everything fits.
+ */
+function columns(g: G, rows: Cell[][], w: number, px: number, even = false): Columns {
+  const count = Math.max(0, ...rows.map((cells) => cells.length))
   const width = (words: string, font: string) => { g.font = font; return g.measureText(words).width }
-  const need = (px: number) => cells.map(([label, value]) => Math.max(width(label, text(21)), width(value, figures(px))))
-  const spare = (px: number) => (w - need(px).reduce((sum, n) => sum + n, 0)) / cells.length
-  let px = cells.length > 9 ? 34 : cells.length > 8 ? 36 : 42
+  const widest = (px: number) => Array.from({ length: count }, (_, i) =>
+    Math.max(...rows.map((cells) => (cells[i][1] ? Math.max(width(cells[i][0], text(21)), width(cells[i][1], figures(px))) : 0))))
+  if (even && widest(px).every((n) => n + APART <= w / count)) return { wide: Array(count).fill(w / count), px }
+  const spare = (px: number) => (w - widest(px).reduce((sum, n) => sum + n, 0)) / count
   while (spare(px) < 20 && px > 24) px -= 2
-  row(g, cells, x, y, need(px).map((n) => n + spare(px)), px)
+  return { wide: widest(px).map((n) => n + spare(px)), px }
 }
 
 const rule = (g: G, y: number) => { g.fillStyle = RULE; g.fillRect(M, y, IN, 2) }
@@ -432,10 +442,13 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
   framed(g, beside, () => (gear || !t.place ? setPlan(g, beside, now, units) : sitePlan(g, beside, site, plan, now.scene.camera)))
   y += photo.h + 30
 
-  cameraRow(g, t.camera, M, y, IN)
+  row(g, t.camera, M, y, columns(g, [t.camera], IN, t.camera.length > 9 ? 34 : t.camera.length > 8 ? 36 : 42))
   y += 96
 
   const names = 500
+  const entries = [...t.people, ...t.items]
+  // The same columns all the way down, so that each entry's figures stand under the last one's. With two people there is a reading for each, which takes one more.
+  const shared = columns(g, entries.map((i) => i.cells), IN - names, t.people.length ? 30 : 34, true)
   const entry = (i: CardItem) => {
     rule(g, y)
     y += 24
@@ -451,12 +464,10 @@ export function drawCard(t: CardText, now: Now, plan: OutdoorPlan, site: Site | 
     }
     say(g, i.name, M + 72, y + 26, text(31, 600), INK, names - 90)
     const under = wrap(g, i.detail, M + 72, y + 36, 25, names - 90)
-    // Equal columns, so that each entry's figures stand under the last one's. With two people there is a reading for each, which takes one more.
-    row(g, i.cells, M + names, y - 4, i.cells.map(() => (IN - names) / i.cells.length), i.cells.length > 5 ? 30 : 34)
+    row(g, i.cells, M + names, y - 4, shared)
     y = Math.max(y + 84, under + 14)
   }
-  t.people.forEach(entry)
-  t.items.forEach(entry)
+  entries.forEach(entry)
 
   if (t.place) {
     rule(g, y)
