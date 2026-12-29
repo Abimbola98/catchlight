@@ -97,7 +97,7 @@ Vercel's free plan is for [personal, non-commercial use](https://vercel.com/docs
 
 One improvement per chat works best. Open this folder in Claude Code or Antigravity, start a new chat and say what you want.
 
-1. The chat works on its own branch, and opens a draft pull request as it starts. The draft says what it's changing, what's done and what's next, so Claude and Antigravity can see each other's work, and one can carry on where the other stopped. A draft isn't finished, and hasn't been checked.
+1. The chat works on its own branch, and opens a draft pull request as it starts. The draft says what it's changing, what's done and what's next, so Claude and Antigravity can see each other's work, and one can carry on where the other stopped. A draft isn't finished, and may not have been checked yet.
 2. Before the pull request leaves draft, a separate Checker compares the new version with the old one: the photo, the readings, the screens, your older saved sets, and how long the photo takes. You don't have to start it. Its answer is in the pull request, and says what it couldn't check. It needs this Mac, so a job done anywhere else says it wasn't fully checked.
 3. Vercel adds a test link to the pull request, so you can try the change on your phone or computer. It asks for the same sign-in, and says **Test link** at the top, which the website never does. Sets you save there show on other test links but not on the website, so nothing you try there touches your real ones.
 4. Merge the pull request and the website updates by itself. If a check fails, the website stays as it was.
