@@ -41,7 +41,10 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - Search for a place or click the map to put your subject there. Drag the camera round them, and drag the time strip or press play.
 - **Sun on this spot** counts nearby buildings, the trees and woods on OpenStreetMap, and hills up to 57 km away. **Sun through trees** gives the times when it only comes through bare branches or the edge of a wood. **What the shade counts**, at the end of the panel, lists what it found, what it estimated and what it could not know.
 - **3D** shows the place from above or through your lens, with its trees, its woods and the lie of the land. The trees inside a wood are made up to fill it.
-- The photo here shows daylight alone. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
+- **Through the lens** stands the people from the photo in the place, with your lights, reflectors and flags, under its own sun and sky. The background blurs as your lens would blur it. An indoor set is drawn as if it stood outdoors, without its room or backdrop.
+- The place comes out as light or dark as your camera would record it. The button at the foot, which reads like **f/8 · 1/200 · ISO 100**, changes the aperture, shutter, ISO and ND filter there and then.
+- While anything there moves you see a quick view, with a plain grey figure and no flash in it. The photo takes over a moment after you stop, and its grain clears over several seconds.
+- The photo beside the map shows daylight alone, exposed for the face whatever your camera is set to. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
 
 **Shot card**, at the top right, makes one picture with the photo, the plan and every setting.
 
@@ -53,6 +56,8 @@ The plain 3D buildings are free and need no key. For Google's photographed city:
 2. Switch on the [Map Tiles API](https://developers.google.com/maps/documentation/tile/3d-tiles).
 3. Create an API key. Limit it to the Map Tiles API and to the website `https://catchlight-studio.vercel.app/*`.
 4. In the app, open Location, 3D, Google, and paste the key.
+
+Google lets its city be looked at, but not saved or printed. So the 3D view has no save button, and it is never on the shot card. Nothing is worked out from it either: shade still comes from the map, and where a flash falls on the ground, it shows the colour you chose under **Ground**.
 
 The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([prices](https://developers.google.com/maps/billing-and-pricing/pricing)). Choosing Google after opening the app is one load and lasts about three hours. New Google projects billed in the European Economic Area [cannot use it](https://developers.google.com/maps/comms/eea/faq).
 
@@ -68,6 +73,7 @@ The first 1,000 loads a month are free, then Google charges $6 per 1,000 ([price
 - Few trees have a height on the map. The rest are taken to be 10 m tall, the average of the 199,058 trees in [Paris's own survey](https://opendata.paris.fr/explore/assets/les-arbres/). A wood is taken to be 15 m tall, which is a plain estimate.
 - A tree in leaf hides the sun almost completely. A bare one takes about a stop off it, going by [measurements under street trees in Gothenburg](https://doi.org/10.1007/s00704-013-1000-3). The dates between which trees are bare are averages for the latitude, so a mild or a cold year moves them.
 - The app cannot know about trees that nobody has mapped, hedges, awnings or new buildings. Shadows on the map are drawn as if the ground were level, so on a slope go by the times.
+- **Through the lens** shows the shadows of the people and their gear on the ground and on walls, but the light of a flash on the ground only. When they stand in the shade of a building, other spots that only the sky lights can come out up to about 0.7 of a stop too dark. The floor of the set is level, so on a steep slope a stand can hover a little.
 
 ## What goes over the internet
 

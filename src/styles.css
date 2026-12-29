@@ -339,11 +339,18 @@ summary:hover { color: var(--text); }
 .city .field.num { flex-direction: row; align-items: center; gap: 6px; background: #1c1c1ced; border-radius: var(--round); padding: 0 3px 0 9px; }
 .city .field.num input { width: 66px; height: 25px; border: 0; }
 .city-foot { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; }
-.city-dials { display: flex; justify-content: space-between; margin: 0 10px 8px; }
+/* On one line the settings stand at the far end. On a phone they go under the lens and the distance, which then stand apart so that a face can reach down between them. */
+.city-dials { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 0 10px 8px; }
 .city-dials > * { pointer-events: auto; }
-.city-credit { margin: 0; padding: 3px 10px; background: #111; color: #ddd; font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 0 14px; }
+.city-dials .pop { margin-left: auto; }
+.city-dials .btn { display: flex; align-items: center; gap: 7px; height: 25px; padding-block: 0; background: #1c1c1ced; font: 500 14px var(--narrow); font-variant-numeric: tabular-nums; }
+.city-why { padding: 5px 10px 2px; background: #111; font-size: 12.5px; }
+.city-credit { position: relative; margin: 0; padding: 3px 10px; background: #111; color: #ddd; font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 0 14px; }
+.city-credit .photo-progress { bottom: 100%; transition: opacity .6s, transform .3s; }
 .city-credit b { color: #fff; font: 500 14px/18px Roboto, Arial, sans-serif; white-space: nowrap; }
 .city-wait { position: absolute; left: 50%; bottom: calc(100% + 18px); transform: translateX(-50%); margin: 0; background: #141414e0; border-radius: 9px; padding: 5px 12px; font-size: 13px; pointer-events: none; }
+/* Through the lens the middle is where a chin comes down to */
+.city-wait:has(+ .city-dials) { left: 10px; bottom: calc(100% + 8px); transform: none; padding-inline: 8px; }
 .key-form { position: absolute; inset: 0; overflow: auto; display: grid; place-items: center; padding: 24px; background: var(--ink-0); }
 .key-form > * { max-width: 440px; display: grid; gap: 12px; }
 .key-form h2 { font: 600 19px/1.25 var(--sans); margin: 0; }

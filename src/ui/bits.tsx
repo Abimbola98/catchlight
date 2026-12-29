@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useApp } from '../state.ts'
 import { formatLength, parseLength } from './format.ts'
 
@@ -94,8 +94,8 @@ export function Angle(p: Omit<NumProps, 'format' | 'parse' | 'step'> & { step?: 
   return <Num {...p} step={p.step ?? 1} format={(v) => `${Math.round(v)}°`} parse={(t) => { const n = Number.parseFloat(t.replace('−', '-')); return Number.isFinite(n) ? n : null }} />
 }
 
-/** A button that opens a small panel, closed by Escape or a click elsewhere. */
-export function Popover({ label, title, className, children, align = 'left' }: { label: ReactNode; title?: string; className?: string; children: (close: () => void) => ReactNode; align?: 'left' | 'right' }) {
+/** A button that opens a small panel, closed by Escape or a click elsewhere. It opens under the button, or under `below` to leave all of that in sight. */
+export function Popover({ label, title, className, children, align = 'left', below }: { label: ReactNode; title?: string; className?: string; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; below?: RefObject<HTMLElement | null> }) {
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState({ left: 0, top: 0, maxHeight: 400 })
   const box = useRef<HTMLDivElement>(null)
@@ -104,12 +104,15 @@ export function Popover({ label, title, className, children, align = 'left' }: {
   // Placed against the window, so a scrolling column cannot cut it off
   useLayoutEffect(() => {
     if (!open) return
+    const foot = () => (below ?? button).current!.getBoundingClientRect().bottom
     const place = () => {
       const r = button.current!.getBoundingClientRect()
       const w = panel.current!.offsetWidth
       const left = Math.max(10, Math.min(innerWidth - w - 10, align === 'right' ? r.right - w : r.left))
-      setAt({ left, top: r.bottom + 6, maxHeight: Math.max(220, innerHeight - r.bottom - 20) })
+      setAt({ left, top: foot() + 6, maxHeight: Math.max(220, innerHeight - foot() - 20) })
     }
+    // What it opens under may end low in a phone's window, so the page moves up to make room
+    if (below) window.scrollBy(0, Math.max(0, foot() + panel.current!.offsetHeight + 16 - innerHeight))
     place()
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
@@ -117,7 +120,7 @@ export function Popover({ label, title, className, children, align = 'left' }: {
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open, align])
+  }, [open, align, below])
   useEffect(() => {
     if (!open) return
     const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }

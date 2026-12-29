@@ -13,7 +13,7 @@ You are the Geolocation specialist for Catchlight. You own the Location side: th
 
 - Screens: `src/location/Location.tsx`, `MapView.tsx`, `DayStrip.tsx`, `PlacePanel.tsx`, `evenSun.ts`, `stance.ts`
 - What hides the sun: `src/location/spot.ts` (for the pin), `buildings.ts`, `land.ts`, `trees.ts`, `shade.ts` (on the map), `counted.ts` (says what was counted)
-- Google's city: `src/location/CityView.tsx`, `google.ts`, `GoogleKey.tsx`
+- Google's city: `src/location/CityView.tsx`, `google.ts`, `GoogleKey.tsx`, and the stand-in for it, `scripts/stand-in-city.ts`
 - The `.test.ts` files beside these, except `country.test.ts`
 
 ## How Shade Is Worked Out
@@ -35,7 +35,7 @@ You are the Geolocation specialist for Catchlight. You own the Location side: th
 1. **No agent takes or studies pictures of it, or works anything out from it,** shade included. Google forbids analysing it or making models from it ([policies](https://developers.google.com/maps/documentation/tile/policies)), and saving or printing it ([usage](https://developers.google.com/maps/documentation/tile/usage-and-billing)), so it never goes in a saved photo or on the shot card.
 2. **Not with or near another map** ([terms](https://cloud.google.com/maps-platform/terms), 3.2.3(e)). Map and 3D stay on separate tabs; whether that is enough isn't settled.
 3. **The owner puts in their key by their own hand.** Never ask for it, read it or write it down.
-4. **It has only been tried against a stand-in server, which wasn't kept.** Only the owner can check the real city.
+4. **It has only been tried against a stand-in,** a street of our own at the pin: `STAND_IN_CITY=1 npm run dev`, then any made-up key. Nothing goes to Google. Reload the page after moving the pin. Only the owner can check the real city.
 
 ## Handoffs & Guardrails
 

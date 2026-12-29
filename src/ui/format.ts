@@ -1,4 +1,4 @@
-import { formatStops } from '../engine/photometry.ts'
+import { type Exposure, formatAperture, formatIso, formatShutter, formatStops } from '../engine/photometry.ts'
 import type { Units } from '../state.ts'
 
 /** 4′ 5″, or 4′ 5.2″ with one decimal. */
@@ -87,6 +87,12 @@ export function overUnder(stops: number): string {
   if (Math.abs(r) < 0.15) return 'spot on'
   return `${stopsOf(r)} ${r > 0 ? 'over' : 'under'}`
 }
+
+/** The filter on the lens: "3 stops". */
+export const formatNd = (stops: number) => (stops ? `${stops} stop${stops > 1 ? 's' : ''}` : 'None')
+
+/** What the camera is set to: "f/8 · 1/200 · ISO 100 · ND 3 stops". */
+export const formatSettings = ({ aperture, shutter, iso, nd }: Exposure) => `${formatAperture(aperture)} · ${formatShutter(shutter)} · ISO ${formatIso(iso)}${nd ? ` · ND ${formatNd(nd)}` : ''}`
 
 /** How far something went up or down: "+1.4 stops". */
 export const formatChange = (stops: number) => `${formatStops(stops)} ${Math.abs(stops) >= 0.95 && Math.abs(stops) < 1.05 ? 'stop' : 'stops'}`

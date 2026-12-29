@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { TRACE } from './shaders.ts'
+import { DISPLAY, FILTER, TRACE } from './shaders.ts'
 
-const sources = import.meta.glob(['./shaders.ts', '../location/*.ts', '!../**/*.test.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+const sources = import.meta.glob(['./shaders.ts', './seen.ts', '../location/*.ts', '!../**/*.test.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
 /** What stands in the brackets that open just before `from`, split at their own commas, and what comes after them. */
 function brackets(code: string, from: number): { parts: string[]; rest: string } {
@@ -70,5 +70,20 @@ describe('shader sums that not every graphics card can do', () => {
   it('keeps TRACE within the 3-attachment (256-bit) MRT ceiling', () => {
     const locations = [...TRACE.matchAll(/layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*out\b/g)].map(([, n]) => Number(n))
     expect(locations).toEqual([0, 1, 2])
+  })
+})
+
+/** The text that is left for the Set's photo, which never asks for a place. */
+const without = (code: string) => code.replace(/^#ifdef PLACE\n[\s\S]*?^#endif\n/gm, '')
+/** A number that changes with any letter of a text. */
+const sum = (code: string) => [...code].reduce((n, c) => Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261)
+
+describe('what is only for drawing people over a real place', () => {
+  it.each(Object.entries({ TRACE, FILTER, DISPLAY }))('is all out of the Set’s photo in %s', (_, code) => {
+    expect(without(code)).not.toMatch(/PLACE|uPlace|#ifdef|#endif|\b(?:seen|plate|climb|ground)\(/)
+  })
+  it('left the Set’s photo as it was, to the letter', () => {
+    // When that photo is meant to change, put the new numbers here
+    expect([TRACE, FILTER, DISPLAY].map((code) => sum(without(code)))).toEqual([3399247633, 1145829683, 912193849])
   })
 })

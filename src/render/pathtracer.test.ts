@@ -4,7 +4,7 @@ import type { PanelItem } from '../engine/scene.ts'
 import { type View, assemble, buildProps, photoScale, photoView } from './assemble.ts'
 import { buildBvh } from './bvh.ts'
 import type { PosedFigure } from './figure.ts'
-import { PathTracer } from './pathtracer.ts'
+import { type Borrowed, PathTracer, type Place } from './pathtracer.ts'
 
 const BITS: Record<string, number> = { RGBA32F: 128, RGBA16F: 64 }
 type Images = { formats: string[] }
@@ -60,8 +60,8 @@ function card(room: number, faulty = false) {
 }
 
 /** Starts a small picture of a real set-up, and gives a way to let time pass. */
-function start(on: ReturnType<typeof card>, viewOverride?: (v: View) => View) {
-  const tracer = new PathTracer(on.canvas)
+function start(on: Pick<ReturnType<typeof card>, 'canvas'>, viewOverride?: (v: View) => View, borrowed?: Borrowed) {
+  const tracer = new PathTracer(on.canvas, borrowed)
   const failed = vi.fn()
   const progress = vi.fn()
   tracer.onError = failed
@@ -223,6 +223,204 @@ describe('drawing the photo on different graphics cards', () => {
     run()
     expect(progress).toHaveBeenCalled()
     expect(failed).toHaveBeenCalledOnce()
+    tracer.dispose()
+  })
+})
+
+/** Calls that only ask, or tidy away a wait: they leave the state that three.js counts on as it is. */
+const HARMLESS = ['isContextLost', 'getProgramParameter', 'clientWaitSync', 'deleteSync']
+
+/** The same card with its canvas and its context in three.js's hands. `calls` is what has been asked of it, by name, with `tidy` among them. */
+function lent(room = 512, faulty = false) {
+  const on = card(room, faulty)
+  const calls: string[] = []
+  const shaders: string[] = []
+  const deleted: unknown[] = []
+  const alive = new Set<unknown>()
+  const units: Record<string, unknown> = {}
+  const colours: Record<string, number[]> = {}
+  let unit = ''
+  const watched: Record<string, (...a: never[]) => void> = {
+    shaderSource: (_: unknown, code: string) => shaders.push(code),
+    activeTexture: (u: string) => { unit = u },
+    bindTexture: (_: string, t: unknown) => { units[unit] = t },
+    uniform3fv: (loc: string | null, v: number[]) => { if (loc) colours[loc] = v },
+    deleteTexture: (t: unknown) => { alive.delete(t) },
+    deleteProgram: (p: unknown) => deleted.push(p),
+  }
+  const theirs = on.canvas.getContext('webgl2') as unknown as Record<string, unknown>
+  const gl = new Proxy(theirs, {
+    get: (o, k: string) => {
+      const does = o[k]
+      if (typeof does !== 'function') return does
+      return (...a: never[]) => {
+        if (!HARMLESS.includes(k)) calls.push(k)
+        watched[k]?.(...a)
+        const got: unknown = does(...a)
+        if (k === 'createTexture') alive.add(got)
+        return got
+      }
+    },
+  })
+  const hands = (): never => { throw new Error('that is for three.js to do') }
+  const canvas = Object.create(on.canvas, {
+    width: { get: () => 300, set: hands }, height: { get: () => 400, set: hands }, getContext: { value: hands },
+  }) as HTMLCanvasElement
+  const borrowed: Borrowed = { gl: gl as unknown as WebGL2RenderingContext, tidy: () => calls.push('tidy') }
+  return { ...on, canvas, borrowed, calls, shaders, deleted, alive, units, colours }
+}
+
+const PLACE = { sun: 'sun', rest: 'rest', marks: 'marks', depth: 'depth', near: 0.2, far: 2e4, flat: [0.4, 0.6, 1] } as unknown as Place
+
+describe('drawing over a real place, in the canvas that three.js draws', () => {
+  it('tidies up on the way in and on the way out of everything, and leaves the size of the canvas alone', async () => {
+    const on = lent()
+    const { tracer, failed, run } = start(on, undefined, on.borrowed)
+    tracer.setFigures([dummyFigure()])
+    tracer.setPlace(PLACE)
+    run()
+    expect(on.drawn).toContain('screen')
+    tracer.setLook('mono')
+    run()
+    await tracer.snapshot('stops')
+    tracer.spot(0.5, 0.5)
+    tracer.rest()
+    tracer.setPlace(PLACE)
+    run()
+    on.lose()
+    on.restore()
+    tracer.setPlace(PLACE)
+    run()
+    tracer.dispose()
+    // Three.js can't be relied on to let go of the last of these by itself
+    expect(on.calls.join(' ')).toMatch(/^(?:tidy(?: (?!tidy)\w+)+ bindVertexArray tidy ?)+$/)
+    expect(failed).toHaveBeenCalledOnce() // when the chip was lost
+  })
+
+  it('tidies up even when the card has no room for the photo', () => {
+    const on = lent(128)
+    expect(() => new PathTracer(on.canvas, on.borrowed)).toThrow(/cannot draw it/)
+    expect(on.calls.at(0)).toBe('tidy')
+    expect(on.calls.at(-1)).toBe('tidy')
+  })
+
+  it('leaves the quick view up until there is something to show, and never draws a coarse one of its own', () => {
+    const on = lent()
+    const { tracer, run } = start(on, undefined, on.borrowed)
+    tracer.setPlace(PLACE)
+    PathTracer.beat(performance.now()) // at once, when the Set's photo would be coarse
+    expect(tracer.size).toEqual([300, 400])
+    while (!on.drawn.includes('screen') && tracer.count < 50) run(1)
+    expect(tracer.count).toBeGreaterThanOrEqual(3)
+    expect(tracer.count).toBeLessThan(6)
+    tracer.dispose()
+
+    const set = card(512)
+    const { tracer: usual } = start(set)
+    usual.resize(300, 400)
+    PathTracer.beat(performance.now())
+    expect(usual.size[0]).toBeLessThan(300)
+    usual.dispose()
+  })
+
+  it('owes nothing while it rests, gives back the room that its pictures took, and starts again without building anything', () => {
+    const on = lent()
+    const { tracer, progress, run } = start(on, undefined, on.borrowed)
+    tracer.setFigures([dummyFigure()])
+    tracer.setPlace(PLACE)
+    run()
+    expect(on.alive.size).toBe(2 + 8) // people and gear, and what it draws into
+    tracer.rest()
+    expect(on.alive.size).toBe(2)
+    expect(tracer.size).toEqual([0, 0])
+    expect(tracer.count).toBe(0)
+
+    on.calls.length = 0
+    progress.mockClear()
+    tracer.rest()
+    run(30)
+    tracer.setScene(assemble(buildRecipe('butterfly'), null), photoView(buildRecipe('butterfly')), 1)
+    run(30) // no place to draw over yet
+    expect(on.calls).toEqual([])
+    expect(progress).not.toHaveBeenCalled()
+
+    on.drawn.length = 0
+    tracer.setPlace(PLACE)
+    run()
+    expect(on.drawn).toContain('screen')
+    expect(on.shaders).toHaveLength(4)
+    expect(on.deleted).toEqual([])
+    tracer.dispose()
+    expect(on.alive.size).toBe(0)
+    expect(on.deleted).toHaveLength(3)
+  })
+
+  it('rests on the Set side too, until something changes', () => {
+    const on = card(512)
+    const { tracer, run, set } = start(on)
+    run()
+    tracer.rest()
+    on.drawn.length = 0
+    run()
+    expect(on.drawn).toEqual([])
+    tracer.setScene(assemble(set, null), photoView(set), 1)
+    run()
+    expect(on.drawn).toContain('screen')
+    tracer.dispose()
+  })
+
+  it('waits for new pictures of the place once the graphics card has been away', () => {
+    const on = lent()
+    const { tracer, run } = start(on, undefined, on.borrowed)
+    tracer.setPlace(PLACE)
+    run()
+    on.lose()
+    on.restore()
+    on.drawn.length = 0
+    run()
+    expect(on.drawn.filter((into) => into === 'screen')).toEqual([])
+    tracer.setPlace(PLACE)
+    run()
+    expect(on.drawn).toContain('screen')
+    tracer.dispose()
+  })
+
+  it('asks for the place in its shaders, straight after their first line, and the Set’s photo never does', () => {
+    const on = lent()
+    const { tracer } = start(on, undefined, on.borrowed)
+    expect(on.shaders.filter((code) => code.startsWith('#version 300 es\n#define PLACE\n'))).toHaveLength(3)
+    tracer.dispose()
+    const usual = lent()
+    const own = Object.create(usual.canvas, { getContext: { value: () => usual.borrowed.gl } }) as HTMLCanvasElement
+    new PathTracer(own).dispose()
+    expect(usual.shaders).toHaveLength(4)
+    expect(usual.shaders.join()).not.toContain('#define PLACE')
+  })
+
+  it('hands the shaders the pictures of the place, and how bright they are', () => {
+    const on = lent()
+    const { tracer, run, set } = start(on, undefined, on.borrowed)
+    const scale = photoScale(set.camera)
+    tracer.setPlace(PLACE)
+    run()
+    expect([on.units.TEXTURE05, on.units.TEXTURE06, on.units.TEXTURE07]).toEqual(['sun', 'rest', 'depth'])
+    void tracer.snapshot()
+    expect(on.units.TEXTURE02).toBe('marks') // the last step has the finished picture and its colours in the two before
+    expect(on.uniforms.uPlaceUnit).toBeCloseTo(1 / scale, 12)
+    expect(on.colours.uPlaceFlat).toEqual([0.4, 0.6, 1])
+
+    // A night made bright enough to be held in a picture is turned down again
+    tracer.setPlace({ ...PLACE, gain: 4096 })
+    run(1)
+    expect(on.uniforms.uPlaceUnit).toBeCloseTo(1 / scale / 4096, 15)
+    expect(on.colours.uPlaceFlat).toEqual([0.4, 0.6, 1])
+
+    // One that was not has no colours left in its ground, nor has one whose ground is not to be gone by
+    for (const flat of [[2e-8, 3e-8, 6e-8], [0, 0, 0]] as [number, number, number][]) {
+      tracer.setPlace({ ...PLACE, flat })
+      run(1)
+      expect(on.colours.uPlaceFlat).toEqual([0, 0, 0])
+    }
     tracer.dispose()
   })
 })
