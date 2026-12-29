@@ -43,8 +43,8 @@ Until then, **Save to a file** and **Open a file** move sets between devices.
 - **3D** shows the place from above or through your lens, with its trees, its woods and the lie of the land. The trees inside a wood are made up to fill it.
 - **Through the lens** stands the people from the photo in the place, with your lights, reflectors and flags, under its own sun and sky. The background blurs as your lens would blur it. An indoor set is drawn as if it stood outdoors, without its room or backdrop.
 - The place comes out as light or dark as your camera would record it. The button at the foot, which reads like **f/8 · 1/200 · ISO 100**, changes the aperture, shutter, ISO and ND filter there and then.
-- While anything there moves you see a quick view, with a plain grey figure and no flash in it. The photo takes over a moment after you stop, and clears in a few seconds.
-- The photo beside the map shows daylight alone. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
+- While anything there moves you see a quick view, with a plain grey figure and no flash in it. The photo takes over a moment after you stop, and its grain clears over several seconds.
+- The photo beside the map shows daylight alone, exposed for the face whatever your camera is set to. **Add my lights** takes that daylight to the set, where your lights, reflectors and flags are. It puts daylight one stop under your flashes, with the two together on exposure.
 
 **Shot card**, at the top right, makes one picture with the photo, the plan and every setting.
 

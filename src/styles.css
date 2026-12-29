@@ -350,7 +350,7 @@ summary:hover { color: var(--text); }
 .city-credit b { color: #fff; font: 500 14px/18px Roboto, Arial, sans-serif; white-space: nowrap; }
 .city-wait { position: absolute; left: 50%; bottom: calc(100% + 18px); transform: translateX(-50%); margin: 0; background: #141414e0; border-radius: 9px; padding: 5px 12px; font-size: 13px; pointer-events: none; }
 /* Through the lens the middle is where a chin comes down to */
-.city-wait:has(+ .city-dials) { left: 10px; bottom: calc(100% + 8px); transform: none; }
+.city-wait:has(+ .city-dials) { left: 10px; bottom: calc(100% + 8px); transform: none; padding-inline: 8px; }
 .key-form { position: absolute; inset: 0; overflow: auto; display: grid; place-items: center; padding: 24px; background: var(--ink-0); }
 .key-form > * { max-width: 440px; display: grid; gap: 12px; }
 .key-form h2 { font: 600 19px/1.25 var(--sans); margin: 0; }
