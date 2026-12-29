@@ -14,7 +14,7 @@ import { clock } from '../location/spot.ts'
 import { isBare } from '../location/trees.ts'
 import type { Units } from '../state.ts'
 import { type Now, readLight, tagColor } from '../studio/reading.ts'
-import { NOSE, type P2, SHOULDERS, around, boardOutline, gearPoints, hull, labelSpot, noteSpot } from '../studio/silhouette.ts'
+import { NOSE, type P2, SHOULDERS, type Box as Spot, around, boardOutline, gearPoints, hull, labelSpot, noteSpot, settle } from '../studio/silhouette.ts'
 import { formatLength } from '../ui/format.ts'
 import type { CardItem, CardText, Cell } from './facts.ts'
 
@@ -99,13 +99,21 @@ function line(g: G, a: P2, b: P2, stroke: string, width = 2, dash: number[] = []
   g.setLineDash([])
 }
 
-/** A small white label, optionally led by a light's letter. */
-function pill(g: G, words: string, x: number, y: number, b: Box, letter?: { tag: string; color: string }) {
+/** A small white label and where its middle belongs, optionally led by a light's letter. */
+interface Label { words: string; at: P2; letter?: { tag: string; color: string } }
+
+const TALL = 38
+/** Where a label can stand in the box, with half its width and height. */
+function stand(g: G, b: Box, { words, at, letter }: Label): Spot {
   g.font = figures(25)
-  const w = g.measureText(words).width + 22 + (letter ? 32 : 0)
-  const h = 38
-  const cx = Math.min(b.x + b.w - w / 2 - 8, Math.max(b.x + w / 2 + 8, x))
-  const cy = Math.min(b.y + b.h - h / 2 - 8, Math.max(b.y + h / 2 + 8, y))
+  const [w, h] = [(g.measureText(words).width + 22 + (letter ? 32 : 0)) / 2, TALL / 2]
+  return [clamp(at[0], b.x + w + 8, b.x + b.w - w - 8), clamp(at[1], b.y + h + 8, b.y + b.h - h - 8), w, h]
+}
+
+function pill(g: G, b: Box, label: Label) {
+  const { words, letter } = label
+  const [cx, cy, half] = stand(g, b, label)
+  const [w, h] = [half * 2, TALL]
   g.beginPath()
   g.roundRect(cx - w / 2, cy - h / 2, w, h, h / 2)
   g.fillStyle = '#fffffff2'
@@ -220,7 +228,6 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
     sun = at
     line(g, at, them, SUN, 4, [14, 9])
     sunMark(g, ...at, 19)
-    pill(g, `${Math.round(outdoors.altitude)}° up`, at[0], at[1] + 44, b)
   }
 
   const lit = s.lights.flatMap((l, i) => (l.on ? [{ l, e: emitters[i], r: readLight(now, i), mod: modifierFor(lightSpec(l.specId), l.modifierId) }] : []))
@@ -266,9 +273,7 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   }
   cameraMark(g, ...eye, -turn, Math.max(2, v.k / 75))
 
-  // Labels last, so that nothing covers them
   const along = (a: P2, c: P2, t: number): P2 => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t]
-  pill(g, formatLength(Math.hypot(camera.x - mid.x, camera.z - mid.z), units), ...along(them, eye, 0.62), b)
   const tags = lit.map(({ l, e, mod }): P2 => {
     const from = standpoint(l.aim, s)
     const out = Math.atan2(l.x - from.x, l.z - from.z)
@@ -279,17 +284,34 @@ function setPlan(g: G, b: Box, now: Now, units: Units) {
   const busy = [...tags, ...lit.map(({ e }) => P(e.pos)), ...s.panels.filter(isUp).map((p): P2 => [X(p.x), Y(p.z)]), eye, ...(sun ? [sun, [sun[0], sun[1] + 44] as P2] : [])]
   const pair = s.second ? people(s).map((p): P2 => [X(p.x), Y(p.z)]) : []
   const named = pair.map((q, i) => labelSpot(q, pair[1 - i], busy, 0.27 * v.k + 58, 0.18 * v.k + 28))
-  lit.forEach(({ l, e, r }, i) => {
-    const at = P(e.pos)
-    const goal = P(r.from)
-    if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) > 100) pill(g, formatLength(r.distance, units), ...noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45), b)
-    pill(g, formatPower(l.power), ...tags[i], b, { tag: l.tag, color: tagColor(l.tag) })
-  })
-  named.forEach((q, i) => {
-    const { total } = faces(reading)[i]
-    pill(g, total > 0 ? formatAperture(metered(total, camera)) : 'no light', ...q, b, { tag: `${i + 1}`, color: '#dcdcd7' })
-  })
-  say(g, 'Each square is 1 m', b.x + 16, b.y + b.h - 16, text(20), SOFT)
+  const labels: Label[] = [
+    ...(sun ? [{ words: `${Math.round(outdoors!.altitude)}° up`, at: [sun[0], sun[1] + 44] as P2 }] : []),
+    { words: formatLength(Math.hypot(camera.x - mid.x, camera.z - mid.z), units), at: along(them, eye, 0.62) },
+    ...lit.map(({ l }, i) => ({ words: formatPower(l.power), at: tags[i], letter: { tag: l.tag, color: tagColor(l.tag) } })),
+    ...named.map((at, i) => {
+      const { total } = faces(reading)[i]
+      return { words: total > 0 ? formatAperture(metered(total, camera)) : 'no light', at, letter: { tag: `${i + 1}`, color: '#dcdcd7' } }
+    }),
+    ...lit.flatMap(({ e, r }) => {
+      const [at, goal] = [P(e.pos), P(r.from)]
+      if (Math.hypot(at[0] - goal[0], at[1] - goal[1]) <= 100) return []
+      return [{ words: formatLength(r.distance, units), at: noteSpot(goal, at, 0.56, [...pair, ...named], 0.27 * v.k + 45) }]
+    }),
+  ]
+  const squares = 'Each square is 1 m'
+  say(g, squares, b.x + 16, b.y + b.h - 16, text(20), SOFT)
+  const long = g.measureText(squares).width / 2
+  // Labels last, so that nothing covers them. If two would lie on top of each other, the later one makes way.
+  const mark = Math.max(2, v.k / 75)
+  // `settle` counts from the corner of its page and keeps 4 pixels off its edge, and a label here keeps 8 off the plan's
+  const paged = ([x, y, ...size]: Spot): Spot => [x - b.x - 4, y - b.y - 4, ...size]
+  const spots = settle(
+    labels.map((l) => paged(stand(g, b, l))),
+    [paged([b.x + 16 + long, b.y + b.h - 22, long, 10])],
+    [...people(s).map((p): Spot => [X(p.x), Y(p.z), (0.26 * v.k * p.tall) / 1.75, (0.16 * v.k * p.tall) / 1.75]), [...eye, 10 * mark, 15 * mark] as Spot, ...lit.map(({ e }): Spot => [...P(e.pos), 24, 24])].map(paged),
+    [b.w - 8, b.h - 8],
+  )
+  labels.map((l, i): Label => ({ ...l, at: [spots[i][0] + b.x + 4, spots[i][1] + b.y + 4] })).reverse().forEach((l) => pill(g, b, l))
 }
 
 /** The street from above with north up, as the sun leaves it at the chosen time. */
@@ -341,7 +363,7 @@ function sitePlan(g: G, b: Box, site: Site | null, plan: OutdoorPlan, camera: Ca
     line(g, pin, at, '#7a4d00', 7)
     line(g, pin, at, '#ffc21a', 4)
     sunMark(g, ...at, 20)
-    pill(g, clock(plan.minutes), at[0], at[1] + (at[1] > pin[1] ? -42 : 42), b)
+    pill(g, b, { words: clock(plan.minutes), at: [at[0], at[1] + (at[1] > pin[1] ? -42 : 42)] })
   }
   cameraMark(g, ...eye, plan.heading * RAD + Math.PI, 2.1)
   g.beginPath()

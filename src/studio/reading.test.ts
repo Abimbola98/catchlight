@@ -7,7 +7,7 @@ import { type Framing, type LightItem, type SetScene, frameSubject, headPoint, w
 import { outOfShot } from '../render/inShot.ts'
 import type { Units } from '../state.ts'
 import { type Now, evenness, inTheWay, lightsShown, movedOut, patternOf, readLight } from './reading.ts'
-import { type Box, labelSpot, nearby, noteSpot } from './silhouette.ts'
+import { type Box, labelSpot, nearby, noteSpot, settle } from './silhouette.ts'
 
 const one = buildRecipe('hard')
 const bare = (angle: number) => lightAround('ad200proii', 'fresnel', angle, 2, 1.65, { tag: 'A' })
@@ -173,6 +173,20 @@ describe('labels on the plan', () => {
       const [x, y] = nearby([370, 20], 24, 14, [[350, 30, 34, 11]], page)
       expect(x).toBeLessThanOrEqual(390 - 24)
       expect(y).toBeGreaterThanOrEqual(14)
+    })
+    it('and stand over each other when several belong in one place', () => {
+      const tag: Box = [200, 100, 34, 11]
+      const [first, second, third] = settle([tag, tag, tag], [], [], page)
+      expect(first).toEqual([200, 100])
+      for (const [x] of [second, third]) expect(x).toBeCloseTo(200)
+      expect(second[1]).toBeGreaterThanOrEqual(122)
+      expect(third[1]).toBeLessThanOrEqual(78)
+    })
+    it('and leave what is drawn alone unless they have to move', () => {
+      const light: Box = [200, 118, 16, 16]
+      expect(settle([[200, 100, 34, 11]], [], [light], page)).toEqual([[200, 100]])
+      const [at] = settle([[200, 100, 34, 11]], [[200, 100, 34, 11]], [light], page)
+      expect(clear(at, 34, 11, [[200, 100, 34, 11], light])).toBe(true)
     })
   })
 })
