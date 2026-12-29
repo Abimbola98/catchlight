@@ -2,10 +2,11 @@
  * The place in 3D with the chosen sun on it: your people, your camera, the sun's path, and a city to stand in.
  * World axes run x west, y up, z north, in metres, with the pin on the ground at the origin.
  * The pin marks the subject, wherever they stand in the set. Two people stand either side of it.
+ * What is different through the lens is in `lens.ts`.
  */
 
 import {
-  BackSide, BufferAttribute, BufferGeometry, Color, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight, Line, LineBasicMaterial, LineSegments, type Material, Mesh, MeshBasicMaterial,
+  BackSide, BufferAttribute, BufferGeometry, Color, type ColorRepresentation, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight, Line, LineBasicMaterial, LineSegments, type Material, Mesh, MeshBasicMaterial,
   MeshLambertMaterial, type Object3D, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -17,7 +18,11 @@ import { RAD, type Vec3, clamp } from '../engine/vec.ts'
 import { type FigureData, type Hair, loadFigure, standIn } from '../render/figure.ts'
 import { MeshBuilder, addCamera } from '../render/gearMesh.ts'
 import type { Now } from '../studio/reading.ts'
+import { ownSun } from './evenSun.ts'
 import type { Ground, Trouble } from './ground.ts'
+import { Lens } from './lens.ts'
+import { skylight } from './photoLook.ts'
+import { PATH } from './plates.ts'
 import { clock } from './spot.ts'
 import { finder, footing, towards } from './stance.ts'
 
@@ -60,6 +65,8 @@ export interface CityShot {
   plan: OutdoorPlan
 }
 
+/** How long nothing may change, in milliseconds, before the photo is drawn. */
+const STILL = 200
 const START: CityState = { phase: 'loading', progress: 0, credits: '', trouble: null, gap: 0, photo: null, why: null }
 
 const peak = (c: RGB): RGB => {
@@ -108,6 +115,7 @@ export class City {
   private readonly people = new Group()
   private readonly rig = new Group()
   private readonly compass = new Group()
+  private readonly lens: Lens
   private readonly labels: { node: HTMLElement; at: Vector3; dial: boolean }[] = []
 
   private shot: CityShot | null = null
@@ -118,6 +126,8 @@ export class City {
   private looking = true
   private settled = false
   private measured = 0
+  /** when the quick view was last drawn */
+  private drawn = 0
   private pin = ''
   private wasLens = false
   private chasing = false
@@ -143,7 +153,16 @@ export class City {
     this.plumb.lookAt(0, 0, 0)
     this.scene.fog = new Fog(0xffffff, 1800, 16000)
     this.set.add(this.people, this.rig)
-    this.scene.add(this.dome, this.sun, this.sun.target, this.air, this.set, this.compass)
+    const { renderer, scene, eye, sun, air, dome, set, people, compass } = this
+    const sky = skylight()
+    this.scene.add(dome, sun, sun.target, air, sky, set, compass)
+    const again = () => {
+      this.stale = true
+      renderer.shadowMap.needsUpdate = true
+    }
+    this.lens = new Lens({ renderer, scene, eye, sun, air, skylight: sky, dome, set, people, path: compass }, (p) => this.tell(p), again)
+    // Three.js listens for this too, and got in first
+    this.canvas.addEventListener('webglcontextrestored', () => this.lens.restored())
 
     this.orbit = new OrbitControls(this.eye, this.canvas)
     this.orbit.minDistance = 4
@@ -172,6 +191,7 @@ export class City {
   detach() {
     cancelAnimationFrame(this.raf)
     this.report = () => {}
+    this.lens.rest()
     this.canvas.remove()
     this.marks.remove()
   }
@@ -237,7 +257,12 @@ export class City {
     this.set.rotation.y = Math.PI - s.heading * RAD
     this.ground?.season?.(s.bare)
     this.dress(s)
-    this.daylight(s)
+    if (s.mode === 'lens') this.lens.show(s)
+    else {
+      this.lens.hide()
+      this.daylight(s)
+    }
+    this.path(s)
     if (!old) this.home(s)
     this.aim(s)
     this.stale = true
@@ -256,6 +281,7 @@ export class City {
   }
 
   private tell(p: Partial<CityState>) {
+    if ((Object.keys(p) as (keyof CityState)[]).every((k) => p[k] === this.state[k])) return
     this.state = { ...this.state, ...p }
     this.report(this.state)
   }
@@ -284,7 +310,10 @@ export class City {
       this.stale = true
       this.renderer.shadowMap.needsUpdate = true
     }
+    const was = this.eye.position.y
     this.aim(s)
+    // Through the lens the camera may only now have found its own footing
+    if (this.eye.position.y !== was) this.stale = true
     if (this.settled && Math.abs(f.gap - this.state.gap) > 0.2) this.tell({ gap: f.gap })
   }
 
@@ -313,7 +342,7 @@ export class City {
       g.setAttribute('normal', new BufferAttribute(f.nrm, 3))
       g.setIndex(new BufferAttribute(f.idx, 1))
       this.clear(body)
-      const skin = new Mesh(g, new MeshLambertMaterial({ color: 0xc4c0b8, side: DoubleSide }))
+      const skin = new Mesh(g, ownSun(new MeshLambertMaterial({ color: 0xc4c0b8, side: DoubleSide })))
       skin.castShadow = skin.receiveShadow = true
       body.add(skin)
     })
@@ -369,8 +398,6 @@ export class City {
     u.uDisc.value = up ? clamp((altitude + 0.8) / 1.5, 0, 1) * (s.sky === 'hazy' ? 0.35 : 1) : 0
     const haze = peak(sky.horizon).map((v) => v * (0.25 + 0.6 * day))
     ;(this.scene.fog as Fog).color.copy(new Color().setRGB(haze[0], haze[1], haze[2]))
-
-    this.path(s)
   }
 
   /** The sun's path across the sky, north, and a dial on the ground; drawn at size 1 and scaled to the view. */
@@ -383,17 +410,18 @@ export class City {
       this.labels.push({ node, at: new Vector3(...at), dial })
     }
     const arc = s.path.filter((p) => p.altitude > -0.6)
-    const both = (points: Vec3[], color: number) => {
+    const both = (points: Vec3[], color: ColorRepresentation) => {
       const g = line(points)
-      // Solid where you can see it and faint behind buildings
-      this.compass.add(new Line(g, new LineBasicMaterial({ color, fog: false, transparent: true })), new Line(g, new LineBasicMaterial({ color, fog: false, transparent: true, opacity: 0.3, depthTest: false })))
+      // Its own colour whatever the camera's settings. Solid where you can see it and faint behind buildings
+      const ink = { color, fog: false, toneMapped: false, transparent: true }
+      this.compass.add(new Line(g, new LineBasicMaterial(ink)), new Line(g, new LineBasicMaterial({ ...ink, opacity: 0.3, depthTest: false })))
     }
     // The path can cross midnight in high summer far north, so draw each unbroken run by itself
     let run: Vec3[] = []
     arc.forEach((p, i) => {
       run.push(towards(p.azimuth, p.altitude))
       if (i === arc.length - 1 || arc[i + 1].minutes - p.minutes > 5) {
-        if (run.length > 1) both(run, 0xffb52e)
+        if (run.length > 1) both(run, PATH)
         run = []
       }
     })
@@ -510,9 +538,11 @@ export class City {
       this.measured = performance.now()
     }
     if (this.stale) this.draw(s, away)
+    else if (s.mode === 'lens' && this.figure && this.settled && !this.looking && now - this.drawn > STILL) this.lens.photograph(s, this.figure)
   }
 
   private draw(s: CityShot, away: number) {
+    this.lens.rest()
     this.stale = false
     const lens = s.mode === 'lens'
     // From behind the camera the path belongs in the sky; from outside it is a dome round the pin
@@ -520,6 +550,7 @@ export class City {
     this.compass.position.copy(lens ? this.eye.position : new Vector3(0, 0.05, 0))
     this.compass.updateMatrixWorld(true)
     this.renderer.render(this.scene, this.eye)
+    this.drawn = performance.now()
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
     for (const l of this.labels) {

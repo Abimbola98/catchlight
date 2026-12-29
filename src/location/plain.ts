@@ -3,7 +3,7 @@
 import { BufferAttribute, BufferGeometry, CanvasTexture, DoubleSide, Group, LineBasicMaterial, LineSegments, type Material, Mesh, MeshLambertMaterial, SRGBColorSpace, ShapeUtils, Vector2 } from 'three'
 import { type Building, PAPER, type Shape, type Spot, buildingsIn, metreAt, offTo, paintPlan, shapesIn, toMercator, woodsIn } from './buildings.ts'
 import { FARTHEST, type Grove, LEVEL, type Planted, fill, ground, grove } from './country.ts'
-import { evenSun } from './evenSun.ts'
+import { evenSun, inked } from './evenSun.ts'
 import type { Ground, Trouble } from './ground.ts'
 import type { Land } from './land.ts'
 import { type Spot as Survey, keyOf, useSpot } from './spot.ts'
@@ -46,7 +46,7 @@ function model(list: Building[], [x, y]: Spot, lat: number, rise: Land['rise']) 
   const geometry = (v: number[]) => new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(v), 3))
   const walls = new Mesh(geometry(faces), evenSun(new MeshLambertMaterial({ color: 0xe2dfd8, flatShading: true, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })))
   walls.castShadow = walls.receiveShadow = true
-  return [walls, new LineSegments(geometry(edges), new LineBasicMaterial({ color: 0x3a3833, transparent: true, opacity: 0.35 }))]
+  return [walls, new LineSegments(geometry(edges), inked(new LineBasicMaterial({ color: 0x3a3833, transparent: true, opacity: 0.35 })))]
 }
 
 /** The street plan round the pin, as a picture laid over so many metres each way. */
