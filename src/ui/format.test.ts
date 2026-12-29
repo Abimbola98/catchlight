@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { depthOfField } from '../engine/optics.ts'
 import { APERTURES } from '../engine/photometry.ts'
-import { formatLength, formatSharpCompact } from './format.ts'
+import { formatLength, formatSettings, formatSharpCompact } from './format.ts'
 
 /** What the shot card says is sharp, for a full-frame camera focused this far away. */
 const sharp = (focal: number, aperture: number, focus: number, units: 'm' | 'ft' = 'm') => {
@@ -47,5 +47,17 @@ describe('a length', () => {
   it('is said as people say it on set', () => {
     expect([1.346, 0, -0.5].map((m) => formatLength(m, 'm'))).toEqual(['1.35 m', '0.00 m', '-0.50 m'])
     expect([1.346, 0, -0.5, 1.5239, 0.3048].map((m) => formatLength(m, 'ft'))).toEqual(['4′ 5″', '0′', '−1′ 8″', '5′', '1′'])
+  })
+})
+
+describe('the camera’s settings', () => {
+  const said = (p: object = {}) => formatSettings({ aperture: 8, shutter: 1 / 200, iso: 100, nd: 0, ...p })
+  it('are said as the camera shows them', () => {
+    expect(said()).toBe('f/8 · 1/200 · ISO 100')
+    expect(said({ aperture: 2.8, shutter: 0.8, iso: 6400 })).toBe('f/2.8 · 0.8" · ISO 6400')
+  })
+  it('name the filter only when there is one', () => {
+    expect(said({ nd: 1 })).toBe('f/8 · 1/200 · ISO 100 · ND 1 stop')
+    expect(said({ nd: 10 })).toBe('f/8 · 1/200 · ISO 100 · ND 10 stops')
   })
 })

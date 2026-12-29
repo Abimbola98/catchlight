@@ -1,10 +1,12 @@
-import { type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { planMoment } from '../engine/outdoors.ts'
+import { APERTURES, ISOS, type Mark, SHUTTERS, nearestMark } from '../engine/photometry.ts'
 import { type CameraRig, frameTangents, middle } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { useApp } from '../state.ts'
 import { useNow, workOut } from '../studio/reading.ts'
-import { Length, Num, Popover, Segmented } from '../ui/bits.tsx'
+import { Length, Num, Popover, Segmented, Select } from '../ui/bits.tsx'
+import { formatNd, formatSettings } from '../ui/format.ts'
 import { type City, type CityMode, type CityState, theCity } from './city.ts'
 import { KeyForm, keepKey, readKey } from './GoogleKey.tsx'
 import { PlainCity } from './plain.ts'
@@ -15,6 +17,31 @@ type Kind = 'plain' | 'google'
 // Google is chosen afresh each time the app opens, because every start of it counts as a load
 const kept: { mode: CityMode; kind: Kind } = { mode: 'round', kind: 'plain' }
 let plain: PlainCity | null = null
+
+/** One of the camera's own scales, to pick from. */
+function Scale({ label, marks, value, onChange, before }: { label: string; marks: Mark[]; value: number; onChange: (v: number) => void; before?: string }) {
+  return (
+    <Select label={label} value={String(nearestMark(marks, value))} onChange={(i) => onChange(marks[Number(i)].value)}>
+      {marks.map((m, i) => <option key={m.label} value={i}>{before}{m.label}</option>)}
+    </Select>
+  )
+}
+
+/** What makes the place come out light or dark: a button that says how the camera is set, and opens a panel to change it. */
+function CameraSettings({ camera: c, change, view }: { camera: CameraRig; change: (p: Partial<CameraRig>, what?: string) => void; view: RefObject<HTMLElement | null> }) {
+  return (
+    <Popover label={<>{formatSettings(c)}<i className="caret" /></>} title="Camera settings" className="btn small" align="right" below={view}>
+      {() => (
+        <div className="fields two">
+          <Scale label="Aperture" marks={APERTURES} value={c.aperture} onChange={(aperture) => change({ aperture }, 'aperture')} before="f/" />
+          <Scale label="Shutter" marks={SHUTTERS} value={c.shutter} onChange={(shutter) => change({ shutter }, 'shutter')} />
+          <Scale label="ISO" marks={ISOS} value={c.iso} onChange={(iso) => change({ iso }, 'iso')} />
+          <Select label="ND filter" value={String(c.nd)} onChange={(v) => change({ nd: Number(v) })}>{[0, 1, 2, 3, 4, 5, 6, 10].map((n) => <option key={n} value={n}>{formatNd(n)}</option>)}</Select>
+        </div>
+      )}
+    </Popover>
+  )
+}
 
 /** The place in 3D, from the air or through the lens. */
 export default function CityView({ day }: { day: DayLine }) {
@@ -89,7 +116,7 @@ export default function CityView({ day }: { day: DayLine }) {
     const turned = Math.round(drag.current.heading - ((e.clientX - drag.current.x) / size[0]) * 70)
     setPlan({ heading: ((turned % 360) + 360) % 360 })
   }
-  const change = (p: Partial<CameraRig>, what: string) => edit((q) => ({ ...q, camera: { ...q.camera, ...p } }), `camera:${what}`)
+  const change = (p: Partial<CameraRig>, what?: string) => edit((q) => ({ ...q, camera: { ...q.camera, ...p } }), what && `camera:${what}`)
   const changeKey = (k: string) => {
     if (!k) {
       // Step off Google's city before it is taken down
@@ -104,17 +131,6 @@ export default function CityView({ day }: { day: DayLine }) {
   const frame = finder(frameTangents(camera), size[0], size[1])
   const refused = state?.phase === 'refused'
   const showing = !asking && !refused
-  // A phone's view is so small that at the top they would lie over somebody's face
-  const small = size[0] < 490 && size[1] < 500
-  const dials = mode === 'lens' && (
-    <>
-      <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => change({ focal }, 'focal')} />
-      <Length
-        label="Distance" value={away} min={0.35} max={20}
-        onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); change({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
-      />
-    </>
-  )
 
   return (
     <div ref={box} className="city">
@@ -130,7 +146,6 @@ export default function CityView({ day }: { day: DayLine }) {
         <div className="city-tools">
           <Segmented label="Where you look from" value={mode} options={[{ id: 'round', name: 'Look round' }, { id: 'lens', name: 'Through the lens' }]} onChange={setMode} />
           {mode === 'round' && <button type="button" className="btn small" onClick={() => city.current?.home()}>Reset view</button>}
-          {!small && dials}
           {(state?.gap ?? 0) > 1.5 && (
             <Segmented label="Where they stand" value={onTop ? 'top' : 'ground'} options={[{ id: 'ground', name: 'On the ground' }, { id: 'top', name: 'On top', title: 'For a bridge, a roof or raised steps' }]} onChange={(v) => setChoice(v === 'top')} />
           )}
@@ -169,11 +184,22 @@ export default function CityView({ day }: { day: DayLine }) {
       {showing && (
         <div className="city-foot">
           {state && state.progress < 0.98 && <p className="city-wait" role="status">{kind === 'google' ? `Loading the city, ${Math.round(state.progress * 100)}%` : 'Loading the buildings…'}</p>}
-          {small && dials && <div className="city-dials">{dials}</div>}
+          {mode === 'lens' && (
+            <div className="city-dials">
+              <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => change({ focal }, 'focal')} />
+              <Length
+                label="Distance" value={away} min={0.35} max={20}
+                onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); change({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
+              />
+              <CameraSettings camera={camera} change={change} view={box} />
+            </div>
+          )}
+          {state?.why && <p className="city-why">{second ? 'Plain figures stand' : 'A plain figure stands'} in for the photo. {state.why}</p>}
           <p className="city-credit">
+            {typeof state?.photo === 'number' && <i className="photo-progress" style={{ transform: `scaleX(${state.photo})`, opacity: state.photo < 1 ? 1 : 0 }} />}
             {kind === 'google' && <b translate="no">Google Maps</b>}
             {state?.credits && <span>{state.credits}</span>}
-            {kind === 'google' && <span>Person, camera, sun and shadows added by Catchlight</span>}
+            {kind === 'google' && <span>Person, lights, camera, sun and shadows added by Catchlight</span>}
           </p>
         </div>
       )}
