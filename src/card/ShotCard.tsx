@@ -25,6 +25,19 @@ async function neighbourhood(lat: number, lon: number): Promise<Site | null> {
   }
 }
 
+/** Draws with the photo as it is, and once more when the grain has gone from it, unless it had already. */
+export async function withPhoto(from: typeof photo, draw: (shot: Blob | null) => Promise<void>, gone: () => boolean) {
+  const once = async () => {
+    // Asked in the moment it is taken, as the grain may go while the card is being drawn
+    const clean = from.settled()
+    await draw((await from.take?.(from.look === 'mono' ? 'mono' : 'photo')) ?? null)
+    return clean
+  }
+  if (await once()) return
+  for (let i = 0; i < 80 && !gone() && !from.settled(); i++) await wait(150)
+  if (!gone()) await once()
+}
+
 /** One picture with everything on it, to keep on the phone or print for the shoot. */
 export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
   const plan = useApp((s) => s.plan)
@@ -43,8 +56,7 @@ export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
       const [site] = await Promise.all([outside ? neighbourhood(plan.lat, plan.lon) : null, ...FACES.map((f) => document.fonts.load(f))])
       const spot = useSpot.getState()
       const facts = cardText(now, plan, dayLine(plan, spot), !!spot.line, units)
-      const draw = async () => {
-        const shot = await photo.take?.(photo.look === 'mono' ? 'mono' : 'photo')
+      await withPhoto(photo, async (shot) => {
         const picture = shot ? await createImageBitmap(shot) : null
         const blob = await new Promise<Blob | null>((done) => drawCard(facts, now, plan, site, picture, units).toBlob(done, 'image/png'))
         if (gone || !blob) return
@@ -52,12 +64,7 @@ export function ShotCard({ now, onClose }: { now: Now; onClose: () => void }) {
         url = URL.createObjectURL(blob)
         setCard({ blob, url })
         if (old) URL.revokeObjectURL(old)
-      }
-      await draw()
-      // Once more when the grain has gone from the picture
-      if (photo.settled()) return
-      for (let i = 0; i < 80 && !gone && !photo.settled(); i++) await wait(150)
-      if (!gone) await draw()
+      }, () => gone)
     }
     make().catch(() => !gone && setNote('The card could not be drawn. Close it and try again.'))
     return () => {
