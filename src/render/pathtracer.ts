@@ -40,6 +40,12 @@ const STOPPED = 'The browser stopped drawing it. If it does not come back by its
 const SETTLE_MS = 180
 const STEPS = [1, 0.8, 0.64, 0.5, 0.4, 0.32, 0.25]
 
+/**
+ * How many times the photo is smoothed before it is shown, each time reaching twice as far. The filter keeps to what the
+ * noise allows, so it does less by itself as passes add up. It goes on to the last one: stopping it brought the grain back.
+ */
+const smoothings = (samples: number) => (samples < 4 ? 5 : samples < 32 ? 4 : samples < 128 ? 3 : 2)
+
 /** Someone in the textures: their first row in each, and the top of their tree. */
 interface Placed {
   figure: PosedFigure
@@ -623,25 +629,23 @@ export class PathTracer {
     const { filter, display } = this.programs
     const now = this.ping[this.cur]
     let src = now.tex[0]
-    const passes = n < 4 ? 5 : n < 32 ? 4 : n < 128 ? 3 : n < 400 ? 2 : 0
+    const times = smoothings(n)
     const dof = (this.view?.lens ?? 0) > 0
     gl.bindVertexArray(this.vao)
-    if (passes) {
-      gl.useProgram(filter.prog)
-      gl.viewport(0, 0, this.w, this.h)
-      this.bind(filter, 'uGeom', 1, now.tex[1])
-      this.bind(filter, 'uAlb', 2, now.tex[2])
-      gl.uniform1f(filter.at('uCount'), n)
-      gl.uniform1f(filter.at('uDof'), dof ? 1 : 0)
-      for (let i = 0; i < passes; i++) {
-        const to = this.blur[i % 2]
-        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
-        this.bind(filter, 'uSrc', 0, src)
-        gl.uniform1i(filter.at('uStep'), 1 << i)
-        gl.uniform1i(filter.at('uFirst'), i === 0 ? 1 : 0)
-        gl.drawArrays(gl.TRIANGLES, 0, 3)
-        src = to.tex[0]
-      }
+    gl.useProgram(filter.prog)
+    gl.viewport(0, 0, this.w, this.h)
+    this.bind(filter, 'uGeom', 1, now.tex[1])
+    this.bind(filter, 'uAlb', 2, now.tex[2])
+    gl.uniform1f(filter.at('uCount'), n)
+    gl.uniform1f(filter.at('uDof'), dof ? 1 : 0)
+    for (let i = 0; i < times; i++) {
+      const to = this.blur[i % 2]
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      this.bind(filter, 'uSrc', 0, src)
+      gl.uniform1i(filter.at('uStep'), 1 << i)
+      gl.uniform1i(filter.at('uFirst'), i === 0 ? 1 : 0)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      src = to.tex[0]
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.useProgram(display.prog)
@@ -649,7 +653,7 @@ export class PathTracer {
     this.bind(display, 'uSrc', 0, src)
     this.bind(display, 'uAlb', 1, now.tex[2])
     gl.uniform1f(display.at('uScale'), this.scale)
-    gl.uniform1f(display.at('uDemod'), passes && !dof ? 1 : 0)
+    gl.uniform1f(display.at('uDemod'), dof ? 0 : 1)
     gl.uniform1i(display.at('uView'), LOOKS.indexOf(this.look))
     gl.uniform2f(display.at('uOut'), this.canvas.width, this.canvas.height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
