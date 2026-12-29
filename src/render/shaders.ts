@@ -1,4 +1,11 @@
-/** GLSL for the light tracer, the noise filter and the final picture. */
+/**
+ * GLSL for the light tracer, the noise filter and the final picture.
+ *
+ * What stands between `#ifdef PLACE` and `#endif` is only for drawing people and lights over a picture of a real place.
+ * The tracer made for one asks for it, and the photo on the Set side goes without.
+ */
+
+import { SEEN } from './seen.ts'
 
 export const MAX_LIGHTS = 10
 export const MAX_PANELS = 8
@@ -290,6 +297,9 @@ Hit trace(vec3 o, vec3 d, bool camera){
   h.t = 1e6; h.mat = -1; h.tint = 0.; h.id = -1; h.who = 0; h.n = h.g = vec3(0., 1., 0.); h.q = vec3(0.);
   float t; vec3 n;
 
+#ifdef PLACE
+  if (!camera) // what the lens itself sees is the place's own ground
+#endif
   if (d.y < -1e-6) {
     t = -o.y/d.y;
     if (t > 1e-4 && t < h.t) { h.t = t; h.mat = uOutdoor > .5 ? ${M.ground} : ${M.floor}; h.n = h.g = vec3(0., 1., 0.); }
@@ -609,6 +619,25 @@ vec3 wayOn(vec3 p, vec3 n, vec3 u, inout vec3 W){
 
 vec3 limit(vec3 c, float top){ float m = max(c.r, max(c.g, c.b))*uClamp; return m > top ? c*(top/m) : c; }
 
+#ifdef PLACE
+/* ---- a real place, known from pictures of it: Place in pathtracer.ts says what they hold ---- */
+uniform sampler2D uPlaceSun, uPlaceRest;
+uniform vec3 uPlaceFlat;     // what skylight alone makes of white level ground, or 0 to take the plan's ground colour
+uniform float uPlaceUnit;    // turns what the pictures hold into light here
+${SEEN}
+vec3 plate(sampler2D from, vec2 uv){
+  ivec2 size = textureSize(from, 0);
+  return texelFetch(from, clamp(ivec2(uv*vec2(size)), ivec2(0), size - 1), 0).rgb;
+}
+/* How steeply the place climbs at a spot of its picture, by the next dot up or down: 0 is level, and a wall is without end. */
+float climb(vec2 uv, float z){
+  float dy = (uv.y < .5 ? 1. : -1.)/float(textureSize(uPlaceDepth, 0).y), near = nearness(uv + vec2(0., dy));
+  if (near <= 0.) return 0.;
+  vec3 side = uCamF + uCamR*(uv.x*2. - 1.)*uCamTan.x, up = uCamU*uCamTan.y;
+  vec3 go = (side + up*((uv.y + dy)*2. - 1.))/near - (side + up*(uv.y*2. - 1.))*z;
+  return abs(go.y)/max(length(go.xz), 1e-5);
+}
+#endif
 void main(){
   gSeed = uvec3(uvec2(gl_FragCoord.xy), uint(uSample) + 1u);
   rnd();
@@ -623,6 +652,9 @@ void main(){
     if (uAperture.w > 1e-4) {
       vec2 fuv = (gl_FragCoord.xy/uRes*2. - 1.)*uCamTan/max(length(uCamTan), 1e-4);
       float h = length(fuv), s = uAperture.w*h;
+#ifdef PLACE
+      s = min(s, .35); // the view is wider than the photo's frame, and further out this would shut the iris
+#endif
       if (s > 1e-4) {
         vec2 er = fuv/h, et = vec2(-er.y, er.x);
         float pr = dot(ap, er), pt = dot(ap, et);
@@ -651,8 +683,42 @@ void main(){
   float cocScale = uLens > 0. ? uLens*.5*uRes.x/max(uFocus*uCamTan.x, 1e-4) : 0.;
   vec3 L = vec3(0.), W = vec3(1.), gN = -d, gA = vec3(1.);
   float gZ = 60., gCoc = min(cocScale, 256.);
+#ifdef PLACE
+  float ground = 0.; // 1 where the lens sees level ground of the place, near enough for light from the set to show on it
+  vec3 sunny = vec3(0.), rest = vec3(0.);
+#endif
   for (int b = 0; b <= uBounces; b++) {
     Hit h = trace(o, d, b == 0);
+#ifdef PLACE
+    if (b == 0) {
+      float along = dot(d, uCamF), z; vec2 uv;
+      bool met = seen(o, d, h.mat < 0 ? 1e6 : h.t*along, rnd().x, uv, z);
+      vec3 p = o + d*(z/along);
+      // It can hide what is on set, but low bumps in the ground never hide shoes
+      if (h.mat < 0 || (met && p.y > .3)) {
+        sunny = plate(uPlaceSun, uv)*uPlaceUnit;
+        rest = plate(uPlaceRest, uv)*uPlaceUnit;
+        // The picture has the sun as it falls there, so all that is missing is the shadow of the people and their gear
+        if (met && sunny.r > 0. && blocked(p, cone(uSun.xyz, uSun.w, even(31)), 60., -1)) sunny = vec3(0.);
+        float off = distance(p.xz, .5*(uFigPos[0].xz + uFigPos[max(uFigs, 1) - 1].xz)), level = .3 + .2*off;
+        ground = met ? fade(level, level + .3, abs(p.y))*fade(20., 30., off) : 0.;
+        if (ground > 0.) ground *= fade(.6, 1.2, climb(uv, z)); // the foot of a wall is no ground
+        if (ground <= 0.) {
+          L = uLens > 0. ? limit(sunny + rest, 48.) : sunny + rest;
+          if (met) { gZ = clamp(z, 1e-3, 60.); gCoc = min(cocScale*abs(z - uFocus)/z, 256.); }
+          gA = vec3(met ? 1.009 : 1.03); // what it has over white tells DISPLAY how strongly to draw the sun's path here
+          if (gCoc < .5) gCoc = -1.; // sharp, and no noise in it: leave unfiltered
+          break;
+        }
+        h.t = z/along; h.mat = ${M.ground}; h.n = h.g = vec3(0., 1., 0.); h.who = 0;
+      }
+    }
+    // The picture of the ground has all its skylight already. What is left to count is what hides some of that sky, and the light off it
+    else if (b == 1 && ground > 0.) {
+      if (h.mat < 0) break;
+      L -= limit(W*sky(d), 12.);
+    }
+#endif
     if (h.mat < 0) { L += limit(W*sky(d), b == 0 ? 1e6 : 12.); break; }
     vec3 p = o + d*h.t;
     if (h.mat == ${M.emit}) {
@@ -666,12 +732,19 @@ void main(){
     vec3 v = -d, n = h.n;
     if (dot(n, v) < 0.) n = normalize(n - v*dot(n, v)*1.02);
     Surf s = surface(h, p, d);
+#ifdef PLACE
+    if (b == 0 && ground > 0.) s.alb = (uPlaceFlat.g > 0. ? clamp(rest/(uPlaceFlat*uPlaceUnit), 0., 1.) : s.alb)*ground;
+#endif
     if (b == 0) {
       float axZ = clamp(dot(p - uCamPos, uCamF), 1e-3, 60.);
       gN = n; gZ = axZ; gA = max(s.alb, vec3(.02));
       gCoc = min(cocScale*abs(axZ - uFocus)/axZ, 256.);
       if (s.kind == 1 && gCoc < .5) gCoc = -1.; // in-focus eye: leave unfiltered
       for (int i = 0; i < uLights; i++) L += fromLight(i, p, n, v, s, even(i));
+#ifdef PLACE
+      if (ground > 0.) L += rest + sunny;
+      else
+#endif
       if (uOutdoor > .5) L += fromSun(p, n, v, s, even(31));
       L += s.alb*uWork*(.55 + .3*n.y + .25*dot(n, v));
       if (s.kind == 1) {
@@ -806,6 +879,9 @@ uniform sampler2D uSrc, uAlb;
 uniform float uScale, uDemod;
 uniform int uView;
 uniform vec2 uOut;
+#ifdef PLACE
+uniform sampler2D uPlaceMarks; // the sun's path
+#endif
 vec3 tone(vec3 x){
   // A camera's standard profile: gentle contrast round middle grey, then a soft shoulder into white
   x = .2*pow(max(x, 0.)/.18, vec3(1.18));
@@ -831,16 +907,34 @@ void main(){
   vec2 uv = gl_FragCoord.xy/uOut*vec2(size) - .5;
   ivec2 p = ivec2(floor(uv)); vec2 f = fract(uv);
   vec3 c = vec3(0.);
+#ifdef PLACE
+  float open = 0.; // 1 where the sky shows here, less over buildings and none over people
+#endif
   for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
     ivec2 q = clamp(p + ivec2(x, y), ivec2(0), size - 1);
     vec3 s = texelFetch(uSrc, q, 0).rgb;
     if (uDemod > .5) s *= texelFetch(uAlb, q, 0).rgb;
     c += s*(x == 0 ? 1. - f.x : f.x)*(y == 0 ? 1. - f.y : f.y);
+#ifdef PLACE
+    open += (texelFetch(uAlb, q, 0).g - 1.)/.03*(x == 0 ? 1. - f.x : f.x)*(y == 0 ? 1. - f.y : f.y);
+#endif
   }
   c = max(c*uScale, 0.);
   float y = dot(c, vec3(.2126, .7152, .0722));
   if (uView == 1) { oColor = vec4(zones(log2(max(y, 1e-6)/.18)), 1.); return; }
   vec3 o = srgb(tone(c));
+#ifdef PLACE
+  // Drawn over the finished picture, as three.js does it. Mixed in as light, it would drown in a burnt-out sky
+  ivec2 dots = textureSize(uPlaceMarks, 0);
+  uv = gl_FragCoord.xy/uOut*vec2(dots) - .5;
+  p = ivec2(floor(uv)); f = fract(uv);
+  vec4 ink = vec4(0.);
+  for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+    vec4 m = texelFetch(uPlaceMarks, clamp(p + ivec2(x, y), ivec2(0), dots - 1), 0);
+    ink += vec4(m.rgb, 1.)*m.a*(x == 0 ? 1. - f.x : f.x)*(y == 0 ? 1. - f.y : f.y);
+  }
+  if (ink.a > 0.) o = mix(o, srgb(tone(ink.rgb/ink.a)), ink.a*clamp(open, 0., 1.));
+#endif
   if (uView == 2) o = vec3(dot(o, vec3(.299, .587, .114)));
   float dith = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5;
   oColor = vec4(o + dith/255., 1.);

@@ -47,6 +47,9 @@ const STEPS = [1, 0.8, 0.64, 0.5, 0.4, 0.32, 0.25]
  */
 const smoothings = (samples: number) => (samples < 4 ? 5 : samples < 32 ? 4 : samples < 128 ? 3 : 2)
 
+/** The faintest skylight on white ground, as a picture of a place holds it, that still leaves the colours of the ground right to within a few parts in a hundred. */
+const DARKEST = 1e-5
+
 /** A graphics context that three.js already draws with, and what puts its state back to how WebGL starts. */
 export interface Borrowed {
   gl: WebGL2RenderingContext
@@ -68,8 +71,16 @@ export interface Place {
   depth: WebGLTexture
   near: number
   far: number
-  /** what skylight alone makes of white level ground */
+  /**
+   * What skylight alone makes of white level ground, as bright as it would be in `rest`. The ground's own colours are found by it.
+   * With noughts they are not looked for, and light from the set falls on ground of the colour chosen in the plan.
+   */
   flat: RGB
+  /**
+   * How many times too bright `sun`, `rest` and `flat` are, 1 if left out. A picture in half-size numbers holds nothing darker
+   * than about 0.00001 properly, and at night a whole street is, though a flash still shows its colours.
+   */
+  gain?: number
 }
 
 /** Someone in the textures: their first row in each, and the top of their tree. */
@@ -143,25 +154,43 @@ export class PathTracer {
   private credit = 0
   private quality = 1
   private dead = false
+  /** stopped until something changes */
+  private resting = false
+  private readonly borrowed: Borrowed | null
+  private place: Place | null = null
   /** a picture this size has reached the screen with no complaint from the graphics card */
   private proven = false
 
   constructor(canvas: HTMLCanvasElement, borrowed?: Borrowed) {
-    if (borrowed) throw new Error('The photo cannot be drawn over a place yet.')
     this.canvas = canvas
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' })
+    this.borrowed = borrowed ?? null
+    const gl = borrowed?.gl ?? canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' })
     if (!gl) throw new Error('This browser has WebGL 2 turned off, which the photo preview needs.')
     this.gl = gl
+    this.tidily(() => this.init())
     canvas.addEventListener('webglcontextlost', this.lost)
     canvas.addEventListener('webglcontextrestored', this.restored)
-    this.init()
     PathTracer.all.add(this)
+  }
+
+  /** Whatever touches the graphics chip goes through here. A borrowed one starts from how WebGL begins, and is left like that. */
+  private tidily<T>(work: () => T): T {
+    if (!this.borrowed) return work()
+    this.borrowed.tidy()
+    try {
+      return work()
+    } finally {
+      // Three.js puts back everything but this, if it was not drawing with one itself
+      this.gl.bindVertexArray(null)
+      this.borrowed.tidy()
+    }
   }
 
   private lost = (e: Event) => {
     e.preventDefault()
     this.programs = null
     this.samples = 0
+    this.place = null // its pictures went with the chip
     this.forget()
     if (!this.dead) this.onError?.(STOPPED)
   }
@@ -175,8 +204,10 @@ export class PathTracer {
     this.blur = []
     this.w = this.h = 0
     this.cap = { nodes: 0, tris: 0 }
-    this.init()
-    this.upload()
+    this.tidily(() => {
+      this.init()
+      this.upload()
+    })
     this.uniformsStale = true
     this.change()
   }
@@ -193,7 +224,8 @@ export class PathTracer {
     gl.compileShader(vert)
     this.pending = (['trace', 'filter', 'display'] as const).map((name) => {
       const frag = gl.createShader(gl.FRAGMENT_SHADER)!
-      gl.shaderSource(frag, { trace: TRACE, filter: FILTER, display: DISPLAY }[name])
+      const code = { trace: TRACE, filter: FILTER, display: DISPLAY }[name]
+      gl.shaderSource(frag, this.borrowed ? code.replace('\n', '\n#define PLACE\n') : code)
       gl.compileShader(frag)
       const prog = gl.createProgram()!
       gl.attachShader(prog, vert)
@@ -251,6 +283,7 @@ export class PathTracer {
   /** Something on set moved: start the picture again. */
   private change() {
     this.stale = true
+    this.resting = false
     this.changedAt = performance.now()
   }
 
@@ -258,13 +291,13 @@ export class PathTracer {
   setFigures(list: PosedFigure[]) {
     if (list.length === this.figures.length && list.every((f, i) => f === this.figures[i])) return
     this.figures = list.slice(0, MAX_PEOPLE)
-    this.upload()
+    this.tidily(() => this.upload())
     this.change()
   }
 
   setProps(p: Soup) {
     this.props = p
-    this.uploadProps()
+    this.tidily(() => this.uploadProps())
     this.change()
   }
 
@@ -277,11 +310,25 @@ export class PathTracer {
     this.change()
   }
 
-  /** Draws over a real place from here on. */
-  setPlace(_: Place) {}
+  /** Draws over this place, on a borrowed canvas. Nothing is drawn there without one. */
+  setPlace(p: Place) {
+    this.place = p
+    this.uniformsStale = true
+    this.change()
+  }
 
-  /** Stops, and gives back the room its pictures take, until something changes. */
-  rest() {}
+  /** Stops, and gives back the room that its pictures take, until something changes. Over a place, that is until the next `setPlace`. */
+  rest() {
+    if (this.resting) return
+    this.resting = true
+    this.place = null
+    this.forget()
+    this.samples = this.shown = 0
+    this.tidily(() => this.discard(...this.ping, ...this.blur))
+    this.ping = []
+    this.blur = []
+    this.w = this.h = 0
+  }
 
   setLook(l: Look) {
     if (l === this.look) return
@@ -297,6 +344,7 @@ export class PathTracer {
   }
 
   resize(width: number, height: number) {
+    if (this.borrowed) return // three.js sees to the size of its own canvas
     const w = Math.max(1, Math.round(width))
     const h = Math.max(1, Math.round(height))
     if (this.canvas.width === w && this.canvas.height === h) return
@@ -518,6 +566,14 @@ export class PathTracer {
     gl.uniform2fv(p.at('uSkyB'), o ? [o.sky.e, o.skyScale] : [0, 0])
     gl.uniform3fv(p.at('uZenith'), o ? o.sky.zenith : [0, 0, 0])
     gl.uniform3fv(p.at('uHorizon'), o ? o.sky.horizon : [0, 0, 0])
+
+    if (this.place) {
+      const { near, far, flat, gain = 1 } = this.place
+      gl.uniform2f(p.at('uPlaceRange'), near, far)
+      // In too dark a picture the ground's colours can't be found, and the shader takes the one chosen in the plan
+      gl.uniform3fv(p.at('uPlaceFlat'), Math.min(...flat) < DARKEST ? [0, 0, 0] : flat)
+      gl.uniform1f(p.at('uPlaceUnit'), 1 / (this.scale * gain))
+    }
     this.uniformsStale = false
   }
 
@@ -555,11 +611,11 @@ export class PathTracer {
       if (p.credit > next.credit) next = p
     }
     next.credit -= sum
-    next.slice(now)
+    next.tidily(() => next.slice(now))
   }
 
   private busy(now: number) {
-    return now - this.changedAt < SETTLE_MS
+    return !this.borrowed && now - this.changedAt < SETTLE_MS // over a place, three.js draws the quick view
   }
 
   /** Width and height once nothing is moving. */
@@ -568,10 +624,10 @@ export class PathTracer {
   }
 
   private unfinished(now: number): boolean {
-    if (this.dead || !this.scene || !this.view || !this.built()) return false
+    if (this.dead || this.resting || (this.borrowed && !this.place) || !this.scene || !this.view || !this.built()) return false
     const [w, h] = this.full
     if (this.stale || this.samples < this.target || (!this.busy(now) && (w !== this.w || h !== this.h))) return true
-    if (this.lookStale) this.present()
+    if (this.lookStale) this.tidily(() => this.present())
     return false
   }
 
@@ -611,6 +667,11 @@ export class PathTracer {
     gl.viewport(0, 0, this.w, this.h)
     this.bind(p, 'uNodes', 0, this.nodeTex)
     this.bind(p, 'uTris', 1, this.triTex)
+    if (this.place) {
+      this.bind(p, 'uPlaceSun', 5, this.place.sun)
+      this.bind(p, 'uPlaceRest', 6, this.place.rest)
+      this.bind(p, 'uPlaceDepth', 7, this.place.depth)
+    }
     // Older complaints, such as one about images that went with a lost chip, say nothing about this drawing
     while (!this.proven && gl.getError() !== gl.NO_ERROR);
 
@@ -644,7 +705,7 @@ export class PathTracer {
     // Leave the last picture up until the new, sharper one has something to show
     const enough = busy || this.shown > 0 || this.samples >= 3
     const due = this.samples <= 24 || this.samples - this.shown >= Math.min(24, this.samples / 8) || this.samples >= this.target
-    if ((done && enough && due) || this.lookStale) this.present()
+    if ((done && enough && due) || (this.lookStale && (enough || !this.borrowed))) this.present()
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     if (sync) PathTracer.waiting.push({ by: this, sync, at: now, pixels: traced })
     gl.flush()
@@ -685,6 +746,7 @@ export class PathTracer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     this.bind(display, 'uSrc', 0, src)
     this.bind(display, 'uAlb', 1, now.tex[2])
+    if (this.place) this.bind(display, 'uPlaceMarks', 2, this.place.marks)
     gl.uniform1f(display.at('uScale'), this.scale)
     gl.uniform1f(display.at('uDemod'), dof ? 0 : 1)
     gl.uniform1i(display.at('uView'), LOOKS.indexOf(this.look))
@@ -703,9 +765,11 @@ export class PathTracer {
     const y = Math.max(0, Math.min(this.h - 2 * r - 1, Math.round((1 - v) * this.h) - r))
     const n = 2 * r + 1
     const buf = new Float32Array(n * n * 4)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.ping[this.cur].fbo)
-    gl.readBuffer(gl.COLOR_ATTACHMENT0)
-    gl.readPixels(x, y, n, n, gl.RGBA, gl.FLOAT, buf)
+    this.tidily(() => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.ping[this.cur].fbo)
+      gl.readBuffer(gl.COLOR_ATTACHMENT0)
+      gl.readPixels(x, y, n, n, gl.RGBA, gl.FLOAT, buf)
+    })
     const sum: [number, number, number] = [0, 0, 0]
     for (let i = 0; i < n * n; i++) for (let a = 0; a < 3; a++) sum[a] += buf[i * 4 + a]
     return sum.map((s) => (s / (n * n)) * this.scale) as [number, number, number]
@@ -874,7 +938,7 @@ export class PathTracer {
     if (this.dead || !this.samples) return Promise.resolve(null)
     const shown = this.look
     this.look = look
-    this.present()
+    this.tidily(() => this.present())
     this.look = shown
     this.lookStale = look !== shown
     return new Promise((done) => this.canvas.toBlob(done, 'image/png'))
@@ -886,12 +950,16 @@ export class PathTracer {
     this.forget()
     this.canvas.removeEventListener('webglcontextlost', this.lost)
     this.canvas.removeEventListener('webglcontextrestored', this.restored)
-    const gl = this.gl
-    this.discard(...this.ping, ...this.blur)
-    gl.deleteTexture(this.nodeTex)
-    gl.deleteTexture(this.triTex)
-    if (this.programs) for (const p of Object.values(this.programs)) gl.deleteProgram(p.prog)
+    this.tidily(() => {
+      const gl = this.gl
+      this.discard(...this.ping, ...this.blur)
+      gl.deleteTexture(this.nodeTex)
+      gl.deleteTexture(this.triTex)
+      gl.deleteVertexArray(this.vao)
+      if (this.programs) for (const p of Object.values(this.programs)) gl.deleteProgram(p.prog)
+    })
     this.programs = null
+    this.place = null
     this.propBvh = null
     this.ping = []
     this.blur = []
