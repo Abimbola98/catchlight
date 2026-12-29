@@ -4,6 +4,7 @@
  * sharpens on its own once they stop.
  */
 
+import type { RGB } from '../engine/color.ts'
 import { type Vec3, cross, dot, norm, sub } from '../engine/vec.ts'
 import { MAX_LIGHTS, MAX_PANELS, MAX_PEOPLE, DISPLAY, FILTER, TRACE, VERT } from './shaders.ts'
 import { type RenderScene, SHAPE_ID, type View } from './assemble.ts'
@@ -45,6 +46,31 @@ const STEPS = [1, 0.8, 0.64, 0.5, 0.4, 0.32, 0.25]
  * noise allows, so it does less by itself as passes add up. It goes on to the last one: stopping it brought the grain back.
  */
 const smoothings = (samples: number) => (samples < 4 ? 5 : samples < 32 ? 4 : samples < 128 ? 3 : 2)
+
+/** A graphics context that three.js already draws with, and what puts its state back to how WebGL starts. */
+export interface Borrowed {
+  gl: WebGL2RenderingContext
+  tidy: () => void
+}
+
+/**
+ * Pictures of a real place, for people and lights to be drawn over in place of the photo's own ground and sky. They hold
+ * how bright things come out at the camera's settings, where 0.18 is middle grey.
+ */
+export interface Place {
+  /** sunlight as it falls there, with the place's own shadows */
+  sun: WebGLTexture
+  /** everything else: skylight, the sky and haze */
+  rest: WebGLTexture
+  /** lines drawn over it. How much of what is behind they cover is in the alpha, and has not been multiplied in. */
+  marks: WebGLTexture
+  /** three.js's own depth picture, 1 where there is only sky */
+  depth: WebGLTexture
+  near: number
+  far: number
+  /** what skylight alone makes of white level ground */
+  flat: RGB
+}
 
 /** Someone in the textures: their first row in each, and the top of their tree. */
 interface Placed {
@@ -120,7 +146,8 @@ export class PathTracer {
   /** a picture this size has reached the screen with no complaint from the graphics card */
   private proven = false
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, borrowed?: Borrowed) {
+    if (borrowed) throw new Error('The photo cannot be drawn over a place yet.')
     this.canvas = canvas
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' })
     if (!gl) throw new Error('This browser has WebGL 2 turned off, which the photo preview needs.')
@@ -249,6 +276,12 @@ export class PathTracer {
     this.uniformsStale = true
     this.change()
   }
+
+  /** Draws over a real place from here on. */
+  setPlace(_: Place) {}
+
+  /** Stops, and gives back the room its pictures take, until something changes. */
+  rest() {}
 
   setLook(l: Look) {
     if (l === this.look) return

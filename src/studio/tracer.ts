@@ -9,7 +9,7 @@ import type { Now } from './reading.ts'
 let data: FigureData | null = null
 const cast: { hair: Hair; yaw: number; pitch: number; posed: PosedFigure }[] = []
 
-function posed(d: FigureData, { hair, headYaw: yaw, headPitch: pitch }: Subject, i: number): PosedFigure {
+export function posed(d: FigureData, { hair, headYaw: yaw, headPitch: pitch }: Subject, i: number): PosedFigure {
   const last = cast[i]
   if (last && last.hair === hair && last.yaw === yaw && last.pitch === pitch) return last.posed
   cast[i] = { hair, yaw, pitch, posed: poseFigure(d, hair, yaw, pitch, last) }
@@ -28,7 +28,7 @@ function beat() {
   // Browsers slow animation frames right down when a window is partly covered; a timer keeps the pictures coming
   timer = window.setTimeout(beat, 30)
 }
-function watch() {
+export function watch() {
   if (!watching++) beat()
   return () => {
     if (--watching) return
