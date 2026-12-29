@@ -1,7 +1,7 @@
 /** Thin-lens optics: focus distance, depth of field, entrance pupil size and iris shape. All lengths are in metres. */
 
 import { type CameraRig, type SetScene, type Subject, cameraFrame, facePoint, middle } from './scene.ts'
-import { clamp, dot, sub } from './vec.ts'
+import { type Vec3, clamp, dot, sub } from './vec.ts'
 
 export interface DepthOfField {
   /** axial focus distance used (clamped to >= minFocus), metres */
@@ -39,10 +39,9 @@ export const circleOfConfusion = (sensorMm: number) => sensorMm / 1_200_000
 /** Shortest focus distance the thin-lens model allows, keeping subject distance safely past the focal length. */
 export const minFocus = (focalMm: number) => Math.max(0.2, (focalMm / 1000) * 1.25)
 
-/** Axial focus distance along the lens axis, in metres. */
-export function focusDistanceOf(s: Pick<SetScene, 'camera' | 'subject' | 'second'>): number {
+/** Axial focus distance along the lens axis, in metres. `f` is where the lens is, if that is not where it stands on set. */
+export function focusDistanceOf(s: Pick<SetScene, 'camera' | 'subject' | 'second'>, f: { pos: Vec3; fwd: Vec3 } = cameraFrame(s.camera, middle(s))): number {
   const c = s.camera
-  const f = cameraFrame(c, middle(s))
   const axial = (p: Subject) => dot(sub(facePoint(p), f.pos), f.fwd)
   const d1 = axial(s.subject)
   const d2 = s.second ? axial(s.second) : null
