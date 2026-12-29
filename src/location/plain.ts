@@ -82,9 +82,10 @@ export class PlainCity implements Ground {
   private readonly stop: () => void
 
   constructor() {
-    // The land and the single trees often come after the map: draw again once, when both are in or have failed
+    // The land and the single trees often come after the map: draw again once, when both are in or have failed. The
+    // woods can come even later, and then the trees that stand in them go from the list
     const all = (s: Survey) => s.hills !== 'loading' && s.trees !== 'loading'
-    this.stop = useSpot.subscribe((s, old) => { if (this.read && s.at === keyOf(this.at) && all(s) && !all(old)) this.draw() })
+    this.stop = useSpot.subscribe((s, old) => { if (this.read && s.at === keyOf(this.at) && all(s) && (!all(old) || s.singles !== old.singles)) this.draw() })
   }
 
   goTo(lat: number, lon: number) {

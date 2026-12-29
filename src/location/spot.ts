@@ -98,13 +98,17 @@ export function survey(place: { lat: number; lon: number }): Promise<void> {
     const found: Partial<Spot> = await find().then((f) => ({ ...f, [name]: 'ready' }), () => ({ [name]: 'failed' }))
     if (useSpot.getState().at !== at) return
     const s = { ...useSpot.getState(), ...found }
+    // A tree in a wood is counted with the wood, whichever of the two comes first. The list stays the same one unless
+    // a tree goes from it, because the map and the 3D place are drawn again when it changes
+    const inWood = (t: Tree) => s.woods.some((w) => inside([t.x, t.y], w))
+    const singles = s.singles.some(inWood) ? s.singles.filter((t) => !inWood(t)) : s.singles
     const floor = floorAt(spot, s.houses)
     const rise = s.land?.rise
     useSpot.setState({
-      ...found, floor,
+      ...found, singles, floor,
       line: s.state === 'ready' ? skyline(spot, place.lat, s.houses, 720, EYE, rise) : null,
       ridge: rise ? horizon(rise, floor + EYE) : null,
-      stand: standRound(spot, place.lat, s.singles, s.woods, rise, floor + EYE),
+      stand: standRound(spot, place.lat, singles, s.woods, rise, floor + EYE),
     })
     setShadeFinder(shadeAt)
   }
@@ -112,11 +116,7 @@ export function survey(place: { lat: number; lon: number }): Promise<void> {
     await add('state', async () => ({ houses: await buildingsIn(box), woods: await woodsIn(box) }))
     await Promise.all([
       add('hills', async () => ({ land: await landRound(place) })),
-      add('trees', async () => {
-        const { woods } = useSpot.getState()
-        // A tree in a wood is already counted
-        return { singles: (await treesRound(place)).filter((t) => !woods.some((w) => inside([t.x, t.y], w))) }
-      }),
+      add('trees', async () => ({ singles: await treesRound(place) })),
     ])
   })()
   return job

@@ -1,3 +1,5 @@
+import Pbf from 'pbf'
+import { InstancedMesh } from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { changes, standNew } from '../engine/boards.ts'
 import { buildEmitter } from '../engine/emitter.ts'
@@ -7,6 +9,9 @@ import { PANEL_KINDS, buildRecipe, panelAround, personBeside } from '../engine/p
 import { formatShutter } from '../engine/photometry.ts'
 import { withSecond } from '../engine/scene.ts'
 import { useApp } from '../state.ts'
+import { metreAt, toMercator } from './buildings.ts'
+import { counted } from './counted.ts'
+import { PlainCity } from './plain.ts'
 import { type Round, dayLine, naturalNow, outdoorsWith, shadeFrom, survey, useSpot } from './spot.ts'
 import type { Stand } from './trees.ts'
 
@@ -185,18 +190,42 @@ describe('the sun through a day', () => {
 describe('loading what stands round the pin', () => {
   const at = { lat: 51.5, lon: -0.1 }
   const page = (text: string, status = 200) => new Response(text, { status })
-  /** The outside world: map tiles that hold nothing, and whatever is given for the land and the trees. */
-  const world = (land: () => Response, trees: () => Response) => {
+  /** The outside world: whatever is given for the land, the trees and each map tile, which holds nothing if not given. */
+  const world = (land: () => Response, trees: () => Response, tile = () => page('', 404)) => {
     const asked: string[] = []
     vi.stubGlobal('window', globalThis)
     vi.stubGlobal('fetch', async (u: string) => {
       asked.push(u)
       if (u.endsWith('/planet')) return page(JSON.stringify({ tiles: ['https://tiles.openfreemap.org/{z}/{x}/{y}.pbf'] }))
-      return u.includes('openfreemap') ? page('', 404) : u.includes('mapterhorn') ? land() : trees()
+      return u.includes('openfreemap') ? tile() : u.includes('mapterhorn') ? land() : trees()
     })
     return asked
   }
   afterEach(() => vi.unstubAllGlobals())
+
+  const level = () => page('', 404)
+  /** A map tile that is all wood from 30 m south of any pin at this latitude. */
+  const wood = () => {
+    const across = 4096 * 2 ** 14
+    const from = Math.round(((toMercator(0, at.lat)[1] + 30 * metreAt(at.lat)) * across) % 4096)
+    const step = (n: number) => (n << 1) ^ (n >> 31)
+    const tile = new Pbf()
+    tile.writeMessage(3, (_, layer) => {
+      layer.writeVarintField(15, 2)
+      layer.writeStringField(1, 'landcover')
+      layer.writeMessage(2, (_, area) => {
+        area.writePackedVarint(2, [0, 0])
+        area.writeVarintField(3, 3)
+        area.writePackedVarint(4, [9, step(0), step(from), 26, step(4096), 0, 0, step(4096 - from), step(-4096), 0, 15])
+      }, null)
+      layer.writeStringField(3, 'class')
+      layer.writeMessage(4, (_, value) => value.writeStringField(1, 'wood'), null)
+      layer.writeVarintField(5, 4096)
+    }, null)
+    return new Response(new Uint8Array(tile.finish()))
+  }
+  /** Two trees to the south, with the noon sun of December behind both: one 11 m off, and a taller one 44 m off, in that wood. */
+  const two = (lon: number) => () => page(JSON.stringify({ result: [{ trees: [[lon, 51.4999, {}], [lon, 51.4996, { h: '20' }]] }] }))
 
   it('keeps the answer from the buildings when the hills and trees do not come, and then tries only those again', async () => {
     // One kind of server trouble is a page of apology with a cheerful 200
@@ -215,6 +244,51 @@ describe('loading what stands round the pin', () => {
     expect(useApp.getState().plan.mapShade).toMatchObject({ by: 'tree', sun: 0.45 })
     // They changed nothing meanwhile, so nothing is dated and nothing goes to their other devices
     expect(useApp.getState().stamps).toBe(stamps)
+  })
+  it('counts a tree in a wood once, though the wood only comes after “Try again”', async () => {
+    const pin = { ...at, lon: -0.2 }
+    const now = () => ({ singles: useSpot.getState().singles, shade: useApp.getState().plan.mapShade, words: counted(useSpot.getState(), pin.lat) })
+    // With no map there is no wood to go by, so both trees count by themselves
+    world(level, two(pin.lon), () => page('', 503))
+    useApp.getState().setPlan({ ...pin, zone: 'Europe/London', date: '2026-12-22', minutes: 720 })
+    await survey(pin)
+    expect(useSpot.getState()).toMatchObject({ state: 'failed', trees: 'ready' })
+    expect(now().singles).toHaveLength(2)
+
+    const asked = world(level, two(pin.lon), wood)
+    await survey(pin)
+    const late = now()
+    expect(useSpot.getState()).toMatchObject({ state: 'ready', trees: 'ready' })
+    expect(asked.some((u) => u.includes('postpass'))).toBe(false)
+
+    // Away and back, everything comes at once, and the wood is there before the trees
+    await survey(at)
+    await survey(pin)
+    expect(late).toEqual(now())
+    // Only the near tree is left. It lets 45% through, and 20 m of bare wood lets two thirds of that through
+    expect(late.singles.map((t) => t.top)).toEqual([10])
+    expect(late.shade).toMatchObject({ by: 'tree', sun: expect.closeTo(0.3, 2) })
+    expect(late.words.notes.join(' ')).toContain('1 tree within 350 m and woods within 600 m.')
+  })
+  it('takes that tree out of the 3D place as well', async () => {
+    const pin = { ...at, lon: -0.3 }
+    world(level, two(pin.lon), () => page('', 503))
+    await survey(pin)
+    // The map is back when they open the 3D place, but nobody has pressed “Try again” beside the times yet
+    world(level, two(pin.lon), wood)
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {} }) }) })
+    const city = new PlainCity()
+    let drawn = 0
+    city.changed = () => { drawn++ }
+    // Every tree has a trunk, and all the trunks are one mesh
+    const trees = () => Math.max(...city.group.children.map((o) => (o instanceof InstancedMesh ? o.count : 0)))
+    city.goTo(pin.lat, pin.lon)
+    await vi.waitFor(() => expect(drawn).toBe(1))
+    const before = trees()
+    await survey(pin)
+    expect(trees()).toBe(before - 1)
+    expect(drawn).toBe(2)
+    city.dispose()
   })
   it('does not send the pin itself to the tree server', async () => {
     const asked = world(() => page('', 404), () => page(JSON.stringify({ result: [{ trees: null }] })))
