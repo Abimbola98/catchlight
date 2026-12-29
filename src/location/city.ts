@@ -11,10 +11,12 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { type SkyKind, daylight, skyModel } from '../engine/atmosphere.ts'
 import { type RGB, xyToRgb } from '../engine/color.ts'
+import type { OutdoorPlan } from '../engine/outdoors.ts'
 import { type CameraRig, type People, cameraFrame, frameTangents, middle, people } from '../engine/scene.ts'
 import { RAD, type Vec3, clamp } from '../engine/vec.ts'
 import { type FigureData, type Hair, loadFigure, standIn } from '../render/figure.ts'
 import { MeshBuilder, addCamera } from '../render/gearMesh.ts'
+import type { Now } from '../studio/reading.ts'
 import type { Ground, Trouble } from './ground.ts'
 import { clock } from './spot.ts'
 import { finder, footing, towards } from './stance.ts'
@@ -30,6 +32,10 @@ export interface CityState {
   trouble: Trouble | null
   /** metres between the top surface at the pin and the ground beside it: a tree, a bridge, a roof */
   gap: number
+  /** how far the photo of them has cleared, 0 to 1. Null while the quick view shows. */
+  photo: number | null
+  /** why the photo cannot be drawn here, so a plain figure stands in */
+  why: string | null
 }
 
 export interface CityShot {
@@ -49,9 +55,12 @@ export interface CityShot {
   bare: boolean
   /** the sun is behind a hill, too far off for a shadow to be drawn */
   hill: boolean
+  /** the set as the photo would draw it outdoors, wherever it is */
+  now: Now
+  plan: OutdoorPlan
 }
 
-const START: CityState = { phase: 'loading', progress: 0, credits: '', trouble: null, gap: 0 }
+const START: CityState = { phase: 'loading', progress: 0, credits: '', trouble: null, gap: 0, photo: null, why: null }
 
 const peak = (c: RGB): RGB => {
   const m = Math.max(...c, 1e-6)

@@ -3,6 +3,7 @@ import { planMoment } from '../engine/outdoors.ts'
 import { type CameraRig, frameTangents, middle } from '../engine/scene.ts'
 import { sunPosition } from '../engine/sun.ts'
 import { useApp } from '../state.ts'
+import { useNow, workOut } from '../studio/reading.ts'
 import { Length, Num, Popover, Segmented } from '../ui/bits.tsx'
 import { type City, type CityMode, type CityState, theCity } from './city.ts'
 import { KeyForm, keepKey, readKey } from './GoogleKey.tsx'
@@ -20,9 +21,11 @@ export default function CityView({ day }: { day: DayLine }) {
   const plan = useApp((s) => s.plan)
   const setPlan = useApp((s) => s.setPlan)
   const edit = useApp((s) => s.edit)
-  const camera = useApp((s) => s.scene.camera)
-  const subject = useApp((s) => s.scene.subject)
-  const second = useApp((s) => s.scene.second)
+  const scene = useApp((s) => s.scene)
+  const { camera, subject, second } = scene
+  const set = useNow()
+  // Here they stand outdoors wherever the set is, without its room or its backdrop
+  const now = useMemo(() => (scene.where === 'outdoor' ? set : workOut({ ...scene, where: 'outdoor' }, plan)), [scene, set, plan])
   const box = useRef<HTMLDivElement>(null)
   const city = useRef<City | null>(null)
   const [state, setState] = useState<CityState | null>(null)
@@ -77,8 +80,8 @@ export default function CityView({ day }: { day: DayLine }) {
 
   useEffect(() => setChoice(null), [plan.lat, plan.lon])
   useEffect(() => {
-    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, who: { subject, second }, mode, onTop, bare: day.bare, hill })
-  }, [plan, sun, day, camera, subject, second, mode, onTop, hill])
+    city.current?.show({ lat: plan.lat, lon: plan.lon, heading: plan.heading, sky: plan.sky, minutes: plan.minutes, sun, path: day.steps, camera, who: { subject, second }, mode, onTop, bare: day.bare, hill, now, plan })
+  }, [plan, sun, day, camera, subject, second, mode, onTop, hill, now])
 
   const drag = useRef<{ x: number; heading: number } | null>(null)
   const swing = (e: PointerEvent) => {
@@ -86,7 +89,7 @@ export default function CityView({ day }: { day: DayLine }) {
     const turned = Math.round(drag.current.heading - ((e.clientX - drag.current.x) / size[0]) * 70)
     setPlan({ heading: ((turned % 360) + 360) % 360 })
   }
-  const set = (p: Partial<CameraRig>, what: string) => edit((q) => ({ ...q, camera: { ...q.camera, ...p } }), `camera:${what}`)
+  const change = (p: Partial<CameraRig>, what: string) => edit((q) => ({ ...q, camera: { ...q.camera, ...p } }), `camera:${what}`)
   const changeKey = (k: string) => {
     if (!k) {
       // Step off Google's city before it is taken down
@@ -105,10 +108,10 @@ export default function CityView({ day }: { day: DayLine }) {
   const small = size[0] < 490 && size[1] < 500
   const dials = mode === 'lens' && (
     <>
-      <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => set({ focal }, 'focal')} />
+      <Num label="Lens" value={camera.focal} min={14} max={400} step={5} format={(v) => `${Math.round(v)} mm`} parse={(t) => Number.parseFloat(t)} onChange={(focal) => change({ focal }, 'focal')} />
       <Length
         label="Distance" value={away} min={0.35} max={20}
-        onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); set({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
+        onChange={(v) => { const a = Math.atan2(camera.x - mid.x, camera.z - mid.z); change({ x: mid.x + Math.sin(a) * v, z: mid.z + Math.cos(a) * v }, 'away') }}
       />
     </>
   )
