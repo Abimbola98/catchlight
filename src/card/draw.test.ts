@@ -47,9 +47,12 @@ describe('the shot card', () => {
   // With focus set by hand, a filter and high-speed sync there are as many columns as there can be
   const full = (s: SetScene): SetScene => ({ ...s, camera: { ...s.camera, focus: 'manual', focusDistance: 1.5, nd: 10, shutter: 1 / 8000, iso: 6400 } })
 
+  const thin: SetScene = { ...full(one), camera: { ...full(one).camera, focal: 400, aperture: 1, focusDistance: 6 } }
+
   it.each<[string, SetScene, Units]>([
     ['one person', one, 'm'], ['one person, in feet', one, 'ft'], ['two people', two, 'm'], ['two people, in feet', two, 'ft'],
     ['every setting there is', full(one), 'm'], ['every setting there is, in feet', full(one), 'ft'],
+    ['every setting there is, and a sharp range of half an inch', thin, 'm'], ['every setting there is, and a sharp range of half an inch, in feet', thin, 'ft'],
   ])('writes all of the camera’s settings, each clear of the next: %s', (_, scene, units) => {
     const all = written(scene, units)
     const { y } = all.find((w) => w.words === 'Lens')!
