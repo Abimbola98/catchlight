@@ -75,6 +75,8 @@ Units are metres. On set, x runs to the camera's right, y up, z towards the came
 
 ## Specialist agents
 
+Features are built by the specialists below, so start the ones whose parts a job touches.
+
 Nine domain specialists live in `.claude/agents/` (and mirrored as Antigravity skills in `.agents/skills/`), with shared ownership boundaries, cross-agent contracts, and headless Blender conventions in `AGENTS.md`:
 
 - `light-science` — photometry, modifiers, atmosphere/sky, colorimetry, tone curve, meter ↔ shader parity.
