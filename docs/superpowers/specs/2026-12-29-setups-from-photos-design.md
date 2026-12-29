@@ -1,6 +1,6 @@
 # Set-ups from photos
 
-Status: waiting for the owner's yes. Written 29 December 2026.
+Status: approved by the owner on 29 December 2026. Nothing is built yet.
 
 ## Why
 
