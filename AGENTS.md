@@ -1,6 +1,6 @@
 # Catchlight Specialist Agents
 
-Catchlight is developed with nine domain-specialist agents that work across both **Antigravity** (`.agents/skills/<name>/SKILL.md`) and **Claude Code** (`.claude/agents/<name>.md`). Read `CLAUDE.md` alongside this file for repo-wide workflow, privacy, sync, and testing rules.
+Catchlight is developed with nine domain-specialist agents that work across both **Antigravity** (`.agents/skills/<name>/SKILL.md`) and **Claude Code** (`.claude/agents/<name>.md`). Antigravity loads only this file by itself, so read `CLAUDE.md` as well before you start: it has the repo-wide workflow, privacy, sync, and testing rules.
 
 ## Roster and Ownership
 
@@ -15,6 +15,14 @@ Catchlight is developed with nine domain-specialist agents that work across both
 | `geolocation` | The map, pin and place search, the day strip, sun and shade times at the pin, the forecast, and Google's 3D city, which is only looked at | `src/location/Location.tsx`, `MapView.tsx`, `DayStrip.tsx`, `PlacePanel.tsx`, `CityView.tsx`, `GoogleKey.tsx`, `google.ts`, `spot.ts`, `buildings.ts`, `land.ts`, `trees.ts`, `shade.ts`, `counted.ts`, `stance.ts`, `evenSun.ts`, `scripts/stand-in-city.ts` |
 | `real-photos` | How close the app comes to the owner's own camera: both pictures in stops, at the same places | docs/real-photos/ and a script that reads raw files, neither made yet. The photos stay in `~/Pictures/Catchlight/` |
 | `screens-and-shot-card` | Layout and wording of every screen, where a new control goes, the shot card, the mark in the top bar | `src/App.tsx`, `src/styles.css`, `src/ui/*`, `src/card/*`, `src/studio/Gear.tsx`, `SetView.tsx`, `reading.ts`, `silhouette.ts`, `README.md` |
+
+## Starting a Specialist
+
+The specialists build the features, so start the ones whose parts a job touches. The chat that the owner is in agrees the plan with them, shares out the work, and puts the pieces together.
+
+- **In Claude Code,** start the agent with the specialist's name.
+- **In Antigravity,** the specialists are skills, so start a subagent for each one, of the built-in type `self`. Tell it to read `.agents/skills/<name>/SKILL.md` first and follow it.
+- **In both,** give each one its part of the job, the folder to work in, the files it may change, and what done looks like. No two change the same file at once. They leave the draft PR, the pushing and the notes to the chat that started them.
 
 ## Cross-Agent Contracts
 
@@ -53,6 +61,7 @@ Shared headless utilities (scene reset, transform application, triangulation, tr
 - **Safari GLSL rules (`src/render/shaders.test.ts`):** never call `pow(x, 2)` (multiply instead), never call `pow(1.0 - x, ...)` (use `fifth()` or clamp base >= 0), and never swap `smoothstep(a, b, x)` edges.
 - **Photographer-first copy:** write UI labels in plain photography terms ("they", "Person 1", "Person 2") — avoid CG/rendering jargon.
 - **Lazy loading:** keep heavy 3D/map views behind dynamic `import()` inside a `Boundary`, and never add external origins without updating `vercel.json` CSP and `README.md`.
-- **Verification before PR:** work on a branch from `main`, run `npm test` and `npm run build`, inspect Set and Location in a browser (including 390 px phone width), and open a PR without merging unless asked.
-- **The Checker, before every PR:** the owner wants every finished job checked, whichever tool did it. `CLAUDE.md` has the rule, under "Working here". In Antigravity, start a subagent with a git worktree of its own. Give it the commit, what the owner asked for, what changed and what should look different, and the full path of `.claude/agents/checker.md` in your own folder, to follow word for word. That one guide serves every tool, so it has no copy in `.agents/skills/`. It runs `npm run check`, which opens browsers out of sight and writes in `~/Library/Caches`. If the sandbox stops that, ask the owner to approve running it outside. It needs the owner's Mac: a job done anywhere else says in its PR that it wasn't checked.
+- **Working side by side:** Claude and Antigravity may both be at work. See what is under way before you start, open a draft PR that names your files, and after each step push and update it, so that either can carry on from it. The owner has agreed to this on every job, so don't ask each time. `CLAUDE.md` has the full rules, under "Working here".
+- **Verification before a PR leaves draft:** work on a branch from `main`, run `npm test` and `npm run build`, inspect Set and Location in a browser (including 390 px phone width), and mark the PR ready without merging unless asked.
+- **The Checker, before a PR leaves draft:** the owner wants every finished job checked, whichever tool did it. `CLAUDE.md` has the rule, under "Working here". In Antigravity, start a subagent with a git worktree of its own. Give it the commit, what the owner asked for, what changed and what should look different, and the full path of `.claude/agents/checker.md` in your own folder, to follow word for word. That one guide serves every tool, so it has no copy in `.agents/skills/`. It runs `npm run check`, which opens browsers out of sight and writes in `~/Library/Caches`. If the sandbox stops that, ask the owner to approve running it outside. It needs the owner's Mac: a job done anywhere else says in its PR that it wasn't checked.
 - **Keep paired specs in sync:** when updating an agent's scope or rules, update both `.agents/skills/<name>/SKILL.md` and `.claude/agents/<name>.md`.
