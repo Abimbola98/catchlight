@@ -14,6 +14,8 @@ export interface Ground {
   readonly haze: [near: number, far: number]
   /** nothing in it can be stood under, so a pin on a building is on its roof */
   readonly solid: boolean
+  /** its pictures may be looked at and nothing more, so no colour is read from them */
+  readonly lookOnly?: boolean
   /** called when there is something new to draw */
   changed: () => void
   /** called when it cannot be shown */

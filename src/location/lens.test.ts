@@ -236,6 +236,14 @@ describe('the 3D place through the lens', () => {
     expect([photo.now.made.length, photo.now.beating]).toEqual([1, 1])
   })
 
+  it('reads no colours from pictures that may only be looked at', async () => {
+    const { lens } = open()
+    lens.show(shot)
+    lens.photograph(shot, figure, true)
+    await Promise.resolve()
+    lens.photograph(shot, figure, true)
+    expect(photo.now.made[0].place).toMatchObject({ near: 0.2, flat: [0, 0, 0] })
+  })
   it('stays with the quick view and says why when the photo cannot be drawn', () => {
     const { lens, said, drawn, again } = open()
     photo.now.refuses = 'No.'

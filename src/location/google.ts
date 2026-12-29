@@ -26,6 +26,8 @@ export class GoogleCity implements Ground {
   readonly group: Object3D
   readonly haze: [number, number] = [1800, 16000]
   readonly solid = false
+  // Google's terms: nothing may be worked out from its pictures. A flash on the ground takes the colour chosen in the plan
+  readonly lookOnly = true
   changed = () => {}
   failed: (t: Trouble) => void = () => {}
 

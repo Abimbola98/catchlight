@@ -538,7 +538,7 @@ export class City {
       this.measured = performance.now()
     }
     if (this.stale) this.draw(s, away)
-    else if (s.mode === 'lens' && this.figure && this.settled && !this.looking && now - this.drawn > STILL) this.lens.photograph(s, this.figure)
+    else if (s.mode === 'lens' && this.figure && this.settled && !this.looking && now - this.drawn > STILL) this.lens.photograph(s, this.figure, this.ground?.lookOnly)
   }
 
   private draw(s: CityShot, away: number) {

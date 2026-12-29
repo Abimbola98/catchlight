@@ -83,8 +83,11 @@ export class Lens {
     this.tell({ photo: null, why: null })
   }
 
-  /** Hands the canvas to the photo as soon as all is ready for it. To be called for as long as nothing changes. */
-  photograph(s: CityShot, figure: FigureData) {
+  /**
+   * Hands the canvas to the photo as soon as all is ready for it. To be called for as long as nothing changes. With
+   * `lookOnly`, no colour is read from the pictures of the place.
+   */
+  photograph(s: CityShot, figure: FigureData, lookOnly = false) {
     if (this.plates) return
     if (!this.why) this.tracer ??= this.open()
     if (!this.tracer) return this.tell({ why: this.why })
@@ -101,7 +104,7 @@ export class Lens {
     this.tracer.setFigures(people(set).map((p, i) => posed(figure, p, i)))
     this.tracer.setProps(buildProps(set, drawn, false))
     this.tracer.setScene(drawn, placeView(set, eyeOf(this.on.eye), s.heading), photoScale(set.camera))
-    this.tracer.setPlace(this.plates)
+    this.tracer.setPlace(lookOnly ? { ...this.plates, flat: [0, 0, 0] } : this.plates)
     this.stop = watch()
   }
 
