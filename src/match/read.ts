@@ -4,6 +4,7 @@
  * and matches them against Catchlight's precomputed head-lighting table.
  */
 
+import { DEG, RAD, clamp } from '../engine/vec.ts'
 import { type Found, findFaces } from './face.ts'
 import { type Match, match } from './fit.ts'
 import { loadHeadLight } from './headLight.ts'
@@ -33,6 +34,32 @@ function pixelsOf(picture: ImageBitmap): ImageData {
   return ctx.getImageData(0, 0, width, height)
 }
 
+/** Rotates head-space `(side, rise)` by the head's pitch tilt back into level world coordinates (`meter.ts` convention). */
+function unpitch(m: Match, pitchDeg: number): Match {
+  if (Math.abs(pitchDeg) < 0.25) return m
+  const p = pitchDeg * RAD
+  const cp = Math.cos(p)
+  const sp = Math.sin(p)
+  return {
+    ...m,
+    lights: m.lights.map((l) => {
+      const sr = l.side * RAD
+      const rr = l.rise * RAD
+      const cr = Math.cos(rr)
+      const x = Math.sin(sr) * cr
+      const y = Math.sin(rr)
+      const z = Math.cos(sr) * cr
+      const yw = y * cp + z * sp
+      const zw = -y * sp + z * cp
+      return {
+        ...l,
+        side: Math.atan2(x, zw) * DEG,
+        rise: Math.asin(clamp(yw, -1, 1)) * DEG,
+      }
+    }),
+  }
+}
+
 /**
  * Finds the largest face in `picture` and matches the lighting on it.
  * Returns `null` when no face is found, or `{ face, match: null }` when the head is turned
@@ -46,5 +73,6 @@ export async function readPhoto(picture: ImageBitmap): Promise<{ face: Found; ma
 
   const pixels = pixelsOf(picture)
   const [falls, light] = [measure(pixels, face), await loadHeadLight()]
-  return { face, match: match(falls, light) }
+  const fitted = match(falls, light)
+  return { face, match: fitted ? unpitch(fitted, face.pitch) : null }
 }
