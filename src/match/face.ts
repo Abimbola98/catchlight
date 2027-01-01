@@ -74,13 +74,51 @@ function poseFromMatrix(m: Matrix | undefined): { yaw: number; pitch: number } {
   }
 }
 
+/** Shadow-lifted LUT (`v^0.42`) used only as a fallback for MediaPipe face detection on very dark portraits. */
+const LIFT_LUT = Uint8Array.from({ length: 256 }, (_, i) => Math.min(255, Math.round((i / 255) ** 0.42 * 255)))
+
+/** Builds a shadow-lifted canvas copy of `picture` with identical pixel dimensions for fallback face detection. */
+function shadowLifted(picture: ImageBitmap): HTMLCanvasElement | OffscreenCanvas | null {
+  const { width: w, height: h } = picture
+  const canvas =
+    typeof OffscreenCanvas !== 'undefined'
+      ? new OffscreenCanvas(w, h)
+      : typeof document !== 'undefined'
+        ? Object.assign(document.createElement('canvas'), { width: w, height: h })
+        : null
+  if (!canvas) return null
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null
+  if (!ctx) return null
+  ctx.drawImage(picture, 0, 0)
+  const img = ctx.getImageData(0, 0, w, h)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = LIFT_LUT[d[i]]
+    d[i + 1] = LIFT_LUT[d[i + 1]]
+    d[i + 2] = LIFT_LUT[d[i + 2]]
+  }
+  ctx.putImageData(img, 0, 0)
+  return canvas
+}
+
 /** Finds up to 4 faces in `picture`, ordered largest box area first. */
 export async function findFaces(picture: ImageBitmap): Promise<Found[]> {
   const w = picture.width
   const h = picture.height
   if (w <= 0 || h <= 0) return []
   const model = await landmarker()
-  const result = model.detect(picture)
+  let result = model.detect(picture)
+  if (!result.faceLandmarks.length) {
+    const lifted = shadowLifted(picture)
+    if (lifted) {
+      const bmp = await createImageBitmap(lifted)
+      try {
+        result = model.detect(bmp)
+      } finally {
+        bmp.close()
+      }
+    }
+  }
   if (!result.faceLandmarks.length) return []
 
   const found: Found[] = result.faceLandmarks.map((landmarks, i) => {

@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "figure": "node scripts/build-figure.ts",
     "head-light": "node scripts/build-head-light.ts",
+    "match": "node scripts/match/run.ts",
     "check": "node scripts/check/run.ts"
   },
   "dependencies": {
