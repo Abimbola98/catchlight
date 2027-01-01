@@ -1,0 +1,186 @@
+/**
+ * Measures bare-skin light across the calibrated face landmarks (`spots.json`), in stops below
+ * the brightest measured spot. Leaves out spots turned past 70° from the lens, out of bounds,
+ * clipped highlights, and specular shine (including unclipped white glare on dark skin).
+ */
+
+import { RAD, clamp } from '../engine/vec.ts'
+import type { Falls, Found, Spot } from './face.ts'
+import rawSpots from './spots.json' with { type: 'json' }
+
+export type { Falls, Found, Spot }
+
+/** Calibrated bare-skin face spots in head space (metres). */
+export const SPOTS: readonly Spot[] = rawSpots as Spot[]
+
+/** Exact IEC 61966-2-1 sRGB byte -> linear light lookup table. */
+const SRGB = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+})
+
+const COS_MAX_ANGLE = Math.cos(70 * RAD)
+const CLIP_BYTE = 250
+/** Linear luminance floor for crushed shadows (~sRGB 2): anything at or below is marked `2` (black). */
+const BLACK_FLOOR = SRGB[2]
+const NEUTRAL = 1 / 3
+
+/** Middle value of the first `count` entries of `buf` (mutates `buf`). */
+function median(buf: Float32Array, count: number): number {
+  const slice = buf.subarray(0, count).sort()
+  const mid = count >> 1
+  return count & 1 ? slice[mid] : 0.5 * (slice[mid - 1] + slice[mid])
+}
+
+/**
+ * Measures how light falls across the bare skin of `face` in `pixels`.
+ * Returns `stops` below the brightest measured spot and `use` flags:
+ * - `0`: left out (turned > 70° from lens, out of bounds, clipped, or specular shine)
+ * - `1`: measured bare skin (`stops[i] >= 0`, `0` at the brightest spot)
+ * - `2`: black / crushed shadow (`stops[i]` is at least this many stops below the brightest spot)
+ */
+export function measure(pixels: ImageData, face: Found): Falls {
+  const n = SPOTS.length
+  const stops = new Float32Array(n)
+  const use = new Uint8Array(n)
+  const { width, height, data } = pixels
+  if (width <= 0 || height <= 0 || face.points.length < 3) return { stops, use }
+
+  const cp = Math.cos(face.pitch * RAD)
+  const sp = Math.sin(face.pitch * RAD)
+  const cy = Math.cos(face.yaw * RAD)
+  const sy = Math.sin(face.yaw * RAD)
+
+  const radius = clamp(Math.round(face.box[2] * 0.015), 1, 5)
+  const side = radius * 2 + 1
+  const patchCount = side * side
+  const bufR = new Float32Array(patchCount)
+  const bufG = new Float32Array(patchCount)
+  const bufB = new Float32Array(patchCount)
+  const bufMax = new Float32Array(patchCount)
+
+  const lum = new Float32Array(n)
+  const cr = new Float32Array(n)
+  const cg = new Float32Array(n)
+  const cb = new Float32Array(n)
+  const sat = new Float32Array(n)
+
+  let validCount = 0
+
+  for (let i = 0; i < n; i++) {
+    const spot = SPOTS[i]
+    // Rotate head-space normal by (pitch, yaw) into camera space (same order as `figure.ts` `turn()`)
+    const [nx, ny, nz] = spot.n
+    const z1 = -ny * sp + nz * cp
+    const nzCam = -nx * sy + z1 * cy
+    if (nzCam < COS_MAX_ANGLE) continue
+
+    const po = spot.point * 3
+    if (po + 1 >= face.points.length) continue
+    const px = face.points[po]
+    const py = face.points[po + 1]
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue
+    const cx = Math.round(px)
+    const cyPx = Math.round(py)
+    if (cx < radius || cyPx < radius || cx >= width - radius || cyPx >= height - radius) continue
+
+    let k = 0
+    for (let dy = -radius; dy <= radius; dy++) {
+      let row = ((cyPx + dy) * width + (cx - radius)) * 4
+      for (let dx = -radius; dx <= radius; dx++) {
+        const r8 = data[row]
+        const g8 = data[row + 1]
+        const b8 = data[row + 2]
+        bufR[k] = SRGB[r8]
+        bufG[k] = SRGB[g8]
+        bufB[k] = SRGB[b8]
+        bufMax[k] = r8 >= g8 ? (r8 >= b8 ? r8 : b8) : g8 >= b8 ? g8 : b8
+        k++
+        row += 4
+      }
+    }
+
+    if (median(bufMax, patchCount) >= CLIP_BYTE) continue
+
+    const rM = median(bufR, patchCount)
+    const gM = median(bufG, patchCount)
+    const bM = median(bufB, patchCount)
+    const y = 0.2126 * rM + 0.7152 * gM + 0.0722 * bM
+    if (y <= BLACK_FLOOR) {
+      use[i] = 2
+      continue
+    }
+
+    const sum = rM + gM + bM
+    const rC = rM / sum
+    const gC = gM / sum
+    const bC = bM / sum
+    use[i] = 1
+    lum[i] = y
+    cr[i] = rC
+    cg[i] = gC
+    cb[i] = bC
+    sat[i] = Math.hypot(rC - NEUTRAL, gC - NEUTRAL, bC - NEUTRAL)
+    validCount++
+  }
+
+  if (validCount === 0) return { stops, use }
+
+  // Robust face skin chromaticity & luminance reference to reject specular shine / white patches
+  // (especially unclipped dielectric glare on dark skin) without affecting greyscale photos.
+  const lumScratch = new Float32Array(validCount)
+  let li = 0
+  for (let i = 0; i < n; i++) if (use[i] === 1) lumScratch[li++] = lum[i]
+  const lumMed = median(lumScratch, validCount)
+
+  const crScratch = new Float32Array(validCount)
+  const cgScratch = new Float32Array(validCount)
+  const cbScratch = new Float32Array(validCount)
+  let ci = 0
+  const minRefLum = lumMed * 0.25
+  for (let i = 0; i < n; i++) {
+    if (use[i] === 1 && lum[i] >= minRefLum) {
+      crScratch[ci] = cr[i]
+      cgScratch[ci] = cg[i]
+      cbScratch[ci] = cb[i]
+      ci++
+    }
+  }
+  if (ci < 5) {
+    ci = 0
+    for (let i = 0; i < n; i++) {
+      if (use[i] === 1) {
+        crScratch[ci] = cr[i]
+        cgScratch[ci] = cg[i]
+        cbScratch[ci] = cb[i]
+        ci++
+      }
+    }
+  }
+  const cMedR = median(crScratch, ci)
+  const cMedG = median(cgScratch, ci)
+  const cMedB = median(cbScratch, ci)
+  const cMedSum = cMedR + cMedG + cMedB || 1
+  const satMed = Math.hypot(cMedR / cMedSum - NEUTRAL, cMedG / cMedSum - NEUTRAL, cMedB / cMedSum - NEUTRAL)
+
+  if (satMed >= 0.03) {
+    for (let i = 0; i < n; i++) {
+      if (use[i] !== 1) continue
+      const desaturatedShine = sat[i] < satMed * 0.55 && lum[i] > lumMed * 1.05
+      const neutralPatch = sat[i] < satMed * 0.35 && lum[i] > lumMed * 0.5
+      if (desaturatedShine || neutralPatch) use[i] = 0
+    }
+  }
+
+  let peak = 0
+  for (let i = 0; i < n; i++) if (use[i] === 1 && lum[i] > peak) peak = lum[i]
+  if (peak <= 0) return { stops, use }
+
+  const blackStop = Math.max(0, Math.log2(peak / BLACK_FLOOR))
+  for (let i = 0; i < n; i++) {
+    if (use[i] === 1) stops[i] = Math.max(0, Math.log2(peak / lum[i]))
+    else if (use[i] === 2) stops[i] = blackStop
+  }
+
+  return { stops, use }
+}
