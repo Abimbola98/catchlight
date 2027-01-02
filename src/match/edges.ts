@@ -4,12 +4,26 @@
  * in linear light (IEC 61966-2-1).
  */
 
+import { gelById } from '../engine/gear.ts'
 import { clamp, wrap180 } from '../engine/vec.ts'
 import type { Found } from './face.ts'
 import type { Sure } from './fit.ts'
 import { SPOTS } from './measure.ts'
 
 export type BackdropTone = 'dark' | 'mid' | 'light'
+
+export interface ContentRect {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export interface GelReading {
+  id: string
+  name: string
+  sure: Sure
+}
 
 export interface EdgeReading {
   backdrop: {
@@ -25,6 +39,14 @@ export interface EdgeReading {
     strength: number
     sure: Sure
   }
+  gel?: GelReading | null
+}
+
+export interface LinearSample {
+  r: number
+  g: number
+  b: number
+  lum: number
 }
 
 /** Exact IEC 61966-2-1 sRGB byte -> linear light lookup table. */
@@ -37,6 +59,7 @@ const LUM_FLOOR = SRGB[2]
 const MIN_BG_SAMPLES = 16
 const MIN_PAPER_BYTE = 20 // #141415
 const MAX_PAPER_BYTE = 228 // #e4e4e2
+const MAX_PAPER_LIN = SRGB[MAX_PAPER_BYTE]
 const NEUTRAL = 1 / 3
 
 function linearToSrgbByte(lin: number): number {
@@ -63,15 +86,198 @@ function hexByte(v: number): string {
   return clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')
 }
 
-/** Converts median linear backdrop RGB into a clamped matte studio backdrop hex (`#141415`..`#e4e4e2`). */
-function backdropHex(rMed: number, gMed: number, bMed: number, bgLum: number): string {
+interface LineStats {
+  rMed: number
+  gMed: number
+  bMed: number
+  iqr: number
+  span: number
+  count: number
+}
+
+function sampleLineStats(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  horizontal: boolean,
+  fixedIdx: number,
+  start: number,
+  end: number,
+): LineStats {
+  const len = end - start
+  if (len <= 0 || fixedIdx < 0 || (horizontal ? fixedIdx >= height : fixedIdx >= width)) {
+    return { rMed: 0, gMed: 0, bMed: 0, iqr: 255, span: 255, count: 0 }
+  }
+  const step = Math.max(1, Math.floor(len / 64))
+  const rs: number[] = []
+  const gs: number[] = []
+  const bs: number[] = []
+  for (let p = start; p < end; p += step) {
+    const x = horizontal ? p : fixedIdx
+    const y = horizontal ? fixedIdx : p
+    const o = (y * width + x) * 4
+    if (data[o + 3] < 128) continue
+    rs.push(data[o])
+    gs.push(data[o + 1])
+    bs.push(data[o + 2])
+  }
+  if (rs.length < 4) return { rMed: 0, gMed: 0, bMed: 0, iqr: 255, span: 255, count: rs.length }
+  rs.sort((a, b) => a - b)
+  gs.sort((a, b) => a - b)
+  bs.sort((a, b) => a - b)
+  const iqr = Math.max(
+    quantile(rs, 0.75) - quantile(rs, 0.25),
+    quantile(gs, 0.75) - quantile(gs, 0.25),
+    quantile(bs, 0.75) - quantile(bs, 0.25),
+  )
+  const span = Math.max(
+    quantile(rs, 0.85) - quantile(rs, 0.15),
+    quantile(gs, 0.85) - quantile(gs, 0.15),
+    quantile(bs, 0.85) - quantile(bs, 0.15),
+  )
+  return {
+    rMed: quantile(rs, 0.5),
+    gMed: quantile(gs, 0.5),
+    bMed: quantile(bs, 0.5),
+    iqr,
+    span,
+    count: rs.length,
+  }
+}
+
+function lineColorDist(a: LineStats, r: number, g: number, b: number): number {
+  return Math.max(Math.abs(a.rMed - r), Math.abs(a.gMed - g), Math.abs(a.bMed - b))
+}
+
+function isUniformLine(s: LineStats): boolean {
+  return s.count >= 4 && s.iqr <= 14 && s.span <= 18
+}
+
+/**
+ * Strips solid uniform outer screenshot or magazine borders (up to 14% from each side —
+ * e.g. white Instagram frames, black letterbox bars, or solid TIME red borders) while
+ * leaving real uniform studio backdrops and smooth gradients untouched.
+ * Always keeps at least 72% of width and height.
+ */
+export function detectContentRect(pixels: ImageData): ContentRect {
+  const { width, height, data } = pixels
+  if (width < 16 || height < 16 || data.length < width * height * 4) {
+    return { x0: 0, y0: 0, x1: Math.max(0, width), y1: Math.max(0, height) }
+  }
+
+  const measureSide = (horizontal: boolean, fromEnd: boolean): number => {
+    const dim = horizontal ? height : width
+    const perp = horizontal ? width : height
+    const maxCrop = Math.floor(dim * 0.14)
+    const maxScan = Math.floor(dim * 0.28)
+    if (maxCrop < 2) return 0
+
+    const pLo = Math.floor(perp * 0.14)
+    const pHi = Math.ceil(perp * 0.86)
+    const pOuter1End = Math.floor(perp * 0.34)
+    const pOuter2Start = Math.ceil(perp * 0.66)
+
+    const lineAt = (offset: number) => {
+      const idx = fromEnd ? dim - 1 - offset : offset
+      return sampleLineStats(data, width, height, horizontal, idx, pLo, pHi)
+    }
+
+    const first = lineAt(0)
+    if (!isUniformLine(first)) return 0
+
+    const r0 = first.rMed
+    const g0 = first.gMed
+    const b0 = first.bMed
+    const nearWhite = r0 >= 242 && g0 >= 242 && b0 >= 242
+    const nearBlack = r0 <= 12 && g0 <= 12 && b0 <= 12
+    const spread0 = Math.max(r0, g0, b0) - Math.min(r0, g0, b0)
+    const vividBorder = spread0 >= 65
+
+    let run = 1
+    let lastR = r0
+    let lastG = g0
+    let lastB = b0
+    for (let off = 1; off < maxScan; off++) {
+      const st = lineAt(off)
+      if (!isUniformLine(st) || lineColorDist(st, r0, g0, b0) > 18) break
+      run = off + 1
+      lastR = st.rMed
+      lastG = st.gMed
+      lastB = st.bMed
+    }
+
+    // Must be a finite border strip (at least 2 px, and not continuing unbroken past 28% like a studio backdrop)
+    if (run < 2 || run >= maxScan) return 0
+
+    // Optional thin uniform inner rule (1–4 px, e.g. white hairline inside a red magazine border)
+    let totalRun = run
+    if (totalRun < maxCrop) {
+      let ruleLen = 0
+      const ruleFirst = lineAt(totalRun)
+      if (isUniformLine(ruleFirst) && lineColorDist(ruleFirst, lastR, lastG, lastB) >= 14) {
+        ruleLen = 1
+        for (let k = 1; k < 4 && totalRun + k < maxCrop; k++) {
+          const rk = lineAt(totalRun + k)
+          if (!isUniformLine(rk) || lineColorDist(rk, ruleFirst.rMed, ruleFirst.gMed, ruleFirst.bMed) > 14) break
+          ruleLen = k + 1
+        }
+        // Only consume the hairline if the image immediately past it differs from the hairline too
+        const pastRule = lineAt(totalRun + ruleLen + 1)
+        if (pastRule.count >= 4 && (lineColorDist(pastRule, ruleFirst.rMed, ruleFirst.gMed, ruleFirst.bMed) >= 14 || pastRule.span >= 24)) {
+          totalRun += ruleLen
+        }
+      }
+    }
+
+    // Verify sharp inner frame contrast across BOTH outer flanks (rules out centered heads/shoulders on a uniform backdrop)
+    const minJump = nearWhite || nearBlack || vividBorder ? 14 : 22
+    let confirmed = false
+    for (const delta of [1, 2, 4]) {
+      const probeOff = totalRun + delta
+      if (probeOff >= dim - 1) continue
+      const idx = fromEnd ? dim - 1 - probeOff : probeOff
+      const flankA = sampleLineStats(data, width, height, horizontal, idx, pLo, pOuter1End)
+      const flankB = sampleLineStats(data, width, height, horizontal, idx, pOuter2Start, pHi)
+      if (flankA.count < 4 || flankB.count < 4) continue
+      const hitA = lineColorDist(flankA, lastR, lastG, lastB) >= minJump || flankA.span >= 28
+      const hitB = lineColorDist(flankB, lastR, lastG, lastB) >= minJump || flankB.span >= 28
+      if (hitA && hitB) {
+        confirmed = true
+        break
+      }
+    }
+
+    return confirmed ? Math.min(totalRun, maxCrop) : 0
+  }
+
+  const top = measureSide(true, false)
+  const bottom = measureSide(true, true)
+  const left = measureSide(false, false)
+  const right = measureSide(false, true)
+
+  return {
+    x0: left,
+    y0: top,
+    x1: width - right,
+    y1: height - bottom,
+  }
+}
+
+/**
+ * Converts median linear backdrop RGB into a studio seamless-paper hex colour.
+ * Keeps near-neutral backdrops neutral grey (`#141415`..`#e4e4e2`), and preserves
+ * genuine hue & saturation on vivid coloured backdrops (clamping luminance softly
+ * into realistic matte paper reflectance without desaturating to grey).
+ */
+export function backdropHex(rMed: number, gMed: number, bMed: number, bgLum: number): string {
   const sum = rMed + gMed + bMed
+  const maxC = Math.max(rMed, gMed, bMed)
   const sat =
     sum > 1e-6
       ? Math.hypot(rMed / sum - NEUTRAL, gMed / sum - NEUTRAL, bMed / sum - NEUTRAL)
       : 0
 
-  if (sat < 0.035 || bgLum < 0.02) {
+  if (sat < 0.06 || maxC < 0.012) {
     const v = linearToSrgbByte(bgLum)
     if (v <= MIN_PAPER_BYTE) return '#141415'
     if (v >= MAX_PAPER_BYTE) return '#e4e4e2'
@@ -79,22 +285,131 @@ function backdropHex(rMed: number, gMed: number, bMed: number, bgLum: number): s
     return `#${h}${h}${h}`
   }
 
-  // Keep subtle colour tint while gently softening extreme chroma to look like matte paper
-  const blend = sat > 0.12 ? 0.22 : 0.08
-  const rLin = rMed * (1 - blend) + bgLum * blend
-  const gLin = gMed * (1 - blend) + bgLum * blend
-  const bLin = bMed * (1 - blend) + bgLum * blend
-  const r8 = clamp(linearToSrgbByte(rLin), MIN_PAPER_BYTE, MAX_PAPER_BYTE)
-  const g8 = clamp(linearToSrgbByte(gLin), MIN_PAPER_BYTE, MAX_PAPER_BYTE)
-  const b8 = clamp(linearToSrgbByte(bLin), MIN_PAPER_BYTE, MAX_PAPER_BYTE)
+  // Uniformly scale linear RGB into realistic seamless paper reflectance to preserve hue & chroma cleanly
+  let scale = 1
+  if (maxC > MAX_PAPER_LIN) scale = MAX_PAPER_LIN / maxC
+  const r8 = linearToSrgbByte(rMed * scale)
+  const g8 = linearToSrgbByte(gMed * scale)
+  const b8 = linearToSrgbByte(bMed * scale)
   return `#${hexByte(r8)}${hexByte(g8)}${hexByte(b8)}`
 }
 
-/** Estimates lit-skin reference linear luminance (75th percentile) from `SPOTS` or fallback face ellipse. */
-function measureFaceLuminance(pixels: ImageData, face: Found): number | null {
+/**
+ * Detects a strong theatrical or warming gel cast from linear RGB samples on lit skin/subject
+ * pixels and their brightest 20% highlights. Returns `null` on greyscale/B&W images and across
+ * all normal daylight/white-lit human skin tones.
+ */
+export function detectGelFromSamples(samples: readonly LinearSample[]): GelReading | null {
+  if (samples.length < 12) return null
+
+  const sorted = [...samples].sort((a, b) => Math.max(a.r, a.g, a.b) - Math.max(b.r, b.g, b.b))
+  const n = sorted.length
+  const litStart = Math.floor(n * 0.5)
+  const hiStart = Math.max(litStart, Math.floor(n * 0.8))
+
+  const medRgb = (from: number) => {
+    const rs: number[] = []
+    const gs: number[] = []
+    const bs: number[] = []
+    for (let i = from; i < n; i++) {
+      rs.push(sorted[i].r)
+      gs.push(sorted[i].g)
+      bs.push(sorted[i].b)
+    }
+    rs.sort((a, b) => a - b)
+    gs.sort((a, b) => a - b)
+    bs.sort((a, b) => a - b)
+    return [quantile(rs, 0.5), quantile(gs, 0.5), quantile(bs, 0.5)] as const
+  }
+
+  const [rMed, gMed, bMed] = medRgb(litStart)
+  const [hiR, hiG, hiB] = medRgb(hiStart)
+
+  const sum = rMed + gMed + bMed
+  const hiSum = hiR + hiG + hiB
+  if (sum < 0.02 || hiSum < 0.02) return null
+
+  const sat = Math.hypot(rMed / sum - NEUTRAL, gMed / sum - NEUTRAL, bMed / sum - NEUTRAL)
+  const hiSat = Math.hypot(hiR / hiSum - NEUTRAL, hiG / hiSum - NEUTRAL, hiB / hiSum - NEUTRAL)
+  if (sat < 0.03 || hiSat < 0.03) return null
+
+  const rSafe = Math.max(rMed, 1e-6)
+  const gSafe = Math.max(gMed, 1e-6)
+  const bSafe = Math.max(bMed, 1e-6)
+  const hiRSafe = Math.max(hiR, 1e-6)
+
+  const gOverR = gMed / rSafe
+  const bOverR = bMed / rSafe
+  const bOverG = bMed / gSafe
+  const rOverB = rMed / bSafe
+  const gOverB = gMed / bSafe
+  const hiBOverR = hiB / hiRSafe
+  const hiGOverR = hiG / hiRSafe
+
+  // 1. Non-skin hues: blue, teal, green, purple, magenta (clearly outside the human-skin R > G > B sector)
+  if (sat >= 0.08 && hiSat >= 0.06) {
+    if (bMed > rMed * 1.12 && hiB > hiR * 1.05) {
+      let id = 'blue'
+      if (rMed > gMed * 1.45 && rOverB >= 0.3) id = 'purple'
+      else if (gMed > rMed * 1.15 && gOverB >= 0.55) id = 'teal'
+      const sure: Sure = sat >= 0.2 && hiSat >= 0.14 ? 'sure' : 'fairly sure'
+      return { id, name: gelById(id).name, sure }
+    }
+
+    if (gMed > rMed * 1.12 && hiG > hiR * 1.05) {
+      const id = bOverG >= 0.42 || bMed > rMed * 1.05 ? 'teal' : 'green'
+      const sure: Sure = sat >= 0.18 && hiSat >= 0.14 ? 'sure' : 'fairly sure'
+      return { id, name: gelById(id).name, sure }
+    }
+
+    if (rMed >= bMed && bMed > gMed * 1.25 && hiB > hiG * 1.15) {
+      const id = bOverR >= 0.72 ? 'purple' : 'magenta'
+      const sure: Sure = sat >= 0.2 && hiSat >= 0.14 ? 'sure' : 'fairly sure'
+      return { id, name: gelById(id).name, sure }
+    }
+  }
+
+  // 2. Strong warm/red/amber/CTO gels: must exceed natural skin warmth AND keep the brightest 20% highlights strongly tinted
+  if (rMed > gMed && rMed > bMed && bOverR < 0.14 && hiBOverR < 0.16 && hiSat >= 0.26) {
+    let id: string
+    if ((gOverR < 0.13 || (gOverR < 0.16 && gMed <= bMed * 2.2)) && hiGOverR < 0.24) {
+      id = 'red'
+    } else if (gOverR < 0.5) {
+      id = 'amber'
+    } else {
+      id = 'cto'
+    }
+    const sure: Sure = bOverR < 0.08 && hiBOverR < 0.1 && hiSat >= 0.34 ? 'sure' : 'fairly sure'
+    return { id, name: gelById(id).name, sure }
+  }
+
+  return null
+}
+
+/** Collects linear RGB bare-skin samples and 75th-percentile luminance from `SPOTS` or fallback face ellipse. */
+function sampleFaceSkin(pixels: ImageData, face: Found): { lum: number; samples: LinearSample[] } | null {
   const { width, height, data } = pixels
   const [bx, by, bw, bh] = face.box
   const lums: number[] = []
+  const samples: LinearSample[] = []
+
+  const pushPx = (x: number, y: number) => {
+    const o = (y * width + x) * 4
+    if (data[o + 3] < 128) return
+    const r8 = data[o]
+    const g8 = data[o + 1]
+    const b8 = data[o + 2]
+    const r = SRGB[r8]
+    const g = SRGB[g8]
+    const b = SRGB[b8]
+    const yLin = lumRgb(r, g, b)
+    lums.push(yLin)
+    // Skip crushed shadows and 3-channel clipped white glare, keeping saturated single-channel gel highlights
+    const allClipped = r8 >= 252 && g8 >= 252 && b8 >= 252
+    if (!allClipped && Math.max(r, g, b) >= 0.02) {
+      samples.push({ r, g, b, lum: yLin })
+    }
+  }
 
   if (face.points.length >= 3) {
     let minSX = Infinity
@@ -111,19 +426,22 @@ function measureFaceLuminance(pixels: ImageData, face: Found): number | null {
       const x = Math.round(px)
       const y = Math.round(py)
       if (x < 0 || y < 0 || x >= width || y >= height) continue
-      const o = (y * width + x) * 4
-      if (data[o + 3] < 128) continue
+      if (data[(y * width + x) * 4 + 3] < 128) continue
       if (px < minSX) minSX = px
       if (px > maxSX) maxSX = px
       if (py < minSY) minSY = py
       if (py > maxSY) maxSY = py
-      lums.push(lumRgb(SRGB[data[o]], SRGB[data[o + 1]], SRGB[data[o + 2]]))
+      pushPx(x, y)
     }
-    if (maxSX - minSX < bw * 0.25 || maxSY - minSY < bh * 0.25) lums.length = 0
+    if (maxSX - minSX < bw * 0.25 || maxSY - minSY < bh * 0.25) {
+      lums.length = 0
+      samples.length = 0
+    }
   }
 
   if (lums.length < 16) {
     lums.length = 0
+    samples.length = 0
     const cx = bx + bw / 2
     const cy = by + bh / 2
     const rx = Math.max(2, bw * 0.36)
@@ -138,16 +456,14 @@ function measureFaceLuminance(pixels: ImageData, face: Found): number | null {
       for (let x = x0; x <= x1; x += step) {
         const nx = (x - cx) / rx
         if (nx * nx + ny * ny > 1) continue
-        const o = (y * width + x) * 4
-        if (data[o + 3] < 128) continue
-        lums.push(lumRgb(SRGB[data[o]], SRGB[data[o + 1]], SRGB[data[o + 2]]))
+        pushPx(x, y)
       }
     }
   }
 
   if (lums.length === 0) return null
   lums.sort((a, b) => a - b)
-  return quantile(lums, 0.75)
+  return { lum: quantile(lums, 0.75), samples }
 }
 
 interface RimCandidate {
@@ -165,12 +481,14 @@ function unknownEdge(): EdgeReading {
   return {
     backdrop: { tone: 'mid', color: null, stopsFromFace: null, sure: 'can’t tell' },
     rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+    gel: null,
   }
 }
 
 /**
- * Inspects background regions outside the head/hair/shoulders and left/right silhouette strips
- * to estimate backdrop tone/colour and rear rim lighting.
+ * Inspects background regions outside the head/hair/shoulders (inside the border-stripped
+ * content rectangle), face skin colour cast for gels, and left/right silhouette strips
+ * to estimate backdrop tone/colour, coloured gels, and rear rim lighting.
  */
 export function readEdges(pixels: ImageData, face: Found, mainSide?: number): EdgeReading {
   const { width, height, data } = pixels
@@ -189,18 +507,26 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
     return unknownEdge()
   }
 
-  const faceLum = measureFaceLuminance(pixels, face)
-  if (faceLum === null) return unknownEdge()
+  const skin = sampleFaceSkin(pixels, face)
+  if (skin === null) return unknownEdge()
+  const faceLum = skin.lum
+  const gel = detectGelFromSamples(skin.samples)
 
+  const rect = detectContentRect(pixels)
+  const cw = rect.x1 - rect.x0
+  const ch = rect.y1 - rect.y0
   const cx = bx + bw / 2
   const hw = bw / 2
 
-  // 1. Backdrop sampling outside head, hair, and shoulders (upper left, upper right, above hair)
+  // 1. Backdrop sampling outside head, hair, and shoulders inside the border-stripped content rect
   const leftCut = cx - 1.6 * hw
   const rightCut = cx + 1.6 * hw
   const topCut = by - 0.48 * bh
-  const shoulderCut = Math.min(height - 1, Math.floor(by + 0.78 * bh))
-  const step = Math.max(4, Math.round(Math.min(width, height) / 40))
+  const shoulderCut = Math.min(rect.y1 - 1, Math.floor(by + 0.78 * bh))
+  const bottomCornerY = rect.y1 - ch * 0.12
+  const leftCornerX = rect.x0 + cw * 0.18
+  const rightCornerX = rect.x1 - cw * 0.18
+  const step = Math.max(4, Math.round(Math.min(cw, ch) / 40))
   const start = Math.floor(step / 2)
 
   const bgR: number[] = []
@@ -212,10 +538,13 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
   const bgCg: number[] = []
   const bgCb: number[] = []
 
-  for (let y = start; y <= shoulderCut; y += step) {
+  for (let y = rect.y0 + start; y <= shoulderCut; y += step) {
     const aboveHair = y < topCut
-    for (let x = start; x < width; x += step) {
+    const inBottomBand = y >= bottomCornerY
+    for (let x = rect.x0 + start; x < rect.x1; x += step) {
       if (!aboveHair && x >= leftCut && x <= rightCut) continue
+      // Skip tiny UI icons/badges in bottom 12% corners
+      if (inBottomBand && (x < leftCornerX || x >= rightCornerX)) continue
       const o = (y * width + x) * 4
       if (data[o + 3] < 128) continue
       const r = SRGB[data[o]]
@@ -292,26 +621,29 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
     return {
       backdrop,
       rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+      gel,
     }
   }
   if (hw < 8 || bh < 14) {
     return {
       backdrop,
       rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+      gel,
     }
   }
 
   const hasMain = mainSide !== undefined && Number.isFinite(mainSide)
   const worldMain = hasMain ? wrap180(face.yaw + mainSide) : 0
 
-  const yTop = Math.max(1, Math.round(by - 0.35 * bh))
-  const yBot = Math.min(height - 2, Math.round(by + 0.9 * bh))
+  const yTop = Math.max(rect.y0 + 1, Math.round(by - 0.35 * bh))
+  const yBot = Math.min(rect.y1 - 2, Math.round(by + 0.9 * bh))
   const ySplit = by + 0.15 * bh
   const ySpan = yBot - yTop
   if (ySpan < 6) {
     return {
       backdrop,
       rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+      gel,
     }
   }
   const yStep = Math.max(1, Math.floor(ySpan / 40))
@@ -357,7 +689,7 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
       // Sample 3-row vertically averaged radial luminance profile from face center outward
       for (let d = 0; d <= dMax; d++) {
         const x = Math.round(cx + dir * d)
-        if (x < 0 || x >= width) {
+        if (x < rect.x0 || x >= rect.x1) {
           validPx[d] = 0
           continue
         }
@@ -365,7 +697,7 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
         let cnt = 0
         for (let dy = -1; dy <= 1; dy++) {
           const yy = y + dy
-          if (yy < 0 || yy >= height) continue
+          if (yy < rect.y0 || yy >= rect.y1) continue
           const o = (yy * width + x) * 4
           if (data[o + 3] < 128) continue
           sum += lumRgb(SRGB[data[o]], SRGB[data[o + 1]], SRGB[data[o + 2]])
@@ -464,6 +796,7 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
     return {
       backdrop,
       rim: { found: false, side: null, rise: null, strength: 0, sure },
+      gel,
     }
   }
 
@@ -498,5 +831,6 @@ export function readEdges(pixels: ImageData, face: Found, mainSide?: number): Ed
       strength: Math.round(best.strength * 1000) / 1000,
       sure,
     },
+    gel,
   }
 }

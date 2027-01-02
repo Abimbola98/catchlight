@@ -6,7 +6,7 @@
 
 import { type LightSpec, type Modifier, MODIFIERS, allLights, lightSpec, modifierFor } from '../engine/gear.ts'
 import { powerFor, readSet } from '../engine/meter.ts'
-import { APERTURES, ISOS, nearestMark } from '../engine/photometry.ts'
+import { APERTURES, ISOS, luxSecondsFor, nearestMark } from '../engine/photometry.ts'
 import { BASE_CAMERA, TAGS, lightAround, panelAround } from '../engine/presets.ts'
 import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Subject, frameTangents, headPoint } from '../engine/scene.ts'
 import { cm, shows, viewOf } from '../engine/space.ts'
@@ -16,6 +16,7 @@ import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match } from './fit.ts'
 import type { Place } from './headLight.ts'
+import type { SubjectReading } from './subjectLight.ts'
 
 /**
  * Vertical span of MediaPipe's 478-landmark face box on Catchlight's 1.75 m figure:
@@ -222,24 +223,34 @@ function maxRayDistance(scene: SetScene, head: [number, number, number], worldAn
   return clamp(Math.min(ceilMax, floorMax, sideMax, frontMax, backMax, 2.8), 0.55, 2.8)
 }
 
+/** Folds tilted-head overhead lights that crossed past 90° zenith cleanly back onto the front overhead side. */
+function safePlace<T extends Place>(place: T): T {
+  if (place.rise > 75 && Math.abs(place.side) > 90) {
+    return { ...place, side: wrap180(180 - place.side), rise: 72 }
+  }
+  return place
+}
+
 /** Picks the modifier and distance along `(place.side, place.rise)` closest to `place.size` and out of frame. */
 function placeLight(
   spec: LightSpec,
   place: Place,
   tag: string,
   draft: SetScene,
+  gel = 'none',
 ): LightItem {
+  const safe = safePlace(place)
   const head = headPoint(draft.subject)
   const nose = draft.subject.yaw + draft.subject.headYaw
-  const worldAngle = wrap180(nose + place.side)
-  const rise = clamp(place.rise, -60, 75)
-  const targetSize = clamp(Number.isFinite(place.size) ? place.size : 45, 2, 110)
+  const worldAngle = wrap180(nose + safe.side)
+  const rise = clamp(safe.rise, -60, 75)
+  const targetSize = clamp(Number.isFinite(safe.size) ? safe.size : 45, 2, 110)
   const maxDist = maxRayDistance(draft, head, worldAngle, rise)
 
   let best: LightItem | null = null
   let bestCost = Infinity
 
-  for (const { mod, turned } of candidateModifiers(spec, place)) {
+  for (const { mod, turned } of candidateModifiers(spec, safe)) {
     const r = modRadius(mod)
     const minDist = Math.min(maxDist, Math.max(0.65, r * 1.15))
     const idealDist = r / Math.tan(targetSize * 0.5 * RAD)
@@ -255,12 +266,12 @@ function placeLight(
     pushDist(maxDist)
 
     for (const dist of dists) {
-      const cand = lightAtRay(spec.id, mod.id, worldAngle, rise, dist, head, { tag, turned })
+      const cand = lightAtRay(spec.id, mod.id, worldAngle, rise, dist, head, { tag, turned, gel })
       const testScene: SetScene = { ...draft, lights: [...draft.lights, cand] }
       const seen = inShot(testScene).some((l) => l.id === cand.id)
       const sizeErr = Math.abs(angularSize(mod, dist) - targetSize)
       const distPenalty = (dist < 1.2 ? (1.2 - dist) * 2.5 : 0) + (dist > 2.0 ? (dist - 2.0) * 1.5 : 0)
-      const frontalDish = Math.abs(place.side) <= 14 && mod.id === 'dish-55' ? -0.6 : 0
+      const frontalDish = Math.abs(safe.side) <= 14 && mod.id === 'dish-55' ? -0.6 : 0
       const octaBias = mod.id.startsWith('octa-') ? -0.3 : 0
       const hardBias = targetSize <= 12 && (mod.id === 'reflector' || mod.id === 'fresnel') ? -0.4 : 0
       const cost = sizeErr + (seen ? 16 : 0) + distPenalty + frontalDish + octaBias + hardBias
@@ -271,7 +282,7 @@ function placeLight(
     }
   }
 
-  return best ?? lightAtRay(spec.id, spec.own[0].id, worldAngle, rise, Math.min(1.4, maxDist), head, { tag })
+  return best ?? lightAtRay(spec.id, spec.own[0].id, worldAngle, rise, Math.min(1.4, maxDist), head, { tag, gel })
 }
 
 /** Keeps backdrop behind every light and room deep enough for both camera and lights. */
@@ -488,6 +499,7 @@ function tuneShadowDepth(
           id: key.id,
           tag: key.tag,
           grid: true,
+          gel: key.gel,
         })
         const stripped = rebalanceKeyExposure({
           ...scene,
@@ -684,9 +696,13 @@ export function setFrom(
   if (m.lights.length === 0 || heads.length === 0) return applyBackdrop(scene, edges)
 
   // Keep the main light first, and order any remaining matched lights strongest-first so weak lights drop when kit is short
-  const mainPlace = m.lights[0]
-  const restPlaces = m.lights.slice(1).sort((a, b) => b.share - a.share)
+  const mainPlace = safePlace(m.lights[0])
+  const restPlaces = m.lights
+    .slice(1)
+    .sort((a, b) => b.share - a.share)
+    .map(safePlace)
   const orderedPlaces = [mainPlace, ...restPlaces]
+  const gelId = edges?.gel && edges.gel.id !== 'none' ? edges.gel.id : 'none'
 
   const count = Math.min(orderedPlaces.length, heads.length)
   const placedShares: number[] = []
@@ -695,7 +711,7 @@ export function setFrom(
   for (let i = 0; i < count; i++) {
     const spec = heads[i]
     const place = orderedPlaces[i]
-    const item = placeLight(spec, place, TAGS[i], scene)
+    const item = placeLight(spec, place, TAGS[i], scene, i === 0 ? gelId : 'none')
     scene = fitRoom({ ...scene, lights: [...scene.lights, item] })
     placedShares.push(place.share)
     placedSides.push(place.side)
@@ -711,3 +727,144 @@ export function setFrom(
 
   return scene
 }
+
+/**
+ * Builds a complete Catchlight `SetScene` from a face-less / occluded `SubjectReading`
+ * (`mode === 'silhouette'` or `mode === 'shading'`), using only heads present in `kit`.
+ */
+export function setFromSubject(
+  reading: SubjectReading,
+  picture: { w: number; h: number },
+  kit: Record<string, number>,
+): SetScene {
+  const syntheticFace: Found = {
+    points: new Float32Array(0),
+    yaw: reading.framing.yaw,
+    pitch: reading.framing.pitch,
+    box: reading.framing.box,
+  }
+
+  if (reading.mode === 'shading') {
+    return setFrom(reading.match, syntheticFace, picture, kit, reading.edges)
+  }
+
+  // Silhouette mode: dark room walls off, vivid glowing backdrop, backdrop light behind subject + optional rear edge rim
+  const subject = buildSubject(syntheticFace)
+  const camera = buildCamera(syntheticFace, picture, subject)
+  const heads = expandKit(kit)
+  const gelId = reading.edges.gel && reading.edges.gel.id !== 'none' ? reading.edges.gel.id : 'none'
+  const bgColor =
+    reading.edges.backdrop.color ??
+    (reading.edges.backdrop.tone === 'light'
+      ? '#e4e4e2'
+      : reading.edges.backdrop.tone === 'dark'
+        ? '#141415'
+        : '#77777a')
+
+  let scene: SetScene = {
+    name: 'From a photo',
+    where: 'studio',
+    lights: [],
+    panels: [],
+    subject,
+    camera,
+    backdrop: { on: true, color: bgColor, width: 2.72, distance: 1.9 },
+    room: { on: false, w: DEFAULT_ROOM_W, d: DEFAULT_ROOM_D, h: DEFAULT_ROOM_H, color: '#101012' },
+  }
+  scene = fitRoom(scene)
+
+  if (heads.length === 0) return scene
+
+  // Head 1: backdrop light behind the subject aimed straight back at the seamless paper
+  const bgSpec = heads[0]
+  const bgModId = bgSpec.own.some((mod) => mod.id === 'reflector') ? 'reflector' : bgSpec.own[0].id
+  const bgLight: LightItem = {
+    ...lightAround(bgSpec.id, bgModId, 180, 0.75, 1.25, {
+      tag: TAGS[0],
+      aim: 'free',
+      yaw: 180,
+      pitch: 4,
+      gel: gelId,
+      power: -1,
+    }),
+    x: 0,
+    z: -0.75,
+    height: 1.25,
+  }
+  scene = fitRoom({ ...scene, lights: [bgLight] })
+
+  // Head 2: gridded rear edge rim tracing the profile when a second head exists and a rim side is known
+  const rawRimSide = reading.edges.rim.side ?? reading.match.lights[0]?.side ?? null
+  if (heads.length >= 2 && rawRimSide !== null && Number.isFinite(rawRimSide)) {
+    const rimSpec = heads[1]
+    const head = headPoint(scene.subject)
+    const worldAngle = Math.abs(rawRimSide) >= 110 ? wrap180(rawRimSide) : rawRimSide >= 0 ? 140 : -140
+    const rimRise = clamp(reading.edges.rim.rise ?? 20, 5, 55)
+    const maxDist = maxRayDistance(scene, head, worldAngle, rimRise)
+    const dists = [1.45, 1.75, 1.2].map((d) => clamp(d, 0.75, maxDist))
+
+    let rimItem: LightItem | null = null
+    for (const dist of dists) {
+      const cand = lightAtRay(rimSpec.id, 'box-30x120', worldAngle, rimRise, dist, head, {
+        tag: TAGS[1],
+        grid: true,
+        gel: gelId,
+      })
+      const testScene: SetScene = { ...scene, lights: [...scene.lights, cand] }
+      if (!inShot(testScene).some((l) => l.id === cand.id)) {
+        rimItem = cand
+        break
+      }
+      rimItem ??= cand
+    }
+    if (rimItem) {
+      scene = fitRoom({ ...scene, lights: [...scene.lights, rimItem] })
+    }
+  }
+
+  // Calibrate Head 1 so `readSet(scene).background` reads right around camera aperture
+  const bgFullProbe: SetScene = {
+    ...scene,
+    lights: scene.lights.map((l, i) => (i === 0 ? { ...l, power: 0, on: true } : { ...l, on: false })),
+  }
+  const bgFullLux = readSet(bgFullProbe).background ?? 0
+  if (bgFullLux > 0) {
+    let ap = scene.camera.aperture
+    let iso = scene.camera.iso
+    let need = Math.log2(luxSecondsFor(ap, iso) / bgFullLux)
+    if (need > 0.25) {
+      if (ap > 2.8) {
+        const targetAp = Math.max(2.8, ap * 2 ** (-need / 2))
+        ap = APERTURES[nearestMark(APERTURES, targetAp)].value
+        need -= 2 * Math.log2(scene.camera.aperture / ap)
+      }
+      if (need > 0.15) {
+        const targetIso = Math.min(3200, iso * 2 ** need)
+        iso = ISOS[nearestMark(ISOS, targetIso)].value
+      }
+      scene = { ...scene, camera: { ...scene.camera, aperture: ap, iso } }
+      need = Math.log2(luxSecondsFor(ap, iso) / bgFullLux)
+    }
+    const bgPow = round1(clamp(need, bgSpec.minStops, 0))
+    scene = {
+      ...scene,
+      lights: scene.lights.map((l, i) => (i === 0 ? { ...l, power: bgPow } : l)),
+    }
+  }
+
+  // Gently meter Head 2 (rear edge rim) below camera aperture so it traces the silhouette profile
+  if (scene.lights.length >= 2) {
+    const rimId = scene.lights[1].id
+    const wantRimAp = scene.camera.aperture * 2 ** (-0.5 / 2)
+    const rimPow = powerFor(scene, rimId, wantRimAp)
+    if (rimPow) {
+      scene = {
+        ...scene,
+        lights: scene.lights.map((l, i) => (i === 1 ? { ...l, power: rimPow.power } : l)),
+      }
+    }
+  }
+
+  return scene
+}
+

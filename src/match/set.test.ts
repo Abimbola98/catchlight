@@ -8,7 +8,8 @@ import { isScene } from '../state.ts'
 import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match } from './fit.ts'
-import { setFrom } from './set.ts'
+import { setFrom, setFromSubject } from './set.ts'
+import type { SubjectReading } from './subjectLight.ts'
 
 const SURE = { side: 'sure', rise: 'sure', size: 'sure', depth: 'sure' } as const
 const TABLE_SIZES = [5, 20, 45, 80] as const
@@ -469,4 +470,150 @@ describe('setFrom — edges (backdrop colour & rim light)', () => {
     expect(alreadyHasBack.lights.length).toBe(2)
   })
 })
+
+describe('setFrom — zenith overhead safety & gel compensation', () => {
+  it('folds zenith-crossed overhead lights (side -179, rise 89) back onto the front overhead side', () => {
+    const { face, picture } = makeFound({ yaw: 0, pitch: 18 })
+    const zenithMatch: Match = {
+      lights: [{ side: -179, rise: 89, size: 45, share: 1 }],
+      even: 0.1,
+      contrast: 1,
+      depth: 0.4,
+      sure: SURE,
+    }
+    const built = setFrom(zenithMatch, face, picture, { ad200proii: 1 })
+    expect(isScene(built)).toBe(true)
+    expect(built.lights).toHaveLength(1)
+    expect(built.lights[0].z).toBeGreaterThan(0)
+
+    const got = readSet(built)
+    expect(got.key?.role).toBe('key')
+    expect(Math.abs(got.key!.fromNose)).toBeLessThanOrEqual(5)
+    expect(got.key!.rise).toBeGreaterThanOrEqual(65)
+    expect(got.key!.rise).toBeLessThanOrEqual(75)
+  })
+
+  it('applies detected gel to light A and compensates gel light loss via meter re-calibration', () => {
+    const { face, picture } = makeFound()
+    const baseMatch: Match = {
+      lights: [{ side: -42, rise: 24, size: 45, share: 1 }],
+      even: 0.08,
+      contrast: 1,
+      depth: 2.0,
+      sure: SURE,
+    }
+    const plainEdges: EdgeReading = {
+      backdrop: { tone: 'dark', color: '#1a1a1c', stopsFromFace: -3, sure: 'sure' },
+      rim: { found: false, side: null, rise: null, strength: 0, sure: 'sure' },
+      gel: null,
+    }
+    const redEdges: EdgeReading = {
+      ...plainEdges,
+      gel: { id: 'red', name: 'Red', sure: 'sure' },
+    }
+
+    const plain = setFrom(baseMatch, face, picture, { ad200proii: 2 }, plainEdges)
+    const gelled = setFrom(baseMatch, face, picture, { ad200proii: 2 }, redEdges)
+
+    expect(isScene(gelled)).toBe(true)
+    expect(plain.lights[0].gel).toBe('none')
+    expect(gelled.lights[0].gel).toBe('red')
+    // Red gel loses 2.8 stops, so meter must boost power or camera exposure to stay near normal
+    expect(gelled.lights[0].power).toBeGreaterThan(plain.lights[0].power)
+    const got = readSet(gelled)
+    expect(got.key?.role).toBe('key')
+    const stopsOff = Math.abs(2 * Math.log2(metered(got.key!.lux, gelled.camera) / gelled.camera.aperture))
+    expect(stopsOff).toBeLessThanOrEqual(0.5)
+  })
+})
+
+describe('setFromSubject — silhouette & directional shading fallback sets', () => {
+  const PIC = { w: 800, h: 1200 }
+
+  it('builds a glowing amber silhouette set with room off, backdrop light, and gridded rim within kit limits', () => {
+    const reading: SubjectReading = {
+      mode: 'silhouette',
+      match: {
+        lights: [{ side: 140, rise: 20, size: 20, share: 1 }],
+        even: 0.01,
+        contrast: 1,
+        depth: 6,
+        sure: { side: 'fairly sure', rise: 'can’t tell', size: 'can’t tell', depth: 'fairly sure' },
+      },
+      edges: {
+        backdrop: { tone: 'light', color: '#d97c2b', stopsFromFace: 4.5, sure: 'fairly sure' },
+        rim: { found: true, side: 140, rise: 20, strength: 0.7, sure: 'fairly sure' },
+        gel: { id: 'amber', name: 'Amber', sure: 'fairly sure' },
+      },
+      framing: { box: [320, 140, 150, 190], yaw: 70, pitch: 0 },
+      note: 'No clear face was visible, so the setup was read from the backlit silhouette and backdrop.',
+    }
+
+    // 2 heads: backdrop reflector + gridded rear strip rim, both gelled amber
+    const two = setFromSubject(reading, PIC, { ad200proii: 2 })
+    expect(isScene(two)).toBe(true)
+    expect(two.room.on).toBe(false)
+    expect(two.room.color).toBe('#101012')
+    expect(two.backdrop.color).toBe('#d97c2b')
+    expect(two.subject.yaw + two.subject.headYaw).toBe(70)
+    expect(two.lights).toHaveLength(2)
+    expect(two.lights[0].aim).toBe('free')
+    expect(two.lights[0].yaw).toBe(180)
+    expect(two.lights[0].gel).toBe('amber')
+    expect(two.lights[0].modifierId).toBe('reflector')
+    expect(two.lights[1].modifierId).toBe('box-30x120')
+    expect(two.lights[1].grid).toBe(true)
+    expect(two.lights[1].gel).toBe('amber')
+    expect(two.lights[1].z).toBeLessThan(0)
+
+    const meteredSet = readSet(two)
+    expect(meteredSet.background).not.toBeNull()
+    const bgStopsOff = Math.abs(2 * Math.log2(metered(meteredSet.background!, two.camera) / two.camera.aperture))
+    expect(bgStopsOff).toBeLessThanOrEqual(0.7)
+
+    // 1 head: backdrop light only
+    const one = setFromSubject(reading, PIC, { ad200proii: 1 })
+    expect(isScene(one)).toBe(true)
+    expect(one.lights).toHaveLength(1)
+    expect(one.lights[0].aim).toBe('free')
+    expect(one.lights[0].gel).toBe('amber')
+
+    // 0 heads: empty kit respected
+    const zero = setFromSubject(reading, PIC, {})
+    expect(isScene(zero)).toBe(true)
+    expect(zero.lights).toHaveLength(0)
+  })
+
+  it('builds a valid dark-studio overhead-left key set in shading mode', () => {
+    const reading: SubjectReading = {
+      mode: 'shading',
+      match: {
+        lights: [{ side: -46, rise: 42, size: 5, share: 1 }],
+        even: 0.03,
+        contrast: 1,
+        depth: 4.2,
+        sure: { side: 'fairly sure', rise: 'fairly sure', size: 'can’t tell', depth: 'fairly sure' },
+      },
+      edges: {
+        backdrop: { tone: 'dark', color: '#141415', stopsFromFace: -4.1, sure: 'fairly sure' },
+        rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+        gel: null,
+      },
+      framing: { box: [310, 180, 170, 210], yaw: 0, pitch: 0 },
+      note: 'No clear face was visible, so the light was read from the highlights and shadows across the subject.',
+    }
+
+    const built = setFromSubject(reading, PIC, { ad200proii: 2 })
+    expect(isScene(built)).toBe(true)
+    expect(built.lights.length).toBeGreaterThanOrEqual(1)
+    expect(built.lights.length).toBeLessThanOrEqual(2)
+    expect(built.backdrop.color).toBe('#141415')
+
+    const got = readSet(built)
+    expect(got.key?.role).toBe('key')
+    expect(got.key!.fromNose).toBeLessThan(-35)
+    expect(got.key!.rise).toBeGreaterThan(35)
+  })
+})
+
 
