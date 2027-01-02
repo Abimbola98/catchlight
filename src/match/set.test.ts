@@ -5,6 +5,7 @@ import { RECIPES, buildRecipe } from '../engine/presets.ts'
 import { type LightItem, type SetScene, cameraFrame, frameTangents } from '../engine/scene.ts'
 import { DEG, RAD, dot, sub, wrap180 } from '../engine/vec.ts'
 import { isScene } from '../state.ts'
+import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match } from './fit.ts'
 import { setFrom } from './set.ts'
@@ -389,3 +390,83 @@ describe('setFrom — shadow depth sweep, softness, and subject pose', () => {
     }
   })
 })
+
+describe('setFrom — edges (backdrop colour & rim light)', () => {
+  const baseMatch: Match = {
+    lights: [{ side: -48, rise: 26, size: 45, share: 1 }],
+    even: 0.06,
+    contrast: 1,
+    depth: 2.2,
+    sure: SURE,
+  }
+
+  it('applies dark and light backdrop colours cleanly while keeping shadow depth accurate and passing isScene()', () => {
+    const { face, picture } = makeFound()
+    const darkEdges: EdgeReading = {
+      backdrop: { tone: 'dark', color: '#1a1a1c', stopsFromFace: -3.2, sure: 'sure' },
+      rim: { found: false, side: null, rise: null, strength: 0, sure: 'sure' },
+    }
+    const lightEdges: EdgeReading = {
+      backdrop: { tone: 'light', color: '#deded9', stopsFromFace: 1.4, sure: 'sure' },
+      rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+    }
+    const unsureEdges: EdgeReading = {
+      backdrop: { tone: 'mid', color: '#222222', stopsFromFace: null, sure: 'can’t tell' },
+      rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+    }
+
+    const darkScene = setFrom(baseMatch, face, picture, { ad200proii: 2 }, darkEdges)
+    expect(isScene(darkScene)).toBe(true)
+    expect(darkScene.backdrop.color).toBe('#1a1a1c')
+    expect(Math.abs((readSet(darkScene).ratio ?? 0) - baseMatch.depth)).toBeLessThanOrEqual(0.3)
+
+    const lightScene = setFrom(baseMatch, face, picture, { ad200proii: 2 }, lightEdges)
+    expect(isScene(lightScene)).toBe(true)
+    expect(lightScene.backdrop.color).toBe('#deded9')
+    expect(Math.abs((readSet(lightScene).ratio ?? 0) - baseMatch.depth)).toBeLessThanOrEqual(0.3)
+
+    const withoutEdges = setFrom(baseMatch, face, picture, { ad200proii: 2 })
+    const unsureScene = setFrom(baseMatch, face, picture, { ad200proii: 2 }, unsureEdges)
+    expect(unsureScene.backdrop.color).toBe(withoutEdges.backdrop.color)
+  })
+
+  it('adds a gridded rear rim light when a spare head exists, never steals key role, and omits it on a 1-head kit', () => {
+    const { face, picture } = makeFound({ yaw: 18, pitch: 0 })
+    const rimEdges: EdgeReading = {
+      backdrop: { tone: 'dark', color: '#18181a', stopsFromFace: -2.8, sure: 'sure' },
+      rim: { found: true, side: 140, rise: 25, strength: 0.75, sure: 'sure' },
+    }
+
+    // 2 heads in kit -> key + gridded rim
+    const twoHeads = setFrom(baseMatch, face, picture, { ad200proii: 2 }, rimEdges)
+    expect(isScene(twoHeads)).toBe(true)
+    expect(twoHeads.lights.length).toBe(2)
+    const rimLight = twoHeads.lights[1]
+    expect(rimLight.grid).toBe(true)
+    expect(['box-30x120', 'reflector']).toContain(rimLight.modifierId)
+    expect(twoHeads.backdrop.distance).toBeGreaterThan(-rimLight.z)
+
+    const got = readSet(twoHeads)
+    expect(got.key?.id).toBe(twoHeads.lights[0].id)
+    expect(got.key?.role).toBe('key')
+    expect(got.lights[1].role).toBe('rim')
+    expect(Math.abs(wrap180(got.lights[1].fromNose - 140))).toBeLessThanOrEqual(3)
+    expect(Math.abs(got.lights[1].rise - 25)).toBeLessThanOrEqual(3)
+
+    // 1 head in kit -> omits rim light cleanly
+    const oneHead = setFrom(baseMatch, face, picture, { ad200proii: 1 }, rimEdges)
+    expect(isScene(oneHead)).toBe(true)
+    expect(oneHead.lights.length).toBe(1)
+    expect(readSet(oneHead).key?.id).toBe(oneHead.lights[0].id)
+
+    // Does not duplicate if m.lights already includes a rear light (|side| > 105)
+    const matchWithBack: Match = {
+      ...baseMatch,
+      lights: [...baseMatch.lights, { side: 135, rise: 20, size: 20, share: 0.5 }],
+    }
+    const alreadyHasBack = setFrom(matchWithBack, face, picture, { ad200proii: 3 }, rimEdges)
+    expect(isScene(alreadyHasBack)).toBe(true)
+    expect(alreadyHasBack.lights.length).toBe(2)
+  })
+})
+
