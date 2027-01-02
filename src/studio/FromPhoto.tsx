@@ -33,6 +33,7 @@ export function ReferencePane({ onSwap, phoneSwapHint = false }: ReferencePanePr
   const photoUrl = useReference((s) => s.photoUrl)
   const size = useReference((s) => s.size)
   const status = useReference((s) => s.status)
+  const source = useReference((s) => s.source)
   const faces = useReference((s) => s.faces)
   const faceIndex = useReference((s) => s.faceIndex)
   const manualTaps = useReference((s) => s.manualTaps)
@@ -60,7 +61,7 @@ export function ReferencePane({ onSwap, phoneSwapHint = false }: ReferencePanePr
   const stepPrompt =
     manualTaps.length === 0 && message
       ? message
-      : manualTaps.length === 0 && faces.length > 0
+      : manualTaps.length === 0 && (faces.length > 0 || source !== null)
         ? 'Tap their left eye.'
         : TAP_PROMPTS[Math.min(manualTaps.length, TAP_PROMPTS.length - 1)]
 
@@ -160,6 +161,7 @@ export function ReferencePane({ onSwap, phoneSwapHint = false }: ReferencePanePr
 
 export function ReadingNotes() {
   const status = useReference((s) => s.status)
+  const source = useReference((s) => s.source)
   const summary = useReference((s) => s.summary)
   const message = useReference((s) => s.message)
   const faces = useReference((s) => s.faces)
@@ -238,6 +240,11 @@ export function ReadingNotes() {
                 {summary.choices.map((c) => <li key={c}>{c}</li>)}
               </ul>
             </details>
+          )}
+          {source && source !== 'face' && hasPixels && (
+            <div className="ref-actions">
+              <button type="button" className="btn small" onClick={startManual}>Mark face by hand</button>
+            </div>
           )}
           {savedId && !hasPixels && <p className="hint">Kept on this device only.</p>}
         </>

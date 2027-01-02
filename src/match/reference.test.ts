@@ -133,7 +133,7 @@ describe('device-only photo reference store', () => {
     mockRunInspectPhoto.mockResolvedValueOnce({
       pixels: fakePixels(),
       faces: [face],
-      result: { kind: 'ready', face, scene: matchedScene, summary: SAMPLE_SUMMARY },
+      result: { kind: 'ready', source: 'face', face, scene: matchedScene, summary: SAMPLE_SUMMARY },
     })
 
     await useReference.getState().openFile(new File(['x'], 'portrait.jpg', { type: 'image/jpeg' }))
@@ -142,6 +142,7 @@ describe('device-only photo reference store', () => {
     expect(useApp.getState().scene.name).toBe('From a photo')
     expect(useReference.getState().active).toBe(true)
     expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('face')
 
     // Editing a light keeps the reference photo open for side-by-side tweaking
     useApp.getState().edit((s) => ({ ...s, name: 'Tweaked portrait' }))
@@ -168,11 +169,13 @@ describe('device-only photo reference store', () => {
     useApp.getState().edit((s) => ({ ...s, name: 'Different direction' }))
     expect(useReference.getState().active).toBe(false)
     expect(useReference.getState().status).toBe('idle')
+    expect(useReference.getState().source).toBeNull()
 
     // Recall a saved set with a remembered reference -> Undo hides it and Redo restores it
     useReference.setState({
       active: true,
       status: 'ready',
+      source: 'face',
       photoUrl: 'data:image/jpeg;base64,RECALL',
       size: { w: 200, h: 300 },
       summary: SAMPLE_SUMMARY,
@@ -184,6 +187,7 @@ describe('device-only photo reference store', () => {
     useApp.getState().load({ ...buildRecipe('loop'), name: 'Saved recall' })
     useReference.getState().openSaved('saved-recall')
     expect(useReference.getState().active).toBe(true)
+    expect(useReference.getState().source).toBeNull()
     expect(useReference.getState().savedId).toBe('saved-recall')
 
     useApp.getState().undo()
@@ -206,14 +210,16 @@ describe('device-only photo reference store', () => {
     mockRunInspectPhoto.mockResolvedValueOnce({
       pixels: fakePixels(),
       faces: [f1, f2],
-      result: { kind: 'ready', face: f1, scene: scene1, summary: SAMPLE_SUMMARY },
+      result: { kind: 'ready', source: 'face', face: f1, scene: scene1, summary: SAMPLE_SUMMARY },
     })
     await useReference.getState().openFile(new File(['a'], 'two.jpg', { type: 'image/jpeg' }))
     expect(useReference.getState().faces).toHaveLength(2)
     expect(useReference.getState().faceIndex).toBe(0)
+    expect(useReference.getState().source).toBe('face')
 
     mockRunReadFace.mockResolvedValueOnce({
       kind: 'ready',
+      source: 'face',
       face: f2,
       scene: scene2,
       summary: { ...SAMPLE_SUMMARY, headline: 'Loop light' },
@@ -222,9 +228,10 @@ describe('device-only photo reference store', () => {
     expect(mockRunInspectPhoto).toHaveBeenCalledTimes(1)
     expect(mockRunReadFace).toHaveBeenCalledTimes(1)
     expect(useReference.getState().faceIndex).toBe(1)
+    expect(useReference.getState().source).toBe('face')
     expect(useReference.getState().summary?.headline).toBe('Loop light')
 
-    // Zero faces -> enters manual mode; 4 taps build a set; undoManualTap works
+    // Zero faces and no subject fallback -> enters manual mode; 4 taps build a set; undoManualTap works
     mockRunInspectPhoto.mockResolvedValueOnce({
       pixels: fakePixels(),
       faces: [],
@@ -232,6 +239,7 @@ describe('device-only photo reference store', () => {
     })
     await useReference.getState().openFile(new File(['b'], 'dark.jpg', { type: 'image/jpeg' }))
     expect(useReference.getState().status).toBe('manual')
+    expect(useReference.getState().source).toBeNull()
     expect(useReference.getState().manualTaps).toEqual([])
 
     await useReference.getState().addManualTap(150, 200)
@@ -252,6 +260,7 @@ describe('device-only photo reference store', () => {
     // Valid 4 taps succeed
     mockRunManualTaps.mockResolvedValueOnce({
       kind: 'ready',
+      source: 'face',
       face: f1,
       scene: scene1,
       summary: SAMPLE_SUMMARY,
@@ -261,6 +270,7 @@ describe('device-only photo reference store', () => {
     await useReference.getState().addManualTap(200, 260)
     await useReference.getState().addManualTap(200, 340)
     expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('face')
 
     // Too turned & no-match produce plain-English unmatched messages
     mockRunInspectPhoto.mockResolvedValueOnce({
@@ -270,7 +280,8 @@ describe('device-only photo reference store', () => {
     })
     await useReference.getState().openFile(new File(['c'], 'profile.jpg', { type: 'image/jpeg' }))
     expect(useReference.getState().status).toBe('unmatched')
-    expect(useReference.getState().message).toContain('35°')
+    expect(useReference.getState().source).toBeNull()
+    expect(useReference.getState().message).toContain('70°')
 
     mockRunInspectPhoto.mockResolvedValueOnce({
       pixels: fakePixels(),
@@ -279,6 +290,7 @@ describe('device-only photo reference store', () => {
     })
     await useReference.getState().openFile(new File(['d'], 'flat.jpg', { type: 'image/jpeg' }))
     expect(useReference.getState().status).toBe('unmatched')
+    expect(useReference.getState().source).toBeNull()
     expect(useReference.getState().message).toContain('clear main light')
 
     // Race guard: a newer openFile ignores an earlier slow runInspectPhoto completion
@@ -292,7 +304,7 @@ describe('device-only photo reference store', () => {
     mockRunInspectPhoto.mockResolvedValueOnce({
       pixels: fakePixels(),
       faces: [f2],
-      result: { kind: 'ready', face: f2, scene: scene2, summary: { ...SAMPLE_SUMMARY, headline: 'Second photo' } },
+      result: { kind: 'ready', source: 'face', face: f2, scene: scene2, summary: { ...SAMPLE_SUMMARY, headline: 'Second photo' } },
     })
 
     const slow = useReference.getState().openFile(new File(['1'], 'first.jpg', { type: 'image/jpeg' }))
@@ -302,7 +314,7 @@ describe('device-only photo reference store', () => {
     resolveSlow({
       pixels: fakePixels(),
       faces: [f1],
-      result: { kind: 'ready', face: f1, scene: scene1, summary: { ...SAMPLE_SUMMARY, headline: 'Stale first photo' } },
+      result: { kind: 'ready', source: 'face', face: f1, scene: scene1, summary: { ...SAMPLE_SUMMARY, headline: 'Stale first photo' } },
     })
     await slow
 
@@ -312,8 +324,78 @@ describe('device-only photo reference store', () => {
     useReference.getState().clear()
     expect(useReference.getState().active).toBe(false)
     expect(useReference.getState().status).toBe('idle')
+    expect(useReference.getState().source).toBeNull()
     expect(useReference.getState().photoUrl).toBeNull()
     expect(useReference.getState().faces).toEqual([])
     expect(useReference.getState().hasPixels).toBe(false)
+  })
+
+  it('accepts silhouette and shading fallback results with zero detected faces and restores them when manual marking is cancelled', async () => {
+    const { useReference } = await import('./reference.ts')
+    const silhouetteScene = { ...buildRecipe('rembrandt'), name: 'From a photo' }
+    const shadingScene = { ...buildRecipe('split'), name: 'From a photo' }
+    const manualScene = { ...buildRecipe('loop'), name: 'Manual face' }
+    const silhouetteSummary: PhotoSummary = {
+      ...SAMPLE_SUMMARY,
+      headline: 'Backlit silhouette with amber light',
+      warnings: ['No clear face was visible — Catchlight read this set-up from the backlit silhouette and backdrop.'],
+    }
+    const shadingSummary: PhotoSummary = {
+      ...SAMPLE_SUMMARY,
+      headline: 'Hard split light',
+      warnings: ['No clear face was visible — Catchlight read the light from the highlights and shadows across the subject.'],
+    }
+
+    // Silhouette fallback succeeds with faces: [] -> status is 'ready', not 'manual'
+    mockRunInspectPhoto.mockResolvedValueOnce({
+      pixels: fakePixels(),
+      faces: [],
+      result: { kind: 'ready', source: 'silhouette', face: null, scene: silhouetteScene, summary: silhouetteSummary },
+    })
+    await useReference.getState().openFile(new File(['s'], 'silhouette.jpg', { type: 'image/jpeg' }))
+    expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('silhouette')
+    expect(useReference.getState().faces).toEqual([])
+    expect(useReference.getState().hasPixels).toBe(true)
+    expect(useReference.getState().showing).toBe('app')
+    expect(useReference.getState().summary?.headline).toBe('Backlit silhouette with amber light')
+
+    // User clicks "Mark face by hand", then clicks "Cancel" -> restores silhouette result cleanly
+    useReference.getState().startManual()
+    expect(useReference.getState().status).toBe('manual')
+    expect(useReference.getState().showing).toBe('photo')
+
+    useReference.getState().cancelManual()
+    expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('silhouette')
+    expect(useReference.getState().showing).toBe('app')
+    expect(useReference.getState().summary?.headline).toBe('Backlit silhouette with amber light')
+
+    // Shading fallback with faces: [] also lands in 'ready' and can be overridden via 4 manual taps
+    mockRunInspectPhoto.mockResolvedValueOnce({
+      pixels: fakePixels(),
+      faces: [],
+      result: { kind: 'ready', source: 'shading', face: null, scene: shadingScene, summary: shadingSummary },
+    })
+    await useReference.getState().openFile(new File(['b'], 'cap.jpg', { type: 'image/jpeg' }))
+    expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('shading')
+
+    const tappedFace = fakeFace(120)
+    mockRunManualTaps.mockResolvedValueOnce({
+      kind: 'ready',
+      source: 'face',
+      face: tappedFace,
+      scene: manualScene,
+      summary: SAMPLE_SUMMARY,
+    })
+    useReference.getState().startManual()
+    await useReference.getState().addManualTap(150, 200)
+    await useReference.getState().addManualTap(250, 200)
+    await useReference.getState().addManualTap(200, 260)
+    await useReference.getState().addManualTap(200, 340)
+    expect(useReference.getState().status).toBe('ready')
+    expect(useReference.getState().source).toBe('face')
+    expect(useReference.getState().faces).toHaveLength(1)
   })
 })

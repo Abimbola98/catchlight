@@ -17,7 +17,9 @@ import { powerFor } from '../../src/engine/meter.ts'
 import { MY_LIGHT, lightAround } from '../../src/engine/presets.ts'
 import { type SetScene, headPoint } from '../../src/engine/scene.ts'
 import { RAD, clamp, wrap180 } from '../../src/engine/vec.ts'
-import type { Match } from '../../src/match/fit.ts'
+import type { BackdropTone, GelReading } from '../../src/match/edges.ts'
+import type { Match, Sure } from '../../src/match/fit.ts'
+import type { ReadSource } from '../../src/match/runPhoto.ts'
 import { SKIN } from '../../src/render/assemble.ts'
 import { missing } from '../check/browsers.ts'
 import { type Sheet, read as readPng, sideBySide } from '../check/pictures.ts'
@@ -74,8 +76,12 @@ interface PhotoEval {
   ms: number
   origW: number
   origH: number
+  source: ReadSource | null
   face: { yaw: number; pitch: number; box: [number, number, number, number] } | null
   match: Match | null
+  backdrop: { tone: BackdropTone; color: string | null; sure: Sure } | null
+  gel: GelReading | null
+  rim: { found: boolean; side: number | null; sure: Sure } | null
   pattern: string | null
   ratio: number | null
   lights: number
@@ -240,9 +246,13 @@ async function withBenchHarness<T>(work: (builtDir: string) => Promise<T>): Prom
 import { buildEmitter } from '@app/engine/emitter.ts'
 import { readSet } from '@app/engine/meter.ts'
 import { people, type SetScene } from '@app/engine/scene.ts'
+import type { EdgeReading } from '@app/match/edges.ts'
+import type { Match } from '@app/match/fit.ts'
 import { measure } from '@app/match/measure.ts'
-import { readPhoto } from '@app/match/read.ts'
-import { setFrom } from '@app/match/set.ts'
+import { inspectPhoto, readPhoto } from '@app/match/read.ts'
+import type { ReadSource } from '@app/match/runPhoto.ts'
+import { setFrom, setFromSubject } from '@app/match/set.ts'
+import { readSubjectLight } from '@app/match/subjectLight.ts'
 import { assemble, buildProps, photoScale, photoView } from '@app/render/assemble.ts'
 import { type FigureData, type Hair, type PosedFigure, loadFigure, poseFigure } from '@app/render/figure.ts'
 import { PathTracer } from '@app/render/pathtracer.ts'
@@ -487,7 +497,7 @@ async function runPhoto(url: string, kit: Record<string, number>, opts: { maxSid
   const t0 = performance.now()
   const res = await fetch(url)
   if (!res.ok) {
-    return { failed: \`Could not load \${url}\`, ms: Math.round(performance.now() - t0), origW: 0, origH: 0, face: null, match: null, pattern: null, ratio: null, lights: 0, panels: 0, leftPng: '', rightPng: '' }
+    return { failed: \`Could not load \${url}\`, ms: Math.round(performance.now() - t0), origW: 0, origH: 0, source: null, face: null, match: null, backdrop: null, gel: null, rim: null, pattern: null, ratio: null, lights: 0, panels: 0, leftPng: '', rightPng: '' }
   }
   const blob = await res.blob()
   const bitmap = await createImageBitmap(blob)
@@ -504,13 +514,47 @@ async function runPhoto(url: string, kit: Record<string, number>, opts: { maxSid
     leftCanvas.getContext('2d')!.drawImage(bitmap, 0, 0, dispW, dispH)
     const leftPng = leftCanvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
 
-    const read = await readPhoto(bitmap)
+    const { pixels, read } = await inspectPhoto(bitmap)
     const face = read ? { yaw: read.face.yaw, pitch: read.face.pitch, box: read.face.box } : null
-    if (!read || !read.match) {
+    const dims = { w: origW, h: origH }
+
+    let source: ReadSource | null = null
+    let matchOut: Match | null = null
+    let edgesOut: EdgeReading | null = read?.edges ?? null
+    let scene: SetScene | null = null
+
+    if (read && !read.tooTurned && read.match) {
+      source = 'face'
+      matchOut = read.match
+      edgesOut = read.edges
+      scene = setFrom(read.match, read.face, dims, kit, read.edges)
+    } else {
+      let sub = readSubjectLight(pixels, read?.face ?? null)
+      if (!sub && read?.face) {
+        const wholeFrame = readSubjectLight(pixels, null)
+        if (wholeFrame?.mode === 'silhouette') sub = wholeFrame
+      }
+      if (sub) {
+        source = sub.mode
+        matchOut = sub.match
+        edgesOut = sub.edges
+        scene = setFromSubject(sub, dims, kit)
+      }
+    }
+
+    const backdrop = edgesOut
+      ? { tone: edgesOut.backdrop.tone, color: edgesOut.backdrop.color, sure: edgesOut.backdrop.sure }
+      : null
+    const gel = edgesOut?.gel ?? null
+    const rim = edgesOut
+      ? { found: edgesOut.rim.found, side: edgesOut.rim.side, sure: edgesOut.rim.sure }
+      : null
+
+    if (!scene || !matchOut || !source) {
       const note = !read
         ? 'No face found'
-        : Math.abs(read.face.yaw) > 35
-          ? \`Head turned \${read.face.yaw.toFixed(0)}° (past 35°)\`
+        : read.tooTurned
+          ? \`Head turned \${read.face.yaw.toFixed(0)}° (past 70°)\`
           : 'No main light found'
       const noteCanvas = document.createElement('canvas')
       noteCanvas.width = dispW
@@ -523,14 +567,13 @@ async function runPhoto(url: string, kit: Record<string, number>, opts: { maxSid
       ctx.textAlign = 'center'
       ctx.fillText(note, dispW / 2, dispH / 2)
       const rightPng = noteCanvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
-      return { failed: '', ms: Math.round(performance.now() - t0), origW, origH, face, match: null, pattern: null, ratio: null, lights: 0, panels: 0, leftPng, rightPng }
+      return { failed: '', ms: Math.round(performance.now() - t0), origW, origH, source: null, face, match: null, backdrop, gel, rim, pattern: null, ratio: null, lights: 0, panels: 0, leftPng, rightPng }
     }
 
-    const scene = setFrom(read.match, read.face, { w: origW, h: origH }, kit)
     const reading = readSet(scene)
     const rendered = await renderRawCanvas(scene, dispW, dispH, opts.passes)
     if ('failed' in rendered) {
-      return { failed: rendered.failed, ms: Math.round(performance.now() - t0), origW, origH, face, match: read.match, pattern: reading.pattern?.name ?? null, ratio: reading.ratio, lights: scene.lights.length, panels: scene.panels.length, leftPng, rightPng: '' }
+      return { failed: rendered.failed, ms: Math.round(performance.now() - t0), origW, origH, source, face, match: matchOut, backdrop, gel, rim, pattern: reading.pattern?.name ?? null, ratio: reading.ratio, lights: scene.lights.length, panels: scene.panels.length, leftPng, rightPng: '' }
     }
     const rightPng = rendered.canvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
     return {
@@ -538,8 +581,12 @@ async function runPhoto(url: string, kit: Record<string, number>, opts: { maxSid
       ms: Math.round(performance.now() - t0),
       origW,
       origH,
+      source,
       face,
-      match: read.match,
+      match: matchOut,
+      backdrop,
+      gel,
+      rim,
       pattern: reading.pattern?.name ?? null,
       ratio: reading.ratio,
       lights: scene.lights.length,
@@ -669,13 +716,13 @@ function formatSummaryText(args: CliArgs, summary: ScoreSummary, rows: RowResult
     conf[tb][gb]++
   }
   const nullNoFace = rows.filter((r) => !r.face && !r.failed).length
-  const nullYaw = rows.filter((r) => r.face && !r.got && Math.abs(r.face.yaw) > 35).length
-  const nullFit = rows.filter((r) => r.face && !r.got && Math.abs(r.face.yaw) <= 35).length
+  const nullYaw = rows.filter((r) => r.face && !r.got && Math.abs(r.face.yaw) > 70).length
+  const nullFit = rows.filter((r) => r.face && !r.got && Math.abs(r.face.yaw) <= 70).length
   const renderErrs = rows.filter((r) => r.failed).length
 
   lines.push(`## Diagnostics`)
   lines.push('')
-  lines.push(`- **Nulls:** ${rows.filter((r) => !r.got).length} total (no face: ${nullNoFace}, face.yaw > 35°: ${nullYaw}, match() null: ${nullFit}, render error: ${renderErrs})`)
+  lines.push(`- **Nulls:** ${rows.filter((r) => !r.got).length} total (no face: ${nullNoFace}, face.yaw > 70°: ${nullYaw}, match() null: ${nullFit}, render error: ${renderErrs})`)
   lines.push('')
   lines.push(`| Truth \\ Got | Hard | Medium | Soft | Null |`)
   lines.push(`| --- | ---: | ---: | ---: | ---: |`)
@@ -698,7 +745,7 @@ function formatSummaryText(args: CliArgs, summary: ScoreSummary, rows: RowResult
         ? `ERROR: ${r.failed}`
         : !r.face
           ? 'null (no face)'
-          : Math.abs(r.face.yaw) > 35
+          : Math.abs(r.face.yaw) > 70
             ? `null (yaw ${r.face.yaw.toFixed(1)}°)`
             : `null (match, used=${r.stats?.used ?? '?'})`
     const errStr = g
@@ -855,8 +902,8 @@ async function runKnown(args: CliArgs): Promise<void> {
               ? `Error: ${r.failed}`
               : !r.face
                 ? 'No face found'
-                : Math.abs(r.face.yaw) > 35
-                  ? `Skipped: yaw ${r.face.yaw.toFixed(1)}° > 35°`
+                : Math.abs(r.face.yaw) > 70
+                  ? `Skipped: yaw ${r.face.yaw.toFixed(1)}° > 70°`
                   : `No main light (used=${r.stats?.used ?? '?'})`
             const rightOpts = { w: args.width, h: args.height, passes: args.passes, cachedUrl: leftCachedUrl, note, box: r.face?.box }
             rightCode = `return await window.matchBench.renderPng(${JSON.stringify(c.scene)}, ${c.contrast}, ${JSON.stringify(rightOpts)})`
@@ -887,7 +934,7 @@ async function runKnown(args: CliArgs): Promise<void> {
             const leftWords = `#${r.index + 1} T${r.tone} ${deg(r.truth.side)} ${deg(r.truth.rise)} ${sizeLabel(r.truth.size)} ${r.truth.depth.toFixed(1)}st c${r.contrast.toFixed(1)}`
             const rightWords = g
               ? `Got ${deg(g.side)} ${deg(g.rise)} ${sizeLabel(g.size)} ${r.got!.depth.toFixed(1)}st`
-              : `Got null (${!r.face ? 'no face' : Math.abs(r.face.yaw) > 35 ? `yaw ${r.face.yaw.toFixed(0)}°` : 'no match'})`
+              : `Got null (${!r.face ? 'no face' : Math.abs(r.face.yaw) > 70 ? `yaw ${r.face.yaw.toFixed(0)}°` : 'no match'})`
             sheets.push({
               to: join(reportDir, `worst-${num}.png`),
               pictures: [
@@ -977,14 +1024,30 @@ async function runPhotos(args: CliArgs): Promise<void> {
           writeFileSync(rightPath, Buffer.from(ev.rightPng, 'base64'))
 
           const main = ev.match?.lights[0]
+          const gelName = ev.gel && ev.gel.id !== 'none' ? ev.gel.name.toLowerCase() : null
+          const bgWord =
+            ev.backdrop && ev.backdrop.sure !== 'can’t tell'
+              ? `${ev.backdrop.tone}${ev.backdrop.color ? ` ${ev.backdrop.color}` : ''}`
+              : null
+          const extras = [gelName ? `${gelName} gel` : null, bgWord ? `bg ${bgWord}` : null].filter(Boolean).join(', ')
+          const suffix = extras ? ` (${extras})` : ''
           const leftWords = `${file} (${ev.origW}×${ev.origH})`
-          const rightWords = main
-            ? `${ev.pattern ?? 'Read'}: ${deg(main.side)} ${deg(main.rise)} ${sizeLabel(main.size)} ${ev.match!.depth.toFixed(1)}st`
-            : !ev.face
-              ? 'No face found'
-              : Math.abs(ev.face.yaw) > 35
-                ? `Head turned ${ev.face.yaw.toFixed(0)}°`
-                : 'No main light found'
+          let rightWords: string
+          if (ev.source === 'silhouette') {
+            const bgDesc = gelName ? `${gelName} backdrop` : bgWord ? `${bgWord} backdrop` : 'backlit backdrop'
+            const rimDesc = ev.rim?.found && ev.rim.side !== null ? ` + rim ${ev.rim.side >= 0 ? 'R' : 'L'}` : ''
+            rightWords = `Silhouette: ${bgDesc}${rimDesc}`
+          } else if (ev.source === 'shading' && main) {
+            rightWords = `Body shading: ${deg(main.side)} ${deg(main.rise)} ${sizeLabel(main.size)} ${ev.match!.depth.toFixed(1)}st${suffix}`
+          } else if (main) {
+            rightWords = `${ev.pattern ?? 'Read'}: ${deg(main.side)} ${deg(main.rise)} ${sizeLabel(main.size)} ${ev.match!.depth.toFixed(1)}st${suffix}`
+          } else if (!ev.face) {
+            rightWords = 'No face found'
+          } else if (Math.abs(ev.face.yaw) > 70) {
+            rightWords = `Head turned ${ev.face.yaw.toFixed(0)}°`
+          } else {
+            rightWords = 'No main light found'
+          }
 
           sheetName = `${num}-${stem}.png`
           sheets.push({
@@ -1013,20 +1076,35 @@ async function runPhotos(args: CliArgs): Promise<void> {
       `- **Elapsed:** ${elapsedSec.toFixed(1)} s`,
       `- **Folder:** \`${reportDir}\``,
       '',
-      '| # | Photo | Face yaw/pitch | Main light (side / rise / size) | Depth | Pattern | Sure (side / rise / size / depth) | Comparison |',
-      '| ---: | --- | --- | --- | ---: | --- | --- | --- |',
+      '| # | Photo | Source | Face yaw/pitch | Main light (side / rise / size) | Depth | Pattern | Gel | Backdrop | Sure (side / rise / size / depth) | Comparison |',
+      '| ---: | --- | --- | --- | --- | ---: | --- | --- | --- | --- | --- |',
     ]
 
     for (let i = 0; i < results.length; i++) {
       const { file, eval: ev, sheet } = results[i]
+      const sourceTxt = ev.source ?? 'none'
       const faceTxt = ev.face ? `${ev.face.yaw.toFixed(0)}°/${ev.face.pitch.toFixed(0)}°` : 'none'
       const m = ev.match
       const main = m?.lights[0]
-      const lightTxt = main ? `${deg(main.side)} / ${deg(main.rise)} / ${sizeLabel(main.size)} (${main.size}°)` : ev.failed ? `error: ${ev.failed}` : 'null'
+      const lightTxt =
+        ev.source === 'silhouette'
+          ? ev.rim?.found && ev.rim.side !== null
+            ? `backdrop + rim ${deg(ev.rim.side)}`
+            : 'backdrop'
+          : main
+            ? `${deg(main.side)} / ${deg(main.rise)} / ${sizeLabel(main.size)} (${main.size}°)`
+            : ev.failed
+              ? `error: ${ev.failed}`
+              : 'null'
       const depthTxt = m ? `${m.depth.toFixed(1)}st` : '—'
-      const patTxt = ev.pattern ?? '—'
+      const patTxt = ev.source === 'silhouette' ? 'Silhouette' : (ev.pattern ?? '—')
+      const gelTxt = ev.gel && ev.gel.id !== 'none' ? ev.gel.name : '—'
+      const bgTxt =
+        ev.backdrop && ev.backdrop.sure !== 'can’t tell'
+          ? `${ev.backdrop.tone}${ev.backdrop.color ? ` (${ev.backdrop.color})` : ''}`
+          : '—'
       const sureTxt = m ? `${m.sure.side} / ${m.sure.rise} / ${m.sure.size} / ${m.sure.depth}` : '—'
-      lines.push(`| ${i + 1} | ${file} | ${faceTxt} | ${lightTxt} | ${depthTxt} | ${patTxt} | ${sureTxt} | ${sheet ?? '—'} |`)
+      lines.push(`| ${i + 1} | ${file} | ${sourceTxt} | ${faceTxt} | ${lightTxt} | ${depthTxt} | ${patTxt} | ${gelTxt} | ${bgTxt} | ${sureTxt} | ${sheet ?? '—'} |`)
     }
 
     const reportMd = lines.join('\n') + '\n'

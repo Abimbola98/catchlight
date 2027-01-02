@@ -7,8 +7,8 @@
  *
  * Bundle boundary: this module is statically imported by `TopBar`, `PhotoView`, and `App`,
  * so it MUST NOT statically import runtime code from `read.ts`, `face.ts`, `headLight.ts`,
- * `set.ts`, `describe.ts`, `manual.ts`, or `runPhoto.ts`. The photo-reading pipeline is
- * loaded strictly on demand via `import('./runPhoto.ts')`.
+ * `subjectLight.ts`, `set.ts`, `describe.ts`, `manual.ts`, or `runPhoto.ts`. The photo-reading
+ * pipeline is loaded strictly on demand via `import('./runPhoto.ts')`.
  */
 
 import { create } from 'zustand'
@@ -16,7 +16,7 @@ import type { SetScene } from '../engine/scene.ts'
 import { useApp } from '../state.ts'
 import type { PhotoSummary } from './describe.ts'
 import type { Found } from './face.ts'
-import type { BuiltPhoto } from './runPhoto.ts'
+import type { BuiltPhoto, ReadSource } from './runPhoto.ts'
 
 export const REF_STORAGE_KEY = 'catchlight:refs:1'
 export const MAX_STORED_REFS = 6
@@ -27,7 +27,7 @@ const PREVIEW_QUALITY = 0.85
 const STORAGE_MAX_DIM = 480
 const STORAGE_QUALITY = 0.76
 
-const MSG_TOO_TURNED = 'Their head is turned too far to read the light reliably (past 35°).'
+const MSG_TOO_TURNED = 'Their head is turned too far to read the light reliably (past 70°).'
 const MSG_NO_MATCH = 'Couldn’t read a clear main light on this face — the light may be very flat, or too much of the face is hidden.'
 const MSG_BAD_TAPS = 'Those four taps didn’t form a face — tap their left eye, right eye, nose tip, and chin again.'
 const MSG_MANUAL_CANCELLED = 'No face was found automatically. You can mark the face by hand or try another photo.'
@@ -46,6 +46,7 @@ export interface StoredRef {
 export interface ReferenceState {
   active: boolean
   status: ReferenceStatus
+  source: ReadSource | null
   photoUrl: string | null
   size: { w: number; h: number } | null
   faces: Found[]
@@ -73,12 +74,13 @@ export interface ReferenceState {
 
 type ReferenceData = Pick<
   ReferenceState,
-  'active' | 'status' | 'photoUrl' | 'size' | 'faces' | 'faceIndex' | 'manualTaps' | 'summary' | 'message' | 'showing' | 'savedId' | 'hasPixels'
+  'active' | 'status' | 'source' | 'photoUrl' | 'size' | 'faces' | 'faceIndex' | 'manualTaps' | 'summary' | 'message' | 'showing' | 'savedId' | 'hasPixels'
 >
 
 const EMPTY: ReferenceData = {
   active: false,
   status: 'idle',
+  source: null,
   photoUrl: null,
   size: null,
   faces: [],
@@ -98,7 +100,7 @@ let cachedPixels: ImageData | null = null
 /** Small (<= 480 px) JPEG data URL kept alongside the sharper preview for `localStorage` saves. */
 let cachedStorageUrl: string | null = null
 /** State to restore if the user cancels manual tapping after entering it from another state. */
-let beforeManual: { status: ReferenceStatus; summary: PhotoSummary | null; message: string | null } | null = null
+let beforeManual: { status: ReferenceStatus; source: ReadSource | null; summary: PhotoSummary | null; message: string | null } | null = null
 /** Tracks the exact scenes before and after loading from a photo so Undo hides and Redo restores it. */
 let undoLink: { previousScene: SetScene; loadedScene: SetScene } | null = null
 /** Prevents our `useApp` subscriber from reacting while we ourselves call `useApp.getState().load()`. */
@@ -324,6 +326,7 @@ function applyBuilt(
     set({
       active: true,
       status: 'ready',
+      source: result.source,
       faces,
       faceIndex,
       manualTaps: [],
@@ -338,6 +341,7 @@ function applyBuilt(
     set({
       active: true,
       status: 'unmatched',
+      source: null,
       faces,
       faceIndex,
       manualTaps: [],
@@ -352,6 +356,7 @@ function applyBuilt(
     set({
       active: true,
       status: 'unmatched',
+      source: null,
       faces,
       faceIndex,
       manualTaps: [],
@@ -403,11 +408,12 @@ export const useReference = create<ReferenceState>()((set, get) => ({
       if (myJob !== jobId) return
 
       cachedPixels = inspected.pixels
-      if (inspected.faces.length === 0 || !inspected.result) {
+      if (!inspected.result) {
         set({
           active: true,
           status: 'manual',
-          faces: [],
+          source: null,
+          faces: inspected.faces,
           faceIndex: 0,
           manualTaps: [],
           summary: null,
@@ -425,6 +431,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
       set({
         active: true,
         status: 'error',
+        source: null,
         faces: [],
         faceIndex: 0,
         manualTaps: [],
@@ -445,7 +452,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
 
     const myJob = ++jobId
     const face = state.faces[index]
-    set({ status: 'reading', faceIndex: index, manualTaps: [], message: null })
+    set({ status: 'reading', source: null, faceIndex: index, manualTaps: [], message: null })
 
     try {
       const { runReadFace } = await import('./runPhoto.ts')
@@ -457,7 +464,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
       applyBuilt(res, state.faces, index, set)
     } catch {
       if (myJob !== jobId) return
-      set({ status: 'error', message: MSG_READ_ERROR })
+      set({ status: 'error', source: null, message: MSG_READ_ERROR })
     }
   },
 
@@ -466,7 +473,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
     if (!cachedPixels || !state.size) return
     beforeManual =
       state.status === 'ready' || state.status === 'unmatched'
-        ? { status: state.status, summary: state.summary, message: state.message }
+        ? { status: state.status, source: state.source, summary: state.summary, message: state.message }
         : null
     set({ status: 'manual', manualTaps: [], message: null, showing: 'photo' })
   },
@@ -513,10 +520,10 @@ export const useReference = create<ReferenceState>()((set, get) => ({
         return
       }
 
-      applyBuilt(res, [res.face], 0, set)
+      applyBuilt(res, res.face ? [res.face] : [], 0, set)
     } catch {
       if (myJob !== jobId) return
-      set({ status: 'error', manualTaps: [], message: MSG_READ_ERROR })
+      set({ status: 'error', source: null, manualTaps: [], message: MSG_READ_ERROR })
     }
   },
 
@@ -534,6 +541,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
       beforeManual = null
       set({
         status: prev.status,
+        source: prev.source,
         summary: prev.summary,
         message: prev.message,
         manualTaps: [],
@@ -543,6 +551,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
     }
     set({
       status: 'unmatched',
+      source: null,
       manualTaps: [],
       summary: null,
       message: MSG_MANUAL_CANCELLED,
@@ -586,6 +595,7 @@ export const useReference = create<ReferenceState>()((set, get) => ({
     set({
       active: true,
       status: 'ready',
+      source: null,
       photoUrl: entry.dataUrl,
       size: { w: entry.w, h: entry.h },
       faces: [],
