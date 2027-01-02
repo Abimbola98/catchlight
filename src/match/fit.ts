@@ -24,11 +24,12 @@ export interface Match {
   sure: { side: Sure; rise: Sure; size: Sure; depth: Sure }
 }
 
-const MIN_USABLE_SPOTS = 40
-const MIN_MEASURED_SPOTS = 12
+const MIN_USABLE_SPOTS = 24
+const MIN_MEASURED_SPOTS = 10
 const MIN_CONTRAST = 0.6
 const MAX_CONTRAST = 1.6
 const MAX_FRONT_SIDE = 120
+const MAX_CAMERA_FRONT_SIDE = 115
 const MAX_LIGHTS = 3
 const MIN_SEPARATION_DEG = 35
 /** Cauchy robust loss scale (stops): quadratic on normal inliers, bounded on shadow-cliff / hair outliers. */
@@ -635,7 +636,12 @@ function eyeSizePenalty(place: Place, eyes: EyeCatchlight | null | undefined): n
  * optionally incorporating corneal catchlight evidence (`eyes`) when selecting modifier softness.
  * Returns `null` when there are too few usable spots, the light is flat/even, or only backlight reaches the head.
  */
-export function match(falls: Falls, light: HeadLight, eyes?: EyeCatchlight | null): Match | null {
+export function match(
+  falls: Falls,
+  light: HeadLight,
+  eyes?: EyeCatchlight | null,
+  headYaw = 0,
+): Match | null {
   const nPlaces = light.places.length
   if (nPlaces === 0) return null
   const cache = getCache(light)
@@ -931,23 +937,32 @@ export function match(falls: Falls, light: HeadLight, eyes?: EyeCatchlight | nul
     activeScore = addScore
   }
 
-  // Order lights: strongest front-of-face light (|side| <= 110°) first, normalize shares so main light = 1
+  // Order lights: strongest front-of-face or camera-front key light first, normalize shares so main light = 1
   const frontContrib = (idx: number): number => {
     const v = lightVecs[idx]
-    let sum = 0
-    let cnt = 0
+    let fSum = 0
+    let fCnt = 0
     for (let i = 0; i < nSpots; i++) {
       if (cache.frontMask[i]) {
-        sum += v[i]
-        cnt++
+        fSum += v[i]
+        fCnt++
       }
     }
-    return activeLights[idx].share * (cnt > 0 ? sum / cnt : 0)
+    let mSum = 0
+    for (let k = 0; k < n1; k++) mSum += v[measIdx[k]]
+    const fMean = fCnt > 0 ? fSum / fCnt : 0
+    const mMean = n1 > 0 ? mSum / n1 : 0
+    return activeLights[idx].share * Math.max(fMean, mMean)
   }
 
   const frontIndices = activeLights
-    .map((l, idx) => ({ idx, side: Math.abs(wrap180(l.side)), contrib: frontContrib(idx) }))
-    .filter((x) => x.side <= MAX_FRONT_SIDE && x.contrib > 1e-4)
+    .map((l, idx) => ({
+      idx,
+      side: Math.abs(wrap180(l.side)),
+      worldSide: Math.abs(wrap180(l.side + headYaw)),
+      contrib: frontContrib(idx),
+    }))
+    .filter((x) => (x.side <= MAX_FRONT_SIDE || x.worldSide <= MAX_CAMERA_FRONT_SIDE) && x.contrib > 1e-4)
 
   if (frontIndices.length === 0) return null
 
@@ -973,11 +988,12 @@ export function match(falls: Falls, light: HeadLight, eyes?: EyeCatchlight | nul
   }))
   const even = activeEven / mainShare
 
-  // Reject even-light-only or noise-only fits where directional light fails to explain the face
+  // Reject even-light-only or noise-only fits where directional light fails to explain the face,
+  // while accepting soft frontal / giant-softbox portraits with gentler ~1 stop falloff.
   const evenRmse = Math.sqrt(evenOnlyLoss)
   const bestRmse = Math.sqrt(activeScore.loss)
   const r2 = evenOnlyLoss > 1e-12 ? 1 - activeScore.loss / evenOnlyLoss : 0
-  if (r2 < 0.3 || evenRmse - bestRmse < 0.04 || even > 6) return null
+  if (r2 < 0.16 || evenRmse - bestRmse < 0.025 || even > 12) return null
 
   // Compute un-contrasted linear light mix and cheek-to-cheek `depth` matching `meter.ts` `ratio`
   const finalVecs = orderedIndices.map((idx) => lightVecs[idx])
@@ -1097,13 +1113,13 @@ export function match(falls: Falls, light: HeadLight, eyes?: EyeCatchlight | nul
   if (!Number.isFinite(depthAltLoss)) depthAltLoss = sideAltLoss
 
   const baseLoss = activeScore.loss
-  const noise = Math.max(Math.sqrt(baseLoss), 0.035)
   const grade = (altLoss: number, refLoss = baseLoss): Sure => {
     if (!Number.isFinite(altLoss)) return 'can’t tell'
-    const excess = Math.sqrt(Math.max(0, altLoss - refLoss))
-    const snr = excess / noise
-    if (excess >= 0.09 && snr >= 1.1) return 'sure'
-    if (excess >= 0.04 && snr >= 0.45) return 'fairly sure'
+    const delta = Math.max(0, altLoss - refLoss)
+    const excess = Math.sqrt(delta)
+    const relGain = delta / Math.max(refLoss, 0.004)
+    if (excess >= 0.08 && relGain >= 0.32) return 'sure'
+    if (excess >= 0.04 && relGain >= 0.11) return 'fairly sure'
     return 'can’t tell'
   }
 

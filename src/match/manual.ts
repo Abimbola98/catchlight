@@ -167,6 +167,7 @@ export function foundFromTaps(taps: ManualTaps, w: number, h: number): Found | n
     points,
     yaw,
     pitch,
+    roll: -roll * DEG,
     box: [minX, minY, Math.max(0, maxX - minX), Math.max(0, maxY - minY)],
   }
 }

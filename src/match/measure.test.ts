@@ -283,4 +283,154 @@ describe('measure', () => {
     expect(got.use[cleanIdx]).toBe(1)
     expect(got.stops[cleanIdx]).toBeLessThan(0.05)
   })
+
+  it('rejects a bright beige collar covering the chin on dark skin without shifting skin stops', () => {
+    const face = syntheticFace(0, 0)
+    const skin = SKIN[7].rgb // Deep skin
+    const shadeAt = (i: number) => 0.35 + 0.65 * Math.max(0, 0.45 * SPOTS[i].n[0] + 0.25 * SPOTS[i].n[1] + 0.85 * SPOTS[i].n[2])
+    const collarTopY = Math.round(H / 2 + 0.05 * 1100) // spatially covers lower jaw/chin (at[1] < -0.05)
+    const collarIndices = SPOTS.map((s, i) =>
+      face.points[s.point * 3 + 1] >= collarTopY + 3 && camNormalZ(s.n, 0, 0) >= Math.cos(70 * RAD) ? i : -1,
+    ).filter((i) => i >= 0)
+    expect(collarIndices.length).toBeGreaterThan(15)
+
+    const cleanImg = paintSpots(face, (i) => {
+      const k = shadeAt(i) * 1.3
+      return [toSrgbByte(skin[0] * k), toSrgbByte(skin[1] * k), toSrgbByte(skin[2] * k)]
+    })
+    const collarImg = paintSpots(face, (i) => {
+      const k = shadeAt(i) * 1.3
+      return [toSrgbByte(skin[0] * k), toSrgbByte(skin[1] * k), toSrgbByte(skin[2] * k)]
+    })
+    // Paint an actual bright beige jacket collar band across the lower face
+    for (let y = collarTopY; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4
+        collarImg.data[o] = 215
+        collarImg.data[o + 1] = 195
+        collarImg.data[o + 2] = 165
+      }
+    }
+
+    const clean = measure(cleanImg, face)
+    const withCollar = measure(collarImg, face)
+
+    for (const i of collarIndices) {
+      expect(withCollar.use[i]).toBe(0)
+    }
+    let kept = 0
+    for (let i = 0; i < SPOTS.length; i++) {
+      if (face.points[SPOTS[i].point * 3 + 1] <= collarTopY - 4 && clean.use[i] === 1) {
+        expect(withCollar.use[i]).toBe(1)
+        expect(Math.abs(withCollar.stops[i] - clean.stops[i])).toBeLessThanOrEqual(0.05)
+        kept++
+      }
+    }
+    expect(kept).toBeGreaterThan(70)
+  })
+
+  it('rejects foreign-colour gold sunglasses and red hood spots while keeping bare and warm-gelled skin', () => {
+    const face = syntheticFace(0, 0)
+    const skin = SKIN[4].rgb // Tan skin
+    const shadeAt = (i: number) => 0.35 + 0.65 * Math.max(0, 0.5 * SPOTS[i].n[0] + 0.25 * SPOTS[i].n[1] + 0.82 * SPOTS[i].n[2])
+
+    const isSunglass = (i: number) =>
+      SPOTS[i].at[1] > -0.01 && SPOTS[i].at[1] < 0.02 && Math.abs(SPOTS[i].at[0]) > 0.015 && Math.abs(SPOTS[i].at[0]) < 0.048
+    const isRedHood = (i: number) => SPOTS[i].at[1] > 0.04 || Math.abs(SPOTS[i].at[0]) > 0.052
+
+    const foreignIndices = SPOTS.map((s, i) =>
+      (isSunglass(i) || isRedHood(i)) && camNormalZ(s.n, 0, 0) >= Math.cos(70 * RAD) ? i : -1,
+    ).filter((i) => i >= 0)
+    expect(foreignIndices.length).toBeGreaterThan(8)
+
+    const img = paintSpots(face, (i) => {
+      if (isSunglass(i)) return [215, 175, 55] // gold mirrored sunglasses
+      if (isRedHood(i)) return [190, 32, 28] // red puffer hood
+      const k = shadeAt(i) * 1.1
+      return [toSrgbByte(skin[0] * k), toSrgbByte(skin[1] * k), toSrgbByte(skin[2] * k)]
+    })
+
+    const got = measure(img, face)
+    for (const i of foreignIndices) {
+      expect(got.use[i]).toBe(0)
+    }
+    const keptSkin = Array.from(got.use).filter((u) => u === 1).length
+    expect(keptSkin).toBeGreaterThan(60)
+
+    // Uniformly warm/gelled skin across the whole face stays intact
+    const gelImg = paintSpots(face, (i) => {
+      const k = shadeAt(i) * 0.9
+      return [toSrgbByte(skin[0] * k * 1.35), toSrgbByte(skin[1] * k * 0.95), toSrgbByte(skin[2] * k * 0.55)]
+    })
+    const gel = measure(gelImg, face)
+    expect(Array.from(gel.use).filter((u) => u === 1).length).toBeGreaterThan(100)
+  })
+
+  it('prevents a single stray bright outlier spot from distorting the rest of the face stops', () => {
+    const face = syntheticFace(0, 0)
+    const skin = SKIN[3].rgb // Medium skin
+    const shadeAt = (i: number) => 0.2 + 0.5 * Math.max(0, 0.5 * SPOTS[i].n[0] + 0.3 * SPOTS[i].n[1] + 0.8 * SPOTS[i].n[2])
+    const outlier = SPOTS.findIndex((s) => s.n[2] > 0.95)
+    expect(outlier).toBeGreaterThanOrEqual(0)
+
+    const cleanImg = paintSpots(face, (i) => {
+      const k = shadeAt(i)
+      return [toSrgbByte(skin[0] * k), toSrgbByte(skin[1] * k), toSrgbByte(skin[2] * k)]
+    })
+    const outlierImg = paintSpots(face, (i) => {
+      // Single skin-chromaticity outlier ~2.5x brighter than normal peak (unclipped)
+      const k = i === outlier ? 1.85 : shadeAt(i)
+      return [toSrgbByte(skin[0] * k), toSrgbByte(skin[1] * k), toSrgbByte(skin[2] * k)]
+    })
+
+    const clean = measure(cleanImg, face)
+    const withOutlier = measure(outlierImg, face)
+
+    let compared = 0
+    for (let i = 0; i < SPOTS.length; i++) {
+      if (i === outlier || clean.use[i] !== 1) continue
+      expect(withOutlier.use[i]).toBe(1)
+      expect(Math.abs(withOutlier.stops[i] - clean.stops[i])).toBeLessThanOrEqual(0.08)
+      compared++
+    }
+    expect(compared).toBeGreaterThan(100)
+  })
+
+  it('measures a B&W portrait cleanly without chromaticity pruning while still guarding bright lower collars', () => {
+    const face = syntheticFace(0, 0)
+    const shadeAt = (i: number) => 0.04 + 0.14 * Math.max(0, 0.6 * SPOTS[i].n[0] + 0.2 * SPOTS[i].n[1] + 0.77 * SPOTS[i].n[2])
+    const collarTopY = Math.round(H / 2 + 0.05 * 1100)
+    const img = paintSpots(face, (i) => {
+      const b = toSrgbByte(shadeAt(i))
+      return [b, b, b]
+    })
+    const collar = toSrgbByte(0.65) // > 2.2x brighter than upper-face skin (~0.17)
+    for (let y = collarTopY; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const o = (y * W + x) * 4
+        img.data[o] = collar
+        img.data[o + 1] = collar
+        img.data[o + 2] = collar
+      }
+    }
+
+    const got = measure(img, face)
+    let keptUpper = 0
+    let rejectedLower = 0
+    for (let i = 0; i < SPOTS.length; i++) {
+      if (camNormalZ(SPOTS[i].n, 0, 0) < Math.cos(70 * RAD)) continue
+      const py = face.points[SPOTS[i].point * 3 + 1]
+      if (py >= collarTopY + 3) {
+        expect(got.use[i]).toBe(0)
+        rejectedLower++
+      } else if (py <= collarTopY - 4) {
+        expect(got.use[i]).toBe(1)
+        keptUpper++
+      }
+    }
+    expect(rejectedLower).toBeGreaterThan(15)
+    expect(keptUpper).toBeGreaterThan(70)
+    const upperStops = Array.from(got.stops).filter((_, i) => got.use[i] === 1)
+    expect(Math.max(...upperStops)).toBeGreaterThan(1.2)
+  })
 })

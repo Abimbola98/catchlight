@@ -188,11 +188,12 @@ describe('foundFromTaps', () => {
     expect(foundFromTaps(ok, 0, H)).toBeNull()
   })
 
-  it('flows cleanly into readFace, returning complete FaceRead with edges even when tooTurned', async () => {
+  it('measures 3/4 heads (42°) cleanly and populates edges via readFace even when tooTurned (>70°)', async () => {
     const { readFace } = await import('./read.ts')
-    // Head turned 42° -> tooTurned: true, match: null, edges still populated
-    const turnedFace = foundFromTaps(syntheticTaps({ yaw: 42, pitch: 0 }), W, H)!
-    expect(turnedFace.yaw).toBeGreaterThan(35)
+    // Head turned 42° measures cleanly within the 70° 3/4 portrait limit
+    const threeQuarter = foundFromTaps(syntheticTaps({ yaw: 42, pitch: 0 }), W, H)!
+    expect(threeQuarter.yaw).toBeGreaterThan(35)
+    expect(threeQuarter.yaw).toBeLessThan(70)
 
     const data = new Uint8ClampedArray(W * H * 4)
     for (let i = 0; i < W * H; i++) {
@@ -201,7 +202,7 @@ describe('foundFromTaps', () => {
       data[i * 4 + 2] = 24
       data[i * 4 + 3] = 255
     }
-    const [bx, by, bw, bh] = turnedFace.box
+    const [bx, by, bw, bh] = threeQuarter.box
     for (let y = Math.max(0, Math.floor(by)); y < Math.min(H, Math.ceil(by + bh)); y++) {
       for (let x = Math.max(0, Math.floor(bx)); x < Math.min(W, Math.ceil(bx + bw)); x++) {
         const o = (y * W + x) * 4
@@ -212,10 +213,16 @@ describe('foundFromTaps', () => {
     }
     const img = { width: W, height: H, data, colorSpace: 'srgb' } as ImageData
 
-    const res = await readFace(img, turnedFace)
+    const falls34 = measure(img, threeQuarter)
+    const usable34 = falls34.use.reduce((acc, u) => acc + (u > 0 ? 1 : 0), 0)
+    expect(usable34).toBeGreaterThanOrEqual(40)
+
+    // Past 70° -> tooTurned: true, match: null, edges still populated
+    const extreme = { ...threeQuarter, yaw: 75 }
+    const res = await readFace(img, extreme)
     expect(res.tooTurned).toBe(true)
     expect(res.match).toBeNull()
-    expect(res.face).toBe(turnedFace)
+    expect(res.face).toBe(extreme)
     expect(res.edges.backdrop.tone).toBe('dark')
     expect(res.edges.backdrop.sure).toBe('sure')
   })

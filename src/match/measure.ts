@@ -25,6 +25,15 @@ const CLIP_BYTE = 250
 const BLACK_FLOOR = SRGB[2]
 const NEUTRAL = 1 / 3
 
+/** Precomputed spatial masks over `SPOTS` (head space metres). */
+const IS_CORE_SPOT = Uint8Array.from(SPOTS, (s) =>
+  s.at[1] >= -0.045 && s.at[1] <= 0.045 && Math.abs(s.at[0]) <= 0.055 ? 1 : 0,
+)
+const IS_UPPER_SPOT = Uint8Array.from(SPOTS, (s) => (s.at[1] >= -0.035 ? 1 : 0))
+const IS_LOWER_SPOT = Uint8Array.from(SPOTS, (s) => (s.at[1] < -0.045 ? 1 : 0))
+
+const MIN_CORE_REF_SPOTS = 12
+
 /** Middle value of the first `count` entries of `buf` (mutates `buf`). */
 function median(buf: Float32Array, count: number): number {
   const slice = buf.subarray(0, count).sort()
@@ -32,12 +41,23 @@ function median(buf: Float32Array, count: number): number {
   return count & 1 ? slice[mid] : 0.5 * (slice[mid - 1] + slice[mid])
 }
 
+/** Linearly interpolated quantile `q` in `[0, 1]` of the first `count` entries of `buf` (mutates `buf`). */
+function quantile(buf: Float32Array, count: number, q: number): number {
+  const slice = buf.subarray(0, count).sort()
+  if (count === 1) return slice[0]
+  const pos = clamp(q, 0, 1) * (count - 1)
+  const lo = Math.floor(pos)
+  const hi = Math.min(count - 1, lo + 1)
+  const t = pos - lo
+  return slice[lo] * (1 - t) + slice[hi] * t
+}
+
 /**
  * Measures how light falls across the bare skin of `face` in `pixels`.
- * Returns `stops` below the brightest measured spot and `use` flags:
- * - `0`: left out (turned > 70° from lens, out of bounds, clipped, or specular shine)
- * - `1`: measured bare skin (`stops[i] >= 0`, `0` at the brightest spot)
- * - `2`: black / crushed shadow (`stops[i]` is at least this many stops below the brightest spot)
+ * Returns `stops` below the robust skin peak and `use` flags:
+ * - `0`: left out (turned > 70° from lens, out of bounds, clipped, foreign occlusion, or specular shine)
+ * - `1`: measured bare skin (`stops[i] >= 0`, `0` at/above the robust skin peak)
+ * - `2`: black / crushed shadow (`stops[i]` is at least this many stops below the robust peak)
  */
 export function measure(pixels: ImageData, face: Found): Falls {
   const n = SPOTS.length
@@ -46,6 +66,9 @@ export function measure(pixels: ImageData, face: Found): Falls {
   const { width, height, data } = pixels
   if (width <= 0 || height <= 0 || face.points.length < 3) return { stops, use }
 
+  const rollRad = (face.roll ?? 0) * RAD
+  const cRoll = Math.cos(rollRad)
+  const sRoll = Math.sin(rollRad)
   const cp = Math.cos(face.pitch * RAD)
   const sp = Math.sin(face.pitch * RAD)
   const cy = Math.cos(face.yaw * RAD)
@@ -71,13 +94,16 @@ export function measure(pixels: ImageData, face: Found): Falls {
   const redOnlyClip = new Uint8Array(n)
 
   let validCount = 0
+  let coreValidCount = 0
 
   for (let i = 0; i < n; i++) {
     const spot = SPOTS[i]
-    // Rotate head-space normal by (pitch, yaw) into camera space (same order as `figure.ts` `turn()`)
+    // Rotate head-space normal by (roll, pitch, yaw) into camera space (`R = M_yaw * M_pitch * M_roll`)
     const [nx, ny, nz] = spot.n
-    const z1 = -ny * sp + nz * cp
-    const nzCam = -nx * sy + z1 * cy
+    const nx0 = nx * cRoll - ny * sRoll
+    const ny0 = nx * sRoll + ny * cRoll
+    const z1 = -ny0 * sp + nz * cp
+    const nzCam = -nx0 * sy + z1 * cy
     if (nzCam < COS_MAX_ANGLE) continue
 
     const po = spot.point * 3
@@ -144,34 +170,53 @@ export function measure(pixels: ImageData, face: Found): Falls {
     cb[i] = bC
     sat[i] = Math.hypot(rC - NEUTRAL, gC - NEUTRAL, bC - NEUTRAL)
     validCount++
+    if (IS_CORE_SPOT[i]) coreValidCount++
   }
 
   if (validCount === 0) return { stops, use }
 
-  // Robust face skin chromaticity & luminance reference to reject and subtract dielectric specular shine
-  // (especially unclipped white glare on dark skin) without affecting greyscale photos.
-  const lumScratch = new Float32Array(validCount)
+  // Prefer central mid/upper face spots (least affected by collars, beards, hoods) for skin chromaticity
+  // and reference luminance, falling back to all measured spots when fewer than 12 core spots remain.
+  const useCoreRef = coreValidCount >= MIN_CORE_REF_SPOTS
+  const lumScratch = new Float32Array(useCoreRef ? coreValidCount : validCount)
   let li = 0
-  for (let i = 0; i < n; i++) if (use[i] === 1) lumScratch[li++] = lum[i]
-  const lumMed = median(lumScratch, validCount)
+  for (let i = 0; i < n; i++) {
+    if (use[i] === 1 && (!useCoreRef || IS_CORE_SPOT[i])) lumScratch[li++] = lum[i]
+  }
+  const lumMed = median(lumScratch, li)
 
+  const refIdx = new Int32Array(validCount)
   const crScratch = new Float32Array(validCount)
   const cgScratch = new Float32Array(validCount)
   const cbScratch = new Float32Array(validCount)
   let ci = 0
   const minRefLum = lumMed * 0.25
   for (let i = 0; i < n; i++) {
-    if (use[i] === 1 && lum[i] >= minRefLum) {
+    if (use[i] === 1 && (!useCoreRef || IS_CORE_SPOT[i]) && lum[i] >= minRefLum) {
+      refIdx[ci] = i
       crScratch[ci] = cr[i]
       cgScratch[ci] = cg[i]
       cbScratch[ci] = cb[i]
       ci++
     }
   }
+  if (useCoreRef && ci < MIN_CORE_REF_SPOTS) {
+    ci = 0
+    for (let i = 0; i < n; i++) {
+      if (use[i] === 1 && IS_CORE_SPOT[i]) {
+        refIdx[ci] = i
+        crScratch[ci] = cr[i]
+        cgScratch[ci] = cg[i]
+        cbScratch[ci] = cb[i]
+        ci++
+      }
+    }
+  }
   if (ci < 5) {
     ci = 0
     for (let i = 0; i < n; i++) {
       if (use[i] === 1) {
+        refIdx[ci] = i
         crScratch[ci] = cr[i]
         cgScratch[ci] = cg[i]
         cbScratch[ci] = cb[i]
@@ -189,6 +234,28 @@ export function measure(pixels: ImageData, face: Found): Falls {
   const satMed = Math.hypot(rRef - NEUTRAL, gRef - NEUTRAL, bRef - NEUTRAL)
 
   if (satMed >= 0.03) {
+    // Foreign-colour occlusion pruning (colour images only): reject collars, hoods, sunglasses,
+    // hair, and logos whose chromaticity diverges well beyond the face's natural skin spread.
+    const dcRef = new Float32Array(ci)
+    const dcScratch = new Float32Array(ci)
+    for (let k = 0; k < ci; k++) {
+      const idx = refIdx[k]
+      const dC = Math.hypot(cr[idx] - rRef, cg[idx] - gRef, cb[idx] - bRef)
+      dcRef[k] = dC
+      dcScratch[k] = dC
+    }
+    const medDC = median(dcScratch, ci)
+    for (let k = 0; k < ci; k++) dcScratch[k] = Math.abs(dcRef[k] - medDC)
+    const madC = median(dcScratch, ci)
+    const maxDC = Math.max(0.065, 3.2 * madC + medDC)
+    const minColorLum = lumMed * 0.15
+
+    for (let i = 0; i < n; i++) {
+      if (use[i] !== 1 || lum[i] < minColorLum) continue
+      const dC = Math.hypot(cr[i] - rRef, cg[i] - gRef, cb[i] - bRef)
+      if (dC > maxDC) use[i] = 0
+    }
+
     // Reconstruct red-only clipped fair-skin highlights from unclipped green & blue channels
     if (rRef > gRef && gRef > bRef + 0.01) {
       const rPerG = rRef / gRef
@@ -228,8 +295,35 @@ export function measure(pixels: ImageData, face: Found): Falls {
     }
   }
 
-  let peak = 0
-  for (let i = 0; i < n; i++) if (use[i] === 1 && lum[i] > peak) peak = lum[i]
+  // Bright lower-face collar guard (applies to both colour and B&W): reject jaw/chin spots that are
+  // > 2.2x brighter than the upper-face 90th-percentile luminance (bright collars covering dark skin).
+  const upperScratch = new Float32Array(n)
+  let upperCount = 0
+  for (let i = 0; i < n; i++) {
+    if (use[i] === 1 && IS_UPPER_SPOT[i]) upperScratch[upperCount++] = lum[i]
+  }
+  if (upperCount >= 5) {
+    const upperP90 = quantile(upperScratch, upperCount, 0.9)
+    const maxLowerLum = upperP90 * 2.2
+    for (let i = 0; i < n; i++) {
+      if (use[i] === 1 && IS_LOWER_SPOT[i] && lum[i] > maxLowerLum) use[i] = 0
+    }
+  }
+
+  // Robust ~97th-percentile peak so a single stray bright speck or edge cannot shift the entire face
+  const peakScratch = new Float32Array(n)
+  let measCount = 0
+  for (let i = 0; i < n; i++) {
+    if (use[i] === 1) peakScratch[measCount++] = lum[i]
+  }
+  if (measCount === 0) return { stops, use }
+  peakScratch.subarray(0, measCount).sort()
+  const peak =
+    measCount >= 25
+      ? peakScratch[measCount - 3]
+      : measCount >= 10
+        ? peakScratch[measCount - 2]
+        : peakScratch[measCount - 1]
   if (peak <= 0) return { stops, use }
 
   const blackStop = Math.max(0, Math.log2(peak / BLACK_FLOOR))
