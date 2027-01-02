@@ -12,6 +12,7 @@ import { type CameraRig, type LightItem, type PanelItem, type SetScene, type Sub
 import { cm, shows, viewOf } from '../engine/space.ts'
 import { DEG, RAD, clamp, wrap180 } from '../engine/vec.ts'
 import { inShot } from '../render/inShot.ts'
+import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match } from './fit.ts'
 import type { Place } from './headLight.ts'
@@ -575,15 +576,94 @@ function tuneShadowDepth(
   return bestScene
 }
 
+/** Applies the photo's backdrop colour when read cleanly, leaving room bounce unchanged. */
+function applyBackdrop(scene: SetScene, edges?: EdgeReading): SetScene {
+  if (!edges || !edges.backdrop.color || edges.backdrop.sure === 'can’t tell') return scene
+  return { ...scene, backdrop: { ...scene.backdrop, color: edges.backdrop.color } }
+}
+
+/**
+ * Places a gridded rear rim light when `edges.rim` sees one, no back light was already matched,
+ * and a spare head remains in `kit` after `m.lights` and `tuneShadowDepth`. Metered slightly below
+ * `camera.aperture` so it never steals the `key` role from light A.
+ */
+function addEdgeRim(scene: SetScene, m: Match, edges: EdgeReading, spareHeads: LightSpec[]): SetScene {
+  if (!edges.rim.found || edges.rim.side === null || edges.rim.sure === 'can’t tell') return scene
+  if (m.lights.some((l) => Math.abs(l.side) > 105)) return scene
+  if (spareHeads.length === 0 || scene.lights.length === 0 || scene.lights.length >= TAGS.length) return scene
+
+  const spec = spareHeads[0]
+  const keyId = scene.lights[0].id
+  const head = headPoint(scene.subject)
+  const nose = scene.subject.yaw + scene.subject.headYaw
+  const worldAngle = wrap180(nose + edges.rim.side)
+  const rise = clamp(edges.rim.rise ?? 22, 5, 55)
+  const maxDist = maxRayDistance(scene, head, worldAngle, rise)
+
+  const hasGriddedReflector = spec.own.some((mod) => mod.id === 'reflector' && mod.grid)
+  const modIds = hasGriddedReflector ? (['box-30x120', 'reflector'] as const) : (['box-30x120'] as const)
+  const dists = [1.45, 1.75, 1.2].map((d) => clamp(d, 0.75, maxDist))
+
+  let rimItem: LightItem | null = null
+  outer: for (const modId of modIds) {
+    for (const dist of dists) {
+      const cand = lightAtRay(spec.id, modId, worldAngle, rise, dist, head, {
+        tag: TAGS[scene.lights.length],
+        grid: true,
+      })
+      const testScene: SetScene = { ...scene, lights: [...scene.lights, cand] }
+      if (!inShot(testScene).some((l) => l.id === cand.id)) {
+        rimItem = cand
+        break outer
+      }
+      rimItem ??= cand
+    }
+  }
+  if (!rimItem) return scene
+
+  let next = fitRoom({ ...scene, lights: [...scene.lights, rimItem] })
+  const rimIdx = next.lights.length - 1
+  const stopsFromKey = clamp(-0.6 + edges.rim.strength * 0.5, -0.6, -0.1)
+  const wantAp = next.camera.aperture * 2 ** (stopsFromKey / 2)
+  const p = powerFor(next, rimItem.id, wantAp)
+  if (p) {
+    next = {
+      ...next,
+      lights: next.lights.map((l, i) => (i === rimIdx ? { ...l, power: p.power } : l)),
+    }
+  }
+
+  // Ensure light A always keeps the `key` role even on turned heads
+  const check = readSet(next)
+  if (check.key && check.key.id !== keyId) {
+    const keyLux = check.lights.find((l) => l.id === keyId)?.lux ?? 0
+    const rimLux = check.lights[rimIdx]?.lux ?? 0
+    if (keyLux > 0 && rimLux > keyLux * 0.85) {
+      const drop = Math.log2(rimLux / (keyLux * 0.82))
+      const curRim = next.lights[rimIdx]
+      next = {
+        ...next,
+        lights: next.lights.map((l, i) =>
+          i === rimIdx ? { ...l, power: round1(clamp(curRim.power - drop, spec.minStops, 0)) } : l,
+        ),
+      }
+    }
+  }
+
+  return next
+}
+
 /**
  * Builds a complete Catchlight `SetScene` from a matched lighting reading (`m`), face detection (`face`),
- * source picture dimensions (`picture`), and the photographer's available lighting kit (`kit`).
+ * source picture dimensions (`picture`), the photographer's available lighting kit (`kit`),
+ * and optional backdrop / rim-light reading (`edges`).
  */
 export function setFrom(
   m: Match,
   face: Found,
   picture: { w: number; h: number },
   kit: Record<string, number>,
+  edges?: EdgeReading,
 ): SetScene {
   const subject = buildSubject(face)
   const camera = buildCamera(face, picture, subject)
@@ -601,7 +681,7 @@ export function setFrom(
   }
   scene = fitRoom(scene)
 
-  if (m.lights.length === 0 || heads.length === 0) return scene
+  if (m.lights.length === 0 || heads.length === 0) return applyBackdrop(scene, edges)
 
   // Keep the main light first, and order any remaining matched lights strongest-first so weak lights drop when kit is short
   const mainPlace = m.lights[0]
@@ -623,5 +703,11 @@ export function setFrom(
 
   scene = meterLights(scene, placedShares, placedSides)
   scene = tuneShadowDepth(scene, m.depth, mainPlace, heads.slice(count))
+
+  if (edges) {
+    scene = addEdgeRim(scene, m, edges, heads.slice(scene.lights.length))
+    scene = applyBackdrop(scene, edges)
+  }
+
   return scene
 }
