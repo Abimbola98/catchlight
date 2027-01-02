@@ -168,6 +168,31 @@ describe('device-only photo reference store', () => {
     useApp.getState().edit((s) => ({ ...s, name: 'Different direction' }))
     expect(useReference.getState().active).toBe(false)
     expect(useReference.getState().status).toBe('idle')
+
+    // Recall a saved set with a remembered reference -> Undo hides it and Redo restores it
+    useReference.setState({
+      active: true,
+      status: 'ready',
+      photoUrl: 'data:image/jpeg;base64,RECALL',
+      size: { w: 200, h: 300 },
+      summary: SAMPLE_SUMMARY,
+    })
+    useReference.getState().rememberForSaved('saved-recall')
+    useReference.getState().clear()
+
+    const beforeRecall = useApp.getState().scene
+    useApp.getState().load({ ...buildRecipe('loop'), name: 'Saved recall' })
+    useReference.getState().openSaved('saved-recall')
+    expect(useReference.getState().active).toBe(true)
+    expect(useReference.getState().savedId).toBe('saved-recall')
+
+    useApp.getState().undo()
+    expect(useApp.getState().scene).toBe(beforeRecall)
+    expect(useReference.getState().active).toBe(false)
+
+    useApp.getState().redo()
+    expect(useApp.getState().scene.name).toBe('Saved recall')
+    expect(useReference.getState().active).toBe(true)
   })
 
   it('supports switching faces from cached pixels, 4-tap manual fallback, unmatched messages, and race guards', async () => {

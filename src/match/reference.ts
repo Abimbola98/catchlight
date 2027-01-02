@@ -580,7 +580,9 @@ export const useReference = create<ReferenceState>()((set, get) => ({
     cachedPixels = null
     cachedStorageUrl = entry.dataUrl
     beforeManual = null
-    undoLink = null
+    const app = useApp.getState()
+    const prev = app.past[app.past.length - 1]
+    undoLink = prev ? { previousScene: prev, loadedScene: app.scene } : null
     set({
       active: true,
       status: 'ready',
