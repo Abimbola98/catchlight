@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { SKIN } from '../render/assemble.ts'
 import type { Found } from './face.ts'
-import { readEdges } from './edges.ts'
+import { detectContentRect, readEdges } from './edges.ts'
 import { SPOTS } from './measure.ts'
 
 const W = 280
@@ -300,3 +301,140 @@ describe('readEdges — rim light', () => {
     })
   })
 })
+
+function addBorder(
+  img: ImageData,
+  border: { top: number; bottom: number; left: number; right: number },
+  color: [number, number, number],
+): ImageData {
+  const { width: w, height: h } = img
+  const out = new Uint8ClampedArray(img.data)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (y < border.top || y >= h - border.bottom || x < border.left || x >= w - border.right) {
+        const o = (y * w + x) * 4
+        out[o] = color[0]
+        out[o + 1] = color[1]
+        out[o + 2] = color[2]
+        out[o + 3] = 255
+      }
+    }
+  }
+  return { width: w, height: h, data: out, colorSpace: 'srgb' } as ImageData
+}
+
+describe('detectContentRect & border-aware vivid backdrops', () => {
+  it('strips white screenshot frames and solid red magazine borders before reading backdrop', () => {
+    const face = makePortraitFace()
+    const darkStudio = paintPortrait(face, { bg: [26, 26, 28] })
+    const whiteFramed = addBorder(darkStudio, { top: 28, bottom: 28, left: 22, right: 22 }, [252, 252, 252])
+
+    const rectW = detectContentRect(whiteFramed)
+    expect(rectW.x0).toBeGreaterThanOrEqual(20)
+    expect(rectW.y0).toBeGreaterThanOrEqual(26)
+    expect(rectW.x1).toBeLessThanOrEqual(W - 20)
+    expect(rectW.y1).toBeLessThanOrEqual(H - 26)
+    expect(rectW.x1 - rectW.x0).toBeGreaterThanOrEqual(Math.floor(W * 0.72))
+    expect(rectW.y1 - rectW.y0).toBeGreaterThanOrEqual(Math.floor(H * 0.72))
+
+    const whiteRes = readEdges(whiteFramed, face, -45)
+    expect(whiteRes.backdrop.tone).toBe('dark')
+    expect(whiteRes.backdrop.sure).toBe('sure')
+    expect(parseInt(whiteRes.backdrop.color!.slice(1, 3), 16)).toBeLessThanOrEqual(40)
+
+    const midStudio = paintPortrait(face, { bg: [118, 118, 118] })
+    const timeBordered = addBorder(midStudio, { top: 20, bottom: 20, left: 16, right: 16 }, [212, 24, 24])
+    const rectR = detectContentRect(timeBordered)
+    expect(rectR.x0).toBeGreaterThanOrEqual(14)
+    expect(rectR.y0).toBeGreaterThanOrEqual(18)
+
+    const redBorderRes = readEdges(timeBordered, face, -45)
+    expect(redBorderRes.backdrop.tone).toBe('mid')
+    expect(redBorderRes.backdrop.color).toBe('#767676')
+  })
+
+  it('always keeps at least 72% of width and height and leaves real uniform backdrops intact', () => {
+    const face = makePortraitFace()
+    const studioRed = paintPortrait(face, { bg: [166, 44, 44] })
+    const rectFull = detectContentRect(studioRed)
+    expect(rectFull).toEqual({ x0: 0, y0: 0, x1: W, y1: H })
+
+    const wideBars = addBorder(
+      paintPortrait(face, { bg: [125, 125, 125] }),
+      { top: 72, bottom: 72, left: 56, right: 56 },
+      [4, 4, 4],
+    )
+    const rectClamped = detectContentRect(wideBars)
+    expect(rectClamped.x1 - rectClamped.x0).toBeGreaterThanOrEqual(Math.ceil(W * 0.72))
+    expect(rectClamped.y1 - rectClamped.y0).toBeGreaterThanOrEqual(Math.ceil(H * 0.72))
+  })
+
+  it('preserves vivid red, amber, cyan, and deep blue backdrops without washing them to grey', () => {
+    const face = makePortraitFace()
+
+    const red = readEdges(paintPortrait(face, { bg: [166, 44, 44] }), face, -40)
+    expect(red.backdrop.sure).toBe('sure')
+    expect(red.backdrop.color).toBe('#a62c2c')
+
+    const amber = readEdges(paintPortrait(face, { bg: [217, 124, 43] }), face, -40)
+    expect(amber.backdrop.sure).toBe('sure')
+    expect(amber.backdrop.color).toBe('#d97c2b')
+
+    const cyan = readEdges(paintPortrait(face, { bg: [152, 205, 214] }), face, -40)
+    expect(cyan.backdrop.sure).toBe('sure')
+    expect(cyan.backdrop.color).toBe('#98cdd6')
+
+    const blue = readEdges(paintPortrait(face, { bg: [25, 45, 118] }), face, -40)
+    expect(blue.backdrop.sure).toBe('sure')
+    expect(blue.backdrop.color).not.toBeNull()
+    const br = parseInt(blue.backdrop.color!.slice(1, 3), 16)
+    const bg = parseInt(blue.backdrop.color!.slice(3, 5), 16)
+    const bb = parseInt(blue.backdrop.color!.slice(5, 7), 16)
+    expect(bb).toBeGreaterThan(bg * 2)
+    expect(bb).toBeGreaterThan(br * 3)
+  })
+})
+
+describe('readEdges — gel / coloured light cast detection', () => {
+  it('returns gel: null for all 8 normal daylight skin tones and B&W portraits', () => {
+    const face = makePortraitFace()
+    for (const tone of SKIN) {
+      const img = paintPortrait(face, { bg: [40, 40, 42], skin: tone.rgb })
+      const res = readEdges(img, face, -45)
+      expect(res.gel, `Expected null gel for ${tone.name} skin`).toBeNull()
+    }
+
+    const bwImg = paintPortrait(face, { bg: [30, 30, 30], skin: [0.32, 0.32, 0.32] })
+    expect(readEdges(bwImg, face, -45).gel).toBeNull()
+  })
+
+  it('detects strong red, amber, blue, and magenta gels on lit skin', () => {
+    const face = makePortraitFace()
+    const baseSkin = SKIN[3].rgb // Medium
+
+    const redImg = paintPortrait(face, {
+      bg: [24, 24, 26],
+      skin: [baseSkin[0] * 1.4, baseSkin[1] * 0.04, baseSkin[2] * 0.04],
+    })
+    expect(readEdges(redImg, face, -45).gel?.id).toBe('red')
+
+    const amberImg = paintPortrait(face, {
+      bg: [24, 24, 26],
+      skin: [baseSkin[0] * 1.6, baseSkin[1] * 0.65, baseSkin[2] * 0.04],
+    })
+    expect(readEdges(amberImg, face, -45).gel?.id).toBe('amber')
+
+    const blueImg = paintPortrait(face, {
+      bg: [24, 24, 26],
+      skin: [baseSkin[0] * 0.08, baseSkin[1] * 0.25, baseSkin[2] * 2.8],
+    })
+    expect(readEdges(blueImg, face, -45).gel?.id).toBe('blue')
+
+    const magentaImg = paintPortrait(face, {
+      bg: [24, 24, 26],
+      skin: [baseSkin[0] * 1.5, baseSkin[1] * 0.08, baseSkin[2] * 1.4],
+    })
+    expect(readEdges(magentaImg, face, -45).gel?.id).toBe('magenta')
+  })
+})
+

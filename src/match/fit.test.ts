@@ -302,13 +302,13 @@ describe('match', () => {
     }
   })
 
-  it('returns null when fewer than 40 usable spots remain', () => {
-    const { falls: thirtyNine } = makeFalls(table, {
+  it('returns null when fewer than 24 usable spots remain', () => {
+    const { falls: twentyThree } = makeFalls(table, {
       lights: [{ side: 45, rise: 30, size: 20 }],
       even: 0.1,
-      keepCount: 39,
+      keepCount: 23,
     })
-    expect(match(thirtyNine, table)).toBeNull()
+    expect(match(twentyThree, table)).toBeNull()
 
     const { falls: none } = makeFalls(table, {
       lights: [{ side: 45, rise: 30, size: 20 }],
@@ -395,10 +395,81 @@ describe('match', () => {
     expect(gotSplit).not.toBeNull()
     expect(sizeClass(gotSplit!.lights[0].size)).toBe('hard')
   })
+
+  it('matches broad camera-right key on a turned 3/4 head (headYaw = -45, head-space +120..+130) instead of rejecting as backlight', () => {
+    const headYaw = -45
+    const yawRad = headYaw * Math.PI / 180
+    const cy = Math.cos(yawRad)
+    const sy = Math.sin(yawRad)
+    const cos70 = Math.cos(70 * Math.PI / 180)
+
+    for (const headSide of [120, 130]) {
+      const { falls } = makeFalls(table, {
+        lights: [{ side: headSide, rise: 25, size: 45 }],
+        even: 0.12,
+      })
+      // Mask out spots turned past 70° from camera at yaw = -45°, matching `measure.ts`
+      for (let i = 0; i < SPOTS.length; i++) {
+        const nzCam = -SPOTS[i].n[0] * sy + SPOTS[i].n[2] * cy
+        if (nzCam < cos70) falls.use[i] = 0
+      }
+
+      const got = match(falls, table, null, headYaw)
+      expect(got).not.toBeNull()
+      const m = got as Match
+      const worldSide = wrap180(m.lights[0].side + headYaw)
+      const expectedWorldSide = wrap180(headSide + headYaw)
+      expect(angleDiff(worldSide, expectedWorldSide)).toBeLessThanOrEqual(15)
+      expect(Math.abs(m.lights[0].rise - 25)).toBeLessThanOrEqual(15)
+    }
+  })
+
+  it('accepts soft overhead/frontal beauty light with gentler falloff while still rejecting flat constant light', () => {
+    const { falls } = makeFalls(table, {
+      lights: [{ side: 0, rise: 45, size: 80 }],
+      even: 1.4,
+      noiseStops: 0.05,
+      seed: 7,
+    })
+    const got = match(falls, table)
+    expect(got).not.toBeNull()
+    expect(angleDiff(got!.lights[0].side, 0)).toBeLessThanOrEqual(20)
+    expect(got!.lights[0].rise).toBeGreaterThanOrEqual(20)
+  })
+
+  it('calibrates real-face confidence with +-0.25 stop geometry noise while keeping ambiguous cases can’t tell', () => {
+    // Clear 50° side key with realistic +-0.25 stop human geometry perturbation
+    const clear = makeFalls(table, {
+      lights: [{ side: 50, rise: 25, size: 20 }],
+      even: 0.12,
+      noiseStops: 0.25,
+      seed: 101,
+    })
+    const gotClear = match(clear.falls, table)
+    expect(gotClear).not.toBeNull()
+    expect(angleDiff(gotClear!.lights[0].side, 50)).toBeLessThanOrEqual(15)
+    expect(['sure', 'fairly sure']).toContain(gotClear!.sure.side)
+    expect(['sure', 'fairly sure']).toContain(gotClear!.sure.rise)
+    expect(['sure', 'fairly sure']).toContain(gotClear!.sure.depth)
+    expect(gotClear!.sure.side).toBe('sure')
+
+    // Soft noisy frontal light where rise/size are genuinely hard to distinguish under heavy noise
+    const ambig = makeFalls(table, {
+      lights: [{ side: 10, rise: 20, size: 45 }],
+      even: 0.7,
+      noiseStops: 0.28,
+      blackFraction: 0.35,
+      seed: 202,
+    })
+    const gotAmbig = match(ambig.falls, table)
+    if (gotAmbig) {
+      expect(gotAmbig.sure.size).toBe('can’t tell')
+    }
+  })
 })
 
-describe('readPhoto', () => {
-  it('returns null when no face is found, and { face, match: null } when head yaw exceeds 35°', async () => {
+describe('readPhoto, un-roll geometry, and face pose/deduplication', () => {
+  it('returns null when no face is found, and { face, match: null } when head yaw exceeds 70°', async () => {
     const faceMod = await import('./face.ts')
     const { readPhoto } = await import('./read.ts')
 
@@ -409,15 +480,138 @@ describe('readPhoto', () => {
       spy.mockResolvedValueOnce([])
       expect(await readPhoto(fakeBitmap)).toBeNull()
 
-      const turnedRight: Found = { points: new Float32Array(478 * 3), yaw: 36, pitch: 0, box: [10, 10, 50, 60] }
+      const turnedRight: Found = { points: new Float32Array(478 * 3), yaw: 71, pitch: 0, box: [10, 10, 50, 60] }
       spy.mockResolvedValueOnce([turnedRight])
       expect(await readPhoto(fakeBitmap)).toEqual({ face: turnedRight, match: null })
 
-      const turnedLeft: Found = { points: new Float32Array(478 * 3), yaw: -42, pitch: 5, box: [10, 10, 50, 60] }
+      const turnedLeft: Found = { points: new Float32Array(478 * 3), yaw: -78, pitch: 5, box: [10, 10, 50, 60] }
       spy.mockResolvedValueOnce([turnedLeft])
       expect(await readPhoto(fakeBitmap)).toEqual({ face: turnedLeft, match: null })
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('un-rolls a +30° CCW rolled head back to exact world (0, +45) and handles combined yaw+pitch+roll', async () => {
+    const { toWorldAngles } = await import('./read.ts')
+    const RAD = Math.PI / 180
+
+    // World light straight above camera (worldSide = 0, worldRise = +45°)
+    // Head rolled CCW by +30° on screen -> M_roll(+30)^T * v_world gives head-right-above (side > 0, rise > 0)
+    const r30 = 30 * RAD
+    const vWorld: [number, number, number] = [0, Math.sin(45 * RAD), Math.cos(45 * RAD)]
+    const xh = Math.cos(r30) * vWorld[0] + Math.sin(r30) * vWorld[1]
+    const yh = -Math.sin(r30) * vWorld[0] + Math.cos(r30) * vWorld[1]
+    const zh = vWorld[2]
+    const headSide = Math.atan2(xh, zh) * DEG
+    const headRise = Math.asin(yh) * DEG
+    expect(headSide).toBeGreaterThan(20)
+    expect(headRise).toBeGreaterThan(30)
+
+    const back = toWorldAngles(headSide, headRise, 0, 30)
+    expect(back.side).toBeCloseTo(0, 4)
+    expect(back.rise).toBeCloseTo(45, 4)
+
+    // Combined yaw = -40°, pitch = +15°, roll = +25° with world light (+50°, +35°)
+    const yaw = -40
+    const pitch = 15
+    const roll = 25
+    const ws = 50
+    const wr = 35
+    const vw = [Math.sin(ws * RAD) * Math.cos(wr * RAD), Math.sin(wr * RAD), Math.cos(ws * RAD) * Math.cos(wr * RAD)]
+    // Apply M_yaw^T, then M_pitch^T, then M_roll^T to obtain head-space light vector
+    const cy = Math.cos(yaw * RAD)
+    const sy = Math.sin(yaw * RAD)
+    const cp = Math.cos(pitch * RAD)
+    const sp = Math.sin(pitch * RAD)
+    const cr = Math.cos(roll * RAD)
+    const sr = Math.sin(roll * RAD)
+    const x1 = vw[0] * cy - vw[2] * sy
+    const y1 = vw[1]
+    const z1 = vw[0] * sy + vw[2] * cy
+    const x2 = x1
+    const y2 = y1 * cp - z1 * sp
+    const z2 = y1 * sp + z1 * cp
+    const x3 = x2 * cr + y2 * sr
+    const y3 = -x2 * sr + y2 * cr
+    const z3 = z2
+
+    const level = toWorldAngles(Math.atan2(x3, z3) * DEG, Math.asin(y3) * DEG, pitch, roll, 0)
+    expect(wrap180(yaw + level.side)).toBeCloseTo(ws, 4)
+    expect(level.rise).toBeCloseTo(wr, 4)
+
+    const full = toWorldAngles(Math.atan2(x3, z3) * DEG, Math.asin(y3) * DEG, pitch, roll, yaw)
+    expect(full.side).toBeCloseTo(ws, 4)
+    expect(full.rise).toBeCloseTo(wr, 4)
+  })
+
+  it('extracts exact (yaw, pitch, roll) from column-major facial matrices including rotated-canvas recovery', async () => {
+    const { poseFromMatrix, deduplicateFaces } = await import('./face.ts')
+    const RAD = Math.PI / 180
+
+    const mul3 = (A: number[], B: number[]) => {
+      const C = new Array(9).fill(0)
+      for (let col = 0; col < 3; col++) {
+        for (let row = 0; row < 3; row++) {
+          for (let k = 0; k < 3; k++) C[col * 3 + row] += A[k * 3 + row] * B[col * 3 + k]
+        }
+      }
+      return C
+    }
+    const mYaw = (d: number) => {
+      const c = Math.cos(d * RAD)
+      const s = Math.sin(d * RAD)
+      return [c, 0, -s, 0, 1, 0, s, 0, c]
+    }
+    const mPitch = (d: number) => {
+      const c = Math.cos(d * RAD)
+      const s = Math.sin(d * RAD)
+      return [1, 0, 0, 0, c, -s, 0, s, c]
+    }
+    const mRoll = (d: number) => {
+      const c = Math.cos(d * RAD)
+      const s = Math.sin(d * RAD)
+      return [c, s, 0, -s, c, 0, 0, 0, 1]
+    }
+    const toMat4 = (R: number[]) => ({
+      rows: 4,
+      columns: 4,
+      data: [R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, -40, 1],
+    })
+
+    for (const [y, p, r] of [
+      [0, 0, 30],
+      [45, 20, -35],
+      [-55, -15, 50],
+    ] as const) {
+      const R = mul3(mYaw(y), mul3(mPitch(p), mRoll(r)))
+      const direct = poseFromMatrix(toMat4(R))
+      expect(direct.yaw).toBeCloseTo(y, 4)
+      expect(direct.pitch).toBeCloseTo(p, 4)
+      expect(direct.roll).toBeCloseTo(r, 4)
+
+      // Simulated +30° CW canvas rotation -> R_rot = M_roll(-30) * R
+      const Rrot = mul3(mRoll(-30), R)
+      const recovered = poseFromMatrix(toMat4(Rrot), 30)
+      expect(recovered.yaw).toBeCloseTo(y, 4)
+      expect(recovered.pitch).toBeCloseTo(p, 4)
+      expect(recovered.roll).toBeCloseTo(r, 4)
+    }
+
+    // Multi-person deduplication keeps both distinct faces and drops overlapping duplicate preferring upright roll
+    const mk = (box: [number, number, number, number], roll: number): Found => ({
+      points: new Float32Array(478 * 3),
+      yaw: 0,
+      pitch: 0,
+      roll,
+      box,
+    })
+    const person1Upright = mk([100, 80, 60, 78], 8)
+    const person1DupTilted = mk([102, 79, 64, 82], 52)
+    const person2 = mk([320, 90, 52, 68], -12)
+    const dedup = deduplicateFaces([person1DupTilted, person2, person1Upright])
+    expect(dedup.length).toBe(2)
+    expect(dedup[0]).toBe(person1Upright) // upright kept over tilted duplicate, and larger area than person2
+    expect(dedup[1]).toBe(person2)
   })
 })

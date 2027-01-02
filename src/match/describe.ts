@@ -11,6 +11,7 @@ import { wrap180 } from '../engine/vec.ts'
 import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match, Sure } from './fit.ts'
+import type { SubjectReading } from './subjectLight.ts'
 
 export interface ReadingLine {
   label: string
@@ -106,7 +107,11 @@ export function describeReading(
   kit: Record<string, number>,
   face: Found,
 ): PhotoSummary {
-  const main = m.lights[0]
+  const rawMain = m.lights[0]
+  const main =
+    rawMain && rawMain.rise > 75 && Math.abs(rawMain.side) > 90
+      ? { ...rawMain, side: wrap180(180 - rawMain.side), rise: 72 }
+      : rawMain
   const yaw = Number.isFinite(face.yaw) ? face.yaw : 0
   const reading = scene.lights.length > 0 ? readSet(scene) : null
 
@@ -172,6 +177,15 @@ export function describeReading(
   }
 
   const read: ReadingLine[] = [sideLine, heightLine, qualityLine, shadowLine, backdropLine, rimLine]
+  const hasGel = Boolean(edges.gel && edges.gel.id !== 'none')
+  if (hasGel && edges.gel) {
+    read.push({
+      label: 'Colour / gel',
+      value: edges.gel.name,
+      sure: edges.gel.sure,
+    })
+  }
+
   const headline = buildHeadline(quality, reading?.pattern?.name, sideValue, hasEdgeRim || Boolean(matchedRear))
 
   // Honest list of choices Catchlight made itself
@@ -214,6 +228,12 @@ export function describeReading(
     )
   }
 
+  if (hasGel) {
+    choices.push(
+      'Estimated the gel from the coloured light cast on them — white balance and editing can shift how strong a colour looks.',
+    )
+  }
+
   // Warnings for empty kit or needing more lights than the kit holds
   const warnings: string[] = []
   const ownedHeads = countOwnedHeads(kit)
@@ -240,6 +260,120 @@ export function describeReading(
     }
     const ownedText = ownedHeads === 1 ? '1 light' : `${ownedHeads} lights`
     warnings.push(`This photo needs ${wantedLights} lights, and your kit has ${ownedText} — left out ${omitted}.`)
+  }
+
+  return { headline, read, choices, warnings }
+}
+
+/**
+ * Plain-English summary for a face-less or heavily occluded portrait read via `readSubjectLight`,
+ * always stating upfront that no clear frontal face was visible.
+ */
+export function describeSubjectReading(
+  reading: SubjectReading,
+  scene: SetScene,
+  kit: Record<string, number>,
+): PhotoSummary {
+  if (reading.mode === 'shading') {
+    const syntheticFace: Found = {
+      points: new Float32Array(0),
+      yaw: reading.framing.yaw,
+      pitch: reading.framing.pitch,
+      box: reading.framing.box,
+    }
+    const base = describeReading(reading.match, reading.edges, scene, kit, syntheticFace)
+    return {
+      ...base,
+      warnings: [
+        'No clear face was visible — Catchlight read the light from the highlights and shadows across the subject.',
+        ...base.warnings,
+      ],
+    }
+  }
+
+  // Silhouette mode
+  const { edges, match } = reading
+  const hasGel = Boolean(edges.gel && edges.gel.id !== 'none')
+  const rimSide = edges.rim.found && edges.rim.side !== null ? edges.rim.side : null
+  const hasRim = rimSide !== null && edges.rim.sure !== 'can’t tell'
+
+  const headline = hasGel && edges.gel
+    ? hasRim
+      ? `Backlit silhouette with ${edges.gel.name.toLowerCase()} light and a rim from behind`
+      : `Backlit silhouette with ${edges.gel.name.toLowerCase()} light`
+    : hasRim
+      ? 'Backlit silhouette against a bright backdrop with a rim from behind'
+      : 'Backlit silhouette against a bright backdrop'
+
+  const read: ReadingLine[] = [
+    {
+      label: 'Main light',
+      value: 'Behind them, lighting the backdrop',
+      sure: match.sure.depth,
+    },
+    {
+      label: 'Shadows',
+      value: describeShadows(match.depth),
+      sure: match.sure.depth,
+    },
+    {
+      label: 'Backdrop',
+      value: describeBackdrop(edges.backdrop),
+      sure: edges.backdrop.sure,
+    },
+    hasRim
+      ? {
+          label: 'Light from behind',
+          value: rimSide >= 0 ? 'From behind, camera right' : 'From behind, camera left',
+          sure: edges.rim.sure,
+        }
+      : {
+          label: 'Light from behind',
+          value: 'Couldn’t tell',
+          sure: 'can’t tell',
+        },
+  ]
+
+  if (hasGel && edges.gel) {
+    read.push({
+      label: 'Colour / gel',
+      value: edges.gel.name,
+      sure: edges.gel.sure,
+    })
+  }
+
+  const choices: string[] = []
+  const bgLight = scene.lights[0]
+  if (bgLight) {
+    const spec = lightSpec(bgLight.specId)
+    const powerWord = spec.kind === 'led' ? 'lamp power' : 'flash power'
+    choices.push(
+      `Working distance and ${powerWord} were set by the meter for the backdrop — a photo can’t show how bright or far away a light was.`,
+    )
+    choices.push('Switched off room bounce so they stay a dark silhouette against the backdrop.')
+    if (scene.lights.length >= 2) {
+      choices.push('Placed a gridded strip box behind them to trace their edge.')
+    }
+  } else {
+    choices.push(
+      'Working distance and flash power can’t be read from a photo and will be set by the meter once a light is in your kit.',
+    )
+  }
+
+  if (hasGel) {
+    choices.push(
+      'Estimated the gel from the coloured light cast on the backdrop and edge — white balance and editing can shift how strong a colour looks.',
+    )
+  }
+
+  const warnings: string[] = [
+    'No clear face was visible — Catchlight read this set-up from the backlit silhouette and backdrop.',
+  ]
+  const ownedHeads = countOwnedHeads(kit)
+  if (ownedHeads === 0) {
+    warnings.push('Your kit has no lights, so no lights were placed on set.')
+  } else if (hasRim && ownedHeads < 2) {
+    warnings.push('This photo needs 2 lights, and your kit has 1 light — left out the rim light from behind.')
   }
 
   return { headline, read, choices, warnings }

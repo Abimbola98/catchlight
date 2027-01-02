@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { describeReading } from './describe.ts'
+import { describeReading, describeSubjectReading } from './describe.ts'
 import type { EdgeReading } from './edges.ts'
 import type { Found } from './face.ts'
 import type { Match } from './fit.ts'
-import { setFrom } from './set.ts'
+import { setFrom, setFromSubject } from './set.ts'
+import type { SubjectReading } from './subjectLight.ts'
 
 const JARGON = /\b(mediapipe|azimuth|elevation|angular|irls|landmarks?|albedo|bvh|brdf|shader|pixel|srgb|rgb|lut|iqr|specular|luminance)\b/i
 
@@ -262,4 +263,113 @@ describe('describeReading', () => {
       for (const line of allStrings(s)) expect(line).not.toMatch(JARGON)
     }
   })
+
+  it('adds a Colour / gel reading line and honest choice note when a gel cast is detected', () => {
+    const face = makeFace(0, 0)
+    const m: Match = {
+      lights: [{ side: -40, rise: 24, size: 45, share: 1 }],
+      even: 0.06,
+      contrast: 1,
+      depth: 2.2,
+      sure: { side: 'sure', rise: 'sure', size: 'sure', depth: 'sure' },
+    }
+    const edges: EdgeReading = {
+      backdrop: { tone: 'dark', color: '#1a1a1c', stopsFromFace: -3, sure: 'sure' },
+      rim: { found: false, side: null, rise: null, strength: 0, sure: 'sure' },
+      gel: { id: 'amber', name: 'Amber', sure: 'fairly sure' },
+    }
+    const kit = { ad200proii: 2 }
+    const scene = setFrom(m, face, PIC, kit, edges)
+    const summary = describeReading(m, edges, scene, kit, face)
+
+    expect(summary.read).toHaveLength(7)
+    expect(summary.read[6]).toEqual({
+      label: 'Colour / gel',
+      value: 'Amber',
+      sure: 'fairly sure',
+    })
+    expect(summary.choices.some((c) => /gel/i.test(c) && /light cast/i.test(c))).toBe(true)
+
+    for (const line of allStrings(summary)) {
+      expect(line).not.toMatch(JARGON)
+    }
+  })
 })
+
+describe('describeSubjectReading', () => {
+  it('describes a backlit silhouette reading in plain photographer English with upfront no-face warning and gel line', () => {
+    const reading: SubjectReading = {
+      mode: 'silhouette',
+      match: {
+        lights: [{ side: 140, rise: 20, size: 20, share: 1 }],
+        even: 0.01,
+        contrast: 1,
+        depth: 6,
+        sure: { side: 'fairly sure', rise: 'can’t tell', size: 'can’t tell', depth: 'fairly sure' },
+      },
+      edges: {
+        backdrop: { tone: 'light', color: '#d97c2b', stopsFromFace: 4.6, sure: 'fairly sure' },
+        rim: { found: true, side: 140, rise: 20, strength: 0.72, sure: 'fairly sure' },
+        gel: { id: 'amber', name: 'Amber', sure: 'fairly sure' },
+      },
+      framing: { box: [320, 140, 150, 190], yaw: 70, pitch: 0 },
+      note: 'No clear face was visible, so the setup was read from the backlit silhouette and backdrop.',
+    }
+
+    const twoKit = { ad200proii: 2 }
+    const twoScene = setFromSubject(reading, PIC, twoKit)
+    const twoSummary = describeSubjectReading(reading, twoScene, twoKit)
+
+    expect(twoSummary.headline).toMatch(/silhouette/i)
+    expect(twoSummary.headline).toMatch(/amber/i)
+    expect(twoSummary.read.some((r) => r.label === 'Colour / gel' && r.value === 'Amber')).toBe(true)
+    expect(twoSummary.read.some((r) => r.label === 'Light from behind' && /camera right/i.test(r.value))).toBe(true)
+    expect(twoSummary.warnings[0]).toMatch(/no clear face/i)
+    expect(twoSummary.warnings[0]).toMatch(/silhouette/i)
+
+    // 1-head kit should also warn about leaving out the rim light
+    const oneKit = { ad200proii: 1 }
+    const oneScene = setFromSubject(reading, PIC, oneKit)
+    const oneSummary = describeSubjectReading(reading, oneScene, oneKit)
+    expect(oneSummary.warnings.length).toBe(2)
+    expect(oneSummary.warnings[1]).toMatch(/rim light/i)
+
+    for (const s of [twoSummary, oneSummary]) {
+      for (const line of allStrings(s)) expect(line).not.toMatch(JARGON)
+    }
+  })
+
+  it('describes a directional shading reading with upfront no-face warning and zero jargon', () => {
+    const reading: SubjectReading = {
+      mode: 'shading',
+      match: {
+        lights: [{ side: -48, rise: 40, size: 5, share: 1 }],
+        even: 0.03,
+        contrast: 1,
+        depth: 4.1,
+        sure: { side: 'fairly sure', rise: 'fairly sure', size: 'can’t tell', depth: 'fairly sure' },
+      },
+      edges: {
+        backdrop: { tone: 'dark', color: '#141415', stopsFromFace: -4.2, sure: 'fairly sure' },
+        rim: { found: false, side: null, rise: null, strength: 0, sure: 'can’t tell' },
+        gel: { id: 'red', name: 'Red', sure: 'fairly sure' },
+      },
+      framing: { box: [300, 180, 180, 220], yaw: 0, pitch: 0 },
+      note: 'No clear face was visible, so the light was read from the highlights and shadows across the subject.',
+    }
+
+    const kit = { ad200proii: 2 }
+    const scene = setFromSubject(reading, PIC, kit)
+    const summary = describeSubjectReading(reading, scene, kit)
+
+    expect(summary.warnings[0]).toMatch(/no clear face/i)
+    expect(summary.warnings[0]).toMatch(/highlights and shadows/i)
+    expect(summary.read.some((r) => r.label === 'Main light side' && /camera left/i.test(r.value))).toBe(true)
+    expect(summary.read.some((r) => r.label === 'Colour / gel' && r.value === 'Red')).toBe(true)
+
+    for (const line of allStrings(summary)) {
+      expect(line).not.toMatch(JARGON)
+    }
+  })
+})
+
