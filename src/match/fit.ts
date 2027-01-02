@@ -5,6 +5,7 @@
  */
 
 import { DEG, RAD, clamp, wrap180 } from '../engine/vec.ts'
+import type { EyeCatchlight } from './eyes.ts'
 import type { Falls } from './face.ts'
 import type { HeadLight, Place } from './headLight.ts'
 import { SPOTS } from './measure.ts'
@@ -27,18 +28,27 @@ const MIN_USABLE_SPOTS = 40
 const MIN_MEASURED_SPOTS = 12
 const MIN_CONTRAST = 0.6
 const MAX_CONTRAST = 1.6
-const MAX_FRONT_SIDE = 110
+const MAX_FRONT_SIDE = 120
 const MAX_LIGHTS = 3
 const MIN_SEPARATION_DEG = 35
-const HUBER_DELTA = 1.2
-/** Minimum irradiance floor for measured spots (~10 stops, below `measure.ts`'s black floor). */
-const FLOOR_MEAS = 1 / 1024
-/** Minimum irradiance floor for black spots (~20 stops, so zero-light spots never violate black floor). */
-const FLOOR_BLACK = 1e-6
+/** Cauchy robust loss scale (stops): quadratic on normal inliers, bounded on shadow-cliff / hair outliers. */
+const CAUCHY_DELTA = 0.55
+const CAUCHY_D2 = CAUCHY_DELTA * CAUCHY_DELTA
+const BLACK_D2 = CAUCHY_D2
+/** Weak physical prior on contrast (`gamma`) around standard camera midtone slope (~1.18) to break the `gamma <-> even` ridge. */
+const GAMMA_CENTER = 1.18
+const GAMMA_PRIOR = 0.05
+/** Weight of corneal catchlight log-octave size likelihood (stops^2 per octave^2 at full confidence). */
+const EYE_SIZE_WEIGHT = 0.042
+/** One-sided weight when an open front-lit iris shows no resolved catchlight (rules out large softboxes). */
+const EYE_ABSENT_WEIGHT = 0.014
+/** Shared irradiance floor (12 stops) for measured and black spots so zero-light backlights cannot invent a free contrast cliff. */
+const FLOOR_MEAS = 1 / 4096
+const FLOOR_BLACK = FLOOR_MEAS
 const LOG2_FLOOR_MEAS = -Math.log2(FLOOR_MEAS)
 const LOG2_FLOOR_BLACK = -Math.log2(FLOOR_BLACK)
 
-const SCREEN_EVENS = [0, 0.015, 0.05, 0.15, 0.4, 1.0, 2.5] as const
+const SCREEN_EVENS = [0, 0.004, 0.012, 0.03, 0.07, 0.15, 0.35, 0.8, 2.0] as const
 
 /** Precomputed `-log2(max(byte / 255 + e, floor))` LUTs for fast stops-space screening. */
 const SCREEN_LUTS_MEAS: Float32Array[] = SCREEN_EVENS.map((e) =>
@@ -47,11 +57,11 @@ const SCREEN_LUTS_MEAS: Float32Array[] = SCREEN_EVENS.map((e) =>
     return m > FLOOR_MEAS ? -Math.log2(m) : LOG2_FLOOR_MEAS
   }),
 )
-const SCREEN_LUTS_BLACK: Float32Array[] = SCREEN_EVENS.map((e) =>
-  Float32Array.from({ length: 256 }, (_, b) => {
-    const m = b / 255 + e
-    return m > FLOOR_BLACK ? -Math.log2(m) : LOG2_FLOOR_BLACK
-  }),
+const SCREEN_LUTS_BLACK: Float32Array[] = SCREEN_LUTS_MEAS
+
+/** Excludes nostril-rim landmarks (`|x| < 1 cm, y in -4.9..-4.2 cm`) whose sharp cavities diverge by 2-3 stops on turned heads. */
+const NOSTRIL_MASK: Uint8Array = Uint8Array.from(SPOTS, (s) =>
+  Math.abs(s.at[0]) < 0.01 && s.at[1] > -0.049 && s.at[1] < -0.042 ? 1 : 0,
 )
 
 /** Four cheek azimuth bands matching `meter.ts` `halfFace` (`[20, 35, 50, 65]` degrees from the nose). */
@@ -302,8 +312,8 @@ interface FitScore {
 }
 
 /**
- * Solves exact optimal `(c, gamma)` (`gamma` in `[0.6, 1.6]`) and evaluates the stops-space
- * loss (Huber on measured spots + quadratic hinge on violated black spots) for `obs.uMeas/uBlack`.
+ * Solves robust `(c, gamma)` (`gamma` in `[0.6, 1.6]`) and evaluates Cauchy stops-space
+ * loss (with one-sided Cauchy hinge on violated black spots and a weak prior on `gamma`).
  */
 function scoreFromU(obs: Obs, irls = false): FitScore {
   const { sMeas, sumSMeas, sBlack, uMeas, uBlack } = obs
@@ -323,105 +333,67 @@ function scoreFromU(obs: Obs, irls = false): FitScore {
   const ms = sumSMeas / n1
   const varU = suu - n1 * mu * mu
   const covUS = sus - n1 * mu * ms
-  let gamma = varU > 1e-10 ? clamp(covUS / varU, MIN_CONTRAST, MAX_CONTRAST) : 1
+  const priorInit = GAMMA_PRIOR * n1
+  let gamma = varU > 1e-10 ? clamp((covUS + priorInit * GAMMA_CENTER) / (varU + priorInit), MIN_CONTRAST, MAX_CONTRAST) : GAMMA_CENTER
   let c = ms - gamma * mu
 
-  // Active-set update for black spots (`use = 2`) where the model predicts brighter than `sBlack`
-  if (n2 > 0) {
-    for (let iter = 0; iter < 3; iter++) {
-      let aSu = su
-      let aSuu = suu
-      let aSus = sus
-      let aSs = sumSMeas
-      let aN = n1
-      let active = false
-      for (let k = 0; k < n2; k++) {
-        const ub = uBlack[k]
-        const sb = sBlack[k]
-        if (sb > c + gamma * ub) {
-          active = true
-          aSu += ub
-          aSuu += ub * ub
-          aSus += ub * sb
-          aSs += sb
-          aN++
-        }
-      }
-      if (!active) break
-      const amu = aSu / aN
-      const ams = aSs / aN
-      const aVarU = aSuu - aN * amu * amu
-      const aCovUS = aSus - aN * amu * ams
-      const nextG = aVarU > 1e-10 ? clamp(aCovUS / aVarU, MIN_CONTRAST, MAX_CONTRAST) : 1
-      const nextC = ams - nextG * amu
-      if (Math.abs(nextG - gamma) < 1e-4 && Math.abs(nextC - c) < 1e-4) {
-        gamma = nextG
-        c = nextC
-        break
-      }
-      gamma = nextG
-      c = nextC
-    }
-  }
-
-  // Optional 1-step Huber IRLS refit during refinement so 1-2 bad landmarks cannot pull contrast
-  if (irls) {
-    let anyOutlier = false
+  // Iteratively reweighted least squares under Cauchy weights (1 step during fast screening, 3 during refinement)
+  const steps = irls ? 3 : 1
+  for (let iter = 0; iter < steps; iter++) {
+    let sw = 0
+    let wSu = 0
+    let wSuu = 0
+    let wSus = 0
+    let wSs = 0
     for (let k = 0; k < n1; k++) {
-      if (Math.abs(c + gamma * uMeas[k] - sMeas[k]) > HUBER_DELTA) {
-        anyOutlier = true
-        break
-      }
+      const u = uMeas[k]
+      const s = sMeas[k]
+      const r = c + gamma * u - s
+      const w = 1 / (1 + (r * r) / CAUCHY_D2)
+      sw += w
+      wSu += w * u
+      wSuu += w * u * u
+      wSus += w * u * s
+      wSs += w * s
     }
-    if (anyOutlier) {
-      let sw = 0
-      let wSu = 0
-      let wSuu = 0
-      let wSus = 0
-      let wSs = 0
-      for (let k = 0; k < n1; k++) {
-        const u = uMeas[k]
-        const s = sMeas[k]
-        const r = Math.abs(c + gamma * u - s)
-        const w = r <= HUBER_DELTA ? 1 : HUBER_DELTA / r
+    for (let k = 0; k < n2; k++) {
+      const ub = uBlack[k]
+      const sb = sBlack[k]
+      const viol = sb - (c + gamma * ub)
+      if (viol > 0) {
+        const w = 1 / (1 + (viol * viol) / BLACK_D2)
         sw += w
-        wSu += w * u
-        wSuu += w * u * u
-        wSus += w * u * s
-        wSs += w * s
-      }
-      for (let k = 0; k < n2; k++) {
-        const ub = uBlack[k]
-        const sb = sBlack[k]
-        if (sb > c + gamma * ub) {
-          sw += 1
-          wSu += ub
-          wSuu += ub * ub
-          wSus += ub * sb
-          wSs += sb
-        }
-      }
-      if (sw > 1e-9) {
-        const wmu = wSu / sw
-        const wms = wSs / sw
-        const wVarU = wSuu - sw * wmu * wmu
-        const wCovUS = wSus - sw * wmu * wms
-        gamma = wVarU > 1e-10 ? clamp(wCovUS / wVarU, MIN_CONTRAST, MAX_CONTRAST) : 1
-        c = wms - gamma * wmu
+        wSu += w * ub
+        wSuu += w * ub * ub
+        wSus += w * ub * sb
+        wSs += w * sb
       }
     }
+    if (sw <= 1e-9) break
+    const wmu = wSu / sw
+    const wms = wSs / sw
+    const wVarU = wSuu - sw * wmu * wmu
+    const wCovUS = wSus - sw * wmu * wms
+    const priorW = GAMMA_PRIOR * sw
+    const nextG = wVarU > 1e-10 ? clamp((wCovUS + priorW * GAMMA_CENTER) / (wVarU + priorW), MIN_CONTRAST, MAX_CONTRAST) : GAMMA_CENTER
+    const nextC = wms - nextG * wmu
+    const converged = Math.abs(nextG - gamma) < 1e-4 && Math.abs(nextC - c) < 1e-4
+    gamma = nextG
+    c = nextC
+    if (converged) break
   }
 
   let lossSum = 0
   for (let k = 0; k < n1; k++) {
-    const r = Math.abs(c + gamma * uMeas[k] - sMeas[k])
-    lossSum += r <= HUBER_DELTA ? r * r : HUBER_DELTA * (2 * r - HUBER_DELTA)
+    const r = c + gamma * uMeas[k] - sMeas[k]
+    lossSum += CAUCHY_D2 * Math.log(1 + (r * r) / CAUCHY_D2)
   }
   for (let k = 0; k < n2; k++) {
     const viol = sBlack[k] - (c + gamma * uBlack[k])
-    if (viol > 0) lossSum += viol * viol
+    if (viol > 0) lossSum += BLACK_D2 * Math.log(1 + (viol * viol) / BLACK_D2)
   }
-  return { loss: lossSum / n1, gamma, c }
+  const reg = GAMMA_PRIOR * (gamma - GAMMA_CENTER) * (gamma - GAMMA_CENTER)
+  return { loss: lossSum / n1 + reg, gamma, c }
 }
 
 /** Evaluates stops-space loss for a linear mix `mix[i] + even`. */
@@ -440,33 +412,39 @@ function scoreLinearMix(obs: Obs, mix: Float32Array, even: number, irls = false)
   return scoreFromU(obs, irls)
 }
 
-/** Evaluates stops-space loss for pure even (constant) light across the face. */
+/** Evaluates stops-space Cauchy loss for pure even (constant) light across the face. */
 function scoreEvenOnly(obs: Obs): number {
   const { sMeas, sumSMeas, sBlack } = obs
   const n1 = sMeas.length
   const n2 = sBlack.length
   let c = sumSMeas / n1
-  if (n2 > 0) {
-    for (let iter = 0; iter < 3; iter++) {
-      let sum = sumSMeas
-      let cnt = n1
-      for (let k = 0; k < n2; k++) {
-        if (sBlack[k] > c) {
-          sum += sBlack[k]
-          cnt++
-        }
-      }
-      c = sum / cnt
+  for (let iter = 0; iter < 3; iter++) {
+    let sw = 0
+    let wSs = 0
+    for (let k = 0; k < n1; k++) {
+      const r = c - sMeas[k]
+      const w = 1 / (1 + (r * r) / CAUCHY_D2)
+      sw += w
+      wSs += w * sMeas[k]
     }
+    for (let k = 0; k < n2; k++) {
+      const viol = sBlack[k] - c
+      if (viol > 0) {
+        const w = 1 / (1 + (viol * viol) / BLACK_D2)
+        sw += w
+        wSs += w * sBlack[k]
+      }
+    }
+    if (sw > 1e-9) c = wSs / sw
   }
   let lossSum = 0
   for (let k = 0; k < n1; k++) {
-    const r = Math.abs(c - sMeas[k])
-    lossSum += r <= HUBER_DELTA ? r * r : HUBER_DELTA * (2 * r - HUBER_DELTA)
+    const r = c - sMeas[k]
+    lossSum += CAUCHY_D2 * Math.log(1 + (r * r) / CAUCHY_D2)
   }
   for (let k = 0; k < n2; k++) {
     const viol = sBlack[k] - c
-    if (viol > 0) lossSum += viol * viol
+    if (viol > 0) lossSum += BLACK_D2 * Math.log(1 + (viol * viol) / BLACK_D2)
   }
   return lossSum / n1
 }
@@ -632,10 +610,32 @@ function refineSingle(
 }
 
 /**
- * Matches bare-skin brightness falls (`Falls`) against the precomputed head-lighting table (`HeadLight`).
+ * Smooth physical log-likelihood penalty (in stops^2 units) from corneal catchlight angular
+ * size, faded to zero for grazing side/back lights (> 75° from gaze/front) or angularly
+ * inconsistent directions.
+ */
+function eyeSizePenalty(place: Place, eyes: EyeCatchlight | null | undefined): number {
+  if (!eyes || eyes.strength <= 0) return 0
+  const sideW = clamp((105 - Math.abs(wrap180(place.side))) / 25, 0, 1)
+  if (sideW <= 0) return 0
+  if (eyes.absentAtHint) {
+    // Open front-lit iris had no resolved catchlight: rules out large softboxes, compatible with hard
+    const oct = Math.max(0, Math.log2(Math.max(place.size, 1) / 8))
+    return EYE_ABSENT_WEIGHT * eyes.strength * sideW * oct * oct
+  }
+  const sep = angularSeparation(place, eyes)
+  const angW = clamp((80 - sep) / 25, 0, 1)
+  if (angW <= 0) return 0
+  const oct = Math.log2(Math.max(place.size, 1) / Math.max(eyes.sizeDeg, 1))
+  return EYE_SIZE_WEIGHT * eyes.strength * angW * sideW * oct * oct
+}
+
+/**
+ * Matches bare-skin brightness falls (`Falls`) against the precomputed head-lighting table (`HeadLight`),
+ * optionally incorporating corneal catchlight evidence (`eyes`) when selecting modifier softness.
  * Returns `null` when there are too few usable spots, the light is flat/even, or only backlight reaches the head.
  */
-export function match(falls: Falls, light: HeadLight): Match | null {
+export function match(falls: Falls, light: HeadLight, eyes?: EyeCatchlight | null): Match | null {
   const nPlaces = light.places.length
   if (nPlaces === 0) return null
   const cache = getCache(light)
@@ -643,18 +643,28 @@ export function match(falls: Falls, light: HeadLight): Match | null {
   if (nSpots === 0 || falls.stops.length !== nSpots || falls.use.length !== nSpots) return null
 
   // Collect usable spots (`use === 1` measured, `use === 2` black)
+  let rawUsable = 0
+  let rawMeas = 0
+  const filterNostrils = nSpots === NOSTRIL_MASK.length
   const measList: number[] = []
   const blackList: number[] = []
   for (let i = 0; i < nSpots; i++) {
     const u = falls.use[i]
     const s = falls.stops[i]
     if (!Number.isFinite(s)) continue
-    if (u === 1) measList.push(i)
-    else if (u === 2) blackList.push(i)
+    if (u === 1) {
+      rawUsable++
+      rawMeas++
+      if (!filterNostrils || !NOSTRIL_MASK[i]) measList.push(i)
+    } else if (u === 2) {
+      rawUsable++
+      if (!filterNostrils || !NOSTRIL_MASK[i]) blackList.push(i)
+    }
   }
+  if (rawUsable < MIN_USABLE_SPOTS || rawMeas < MIN_MEASURED_SPOTS) return null
   const n1 = measList.length
   const n2 = blackList.length
-  if (n1 + n2 < MIN_USABLE_SPOTS || n1 < MIN_MEASURED_SPOTS) return null
+  if (n1 < MIN_MEASURED_SPOTS) return null
 
   const measIdx = Int32Array.from(measList)
   const blackIdx = Int32Array.from(blackList)
@@ -681,7 +691,7 @@ export function match(falls: Falls, light: HeadLight): Match | null {
   const evenOnlyLoss = scoreEvenOnly(obs)
   if (Math.sqrt(evenOnlyLoss) < 0.05) return null
 
-  // Stage 1: Exact stops-space screening across all places × 7 even levels using Uint8 log2 LUTs
+  // Stage 1: Exact stops-space screening across all places × 9 even levels using Uint8 log2 LUTs
   const placeLoss = new Float32Array(nPlaces)
   const placeEven = new Float32Array(nPlaces)
   const share = light.share
@@ -742,6 +752,16 @@ export function match(falls: Falls, light: HeadLight): Match | null {
     ),
   )
   refined.sort((a, b) => a.score.loss - b.score.loss)
+
+  // Also test all 4 modifier sizes right at the top refined direction so a coarse grid mismatch never biases softness
+  const topDir = refined[0]
+  for (const sz of cache.sizes) {
+    if (sz === topDir.size) continue
+    refined.push(
+      refineSingle(cache, light, obs, { side: topDir.side, rise: topDir.rise, size: sz, even: topDir.even }, scratch),
+    )
+  }
+  refined.sort((a, b) => a.score.loss + eyeSizePenalty(a, eyes) - (b.score.loss + eyeSizePenalty(b, eyes)))
   const best1 = refined[0]
 
   // Stage 3: Greedy forward multi-light fit (up to 3 lights total) only when it substantially lowers stops error
@@ -898,7 +918,7 @@ export function match(falls: Falls, light: HeadLight): Match | null {
     const accepted =
       relShare >= 0.12 &&
       addScore.loss < activeScore.loss * 0.65 &&
-      rmseOld - rmseNew >= 0.04 &&
+      rmseOld - rmseNew >= 0.025 &&
       activeLights.every((cur) => angularSeparation({ side: addSide, rise: addRise }, cur) >= MIN_SEPARATION_DEG)
 
     if (!accepted) break
@@ -1017,13 +1037,16 @@ export function match(falls: Falls, light: HeadLight): Match | null {
 
   // Size confidence: best rival in a different softness class (hard / medium / soft)
   const mainBand = sizeBand(main.size)
+  const mainEyePen = eyeSizePenalty(main, eyes)
   let sizeAltLoss = Infinity
   for (const fit of refined) {
     if (sizeBand(fit.size) !== mainBand) {
+      const pen = eyeSizePenalty(fit, eyes)
       if (lights.length === 1) {
-        if (fit.score.loss < sizeAltLoss) sizeAltLoss = fit.score.loss
+        const tot = fit.score.loss + pen
+        if (tot < sizeAltLoss) sizeAltLoss = tot
       } else {
-        const loss = evalRivalMain(fit)
+        const loss = evalRivalMain(fit) + pen
         if (loss < sizeAltLoss) sizeAltLoss = loss
       }
     }
@@ -1032,7 +1055,7 @@ export function match(falls: Falls, light: HeadLight): Match | null {
     for (const idx of order) {
       const pl = light.places[idx]
       if (sizeBand(pl.size) !== mainBand) {
-        sizeAltLoss = evalRivalMain(pl)
+        sizeAltLoss = evalRivalMain(pl) + eyeSizePenalty(pl, eyes)
         break
       }
     }
@@ -1075,9 +1098,9 @@ export function match(falls: Falls, light: HeadLight): Match | null {
 
   const baseLoss = activeScore.loss
   const noise = Math.max(Math.sqrt(baseLoss), 0.035)
-  const grade = (altLoss: number): Sure => {
+  const grade = (altLoss: number, refLoss = baseLoss): Sure => {
     if (!Number.isFinite(altLoss)) return 'can’t tell'
-    const excess = Math.sqrt(Math.max(0, altLoss - baseLoss))
+    const excess = Math.sqrt(Math.max(0, altLoss - refLoss))
     const snr = excess / noise
     if (excess >= 0.09 && snr >= 1.1) return 'sure'
     if (excess >= 0.04 && snr >= 0.45) return 'fairly sure'
@@ -1092,7 +1115,7 @@ export function match(falls: Falls, light: HeadLight): Match | null {
     sure: {
       side: grade(sideAltLoss),
       rise: grade(riseAltLoss),
-      size: grade(sizeAltLoss),
+      size: grade(sizeAltLoss, baseLoss + mainEyePen),
       depth: grade(depthAltLoss),
     },
   }

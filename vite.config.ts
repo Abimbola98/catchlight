@@ -21,7 +21,7 @@ export default defineConfig({
   // would fail them there, and a failed test keeps a merge off the live site.
   test: {
     // The checking tools' pure sums run everywhere. Their `*.mac.ts` tests need this Mac, so they are asked for by name.
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/check/sums/*.test.ts', 'scripts/stand-in-city.test.ts', ...(process.env.CHECK_MAC ? ['scripts/check/*.mac.ts'] : [])],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/check/sums/*.test.ts', 'scripts/match/*.test.ts', 'scripts/stand-in-city.test.ts', ...(process.env.CHECK_MAC ? ['scripts/check/*.mac.ts'] : [])],
     testTimeout: 30_000,
   },
 })

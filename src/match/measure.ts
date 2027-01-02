@@ -57,13 +57,18 @@ export function measure(pixels: ImageData, face: Found): Falls {
   const bufR = new Float32Array(patchCount)
   const bufG = new Float32Array(patchCount)
   const bufB = new Float32Array(patchCount)
-  const bufMax = new Float32Array(patchCount)
+  const bufR8 = new Float32Array(patchCount)
+  const bufGB8 = new Float32Array(patchCount)
 
   const lum = new Float32Array(n)
+  const medR = new Float32Array(n)
+  const medG = new Float32Array(n)
+  const medB = new Float32Array(n)
   const cr = new Float32Array(n)
   const cg = new Float32Array(n)
   const cb = new Float32Array(n)
   const sat = new Float32Array(n)
+  const redOnlyClip = new Uint8Array(n)
 
   let validCount = 0
 
@@ -94,17 +99,31 @@ export function measure(pixels: ImageData, face: Found): Falls {
         bufR[k] = SRGB[r8]
         bufG[k] = SRGB[g8]
         bufB[k] = SRGB[b8]
-        bufMax[k] = r8 >= g8 ? (r8 >= b8 ? r8 : b8) : g8 >= b8 ? g8 : b8
+        bufR8[k] = r8
+        bufGB8[k] = g8 >= b8 ? g8 : b8
         k++
         row += 4
       }
     }
 
-    if (median(bufMax, patchCount) >= CLIP_BYTE) continue
+    const gbMax = median(bufGB8, patchCount)
+    if (gbMax >= CLIP_BYTE) continue
+    const rMax = median(bufR8, patchCount)
 
     const rM = median(bufR, patchCount)
     const gM = median(bufG, patchCount)
     const bM = median(bufB, patchCount)
+    if (rMax >= CLIP_BYTE) {
+      // Fair skin under strong contrast can clip R while G and B stay cleanly unclipped;
+      // defer reconstruction until we know the face's diffuse skin chromaticity.
+      if (gbMax < 245 && gM > bM) {
+        redOnlyClip[i] = 1
+        medG[i] = gM
+        medB[i] = bM
+      }
+      continue
+    }
+
     const y = 0.2126 * rM + 0.7152 * gM + 0.0722 * bM
     if (y <= BLACK_FLOOR) {
       use[i] = 2
@@ -117,6 +136,9 @@ export function measure(pixels: ImageData, face: Found): Falls {
     const bC = bM / sum
     use[i] = 1
     lum[i] = y
+    medR[i] = rM
+    medG[i] = gM
+    medB[i] = bM
     cr[i] = rC
     cg[i] = gC
     cb[i] = bC
@@ -126,8 +148,8 @@ export function measure(pixels: ImageData, face: Found): Falls {
 
   if (validCount === 0) return { stops, use }
 
-  // Robust face skin chromaticity & luminance reference to reject specular shine / white patches
-  // (especially unclipped dielectric glare on dark skin) without affecting greyscale photos.
+  // Robust face skin chromaticity & luminance reference to reject and subtract dielectric specular shine
+  // (especially unclipped white glare on dark skin) without affecting greyscale photos.
   const lumScratch = new Float32Array(validCount)
   let li = 0
   for (let i = 0; i < n; i++) if (use[i] === 1) lumScratch[li++] = lum[i]
@@ -161,14 +183,48 @@ export function measure(pixels: ImageData, face: Found): Falls {
   const cMedG = median(cgScratch, ci)
   const cMedB = median(cbScratch, ci)
   const cMedSum = cMedR + cMedG + cMedB || 1
-  const satMed = Math.hypot(cMedR / cMedSum - NEUTRAL, cMedG / cMedSum - NEUTRAL, cMedB / cMedSum - NEUTRAL)
+  const rRef = cMedR / cMedSum
+  const gRef = cMedG / cMedSum
+  const bRef = cMedB / cMedSum
+  const satMed = Math.hypot(rRef - NEUTRAL, gRef - NEUTRAL, bRef - NEUTRAL)
 
   if (satMed >= 0.03) {
+    // Reconstruct red-only clipped fair-skin highlights from unclipped green & blue channels
+    if (rRef > gRef && gRef > bRef + 0.01) {
+      const rPerG = rRef / gRef
+      const bPerG = bRef / gRef
+      for (let i = 0; i < n; i++) {
+        if (!redOnlyClip[i]) continue
+        // Guard against bright neutral glare masquerading as red-only clip
+        if (medB[i] / medG[i] > Math.min(0.95, bPerG * 1.35)) continue
+        const rEst = medG[i] * rPerG
+        lum[i] = 0.2126 * rEst + 0.7152 * medG[i] + 0.0722 * medB[i]
+        use[i] = 1
+      }
+    }
+
+    // Shafer dichromatic reflection model applied only to bright desaturated specular highlights
+    // below the highlight shoulder (`medR <= 0.45`), leaving normal diffuse skin and shadows untouched.
+    const canSeparate = rRef > bRef + 0.05
+    const kBR = canSeparate ? bRef / rRef : 1
     for (let i = 0; i < n; i++) {
-      if (use[i] !== 1) continue
+      if (use[i] !== 1 || redOnlyClip[i]) continue
       const desaturatedShine = sat[i] < satMed * 0.55 && lum[i] > lumMed * 1.05
       const neutralPatch = sat[i] < satMed * 0.35 && lum[i] > lumMed * 0.5
-      if (desaturatedShine || neutralPatch) use[i] = 0
+      if (desaturatedShine || neutralPatch) {
+        use[i] = 0
+        continue
+      }
+      if (canSeparate && medR[i] <= 0.45 && sat[i] < satMed * 0.88 && lum[i] > lumMed * 0.6) {
+        const spec = Math.max(0, (medB[i] - kBR * medR[i]) / (1 - kBR))
+        if (spec > lum[i] * 0.65) {
+          use[i] = 0
+        } else if (spec > 0) {
+          const diff = lum[i] - spec
+          if (diff <= BLACK_FLOOR) use[i] = 0
+          else lum[i] = diff
+        }
+      }
     }
   }
 

@@ -371,6 +371,30 @@ describe('match', () => {
     expect(['sure', 'fairly sure', 'can’t tell']).toContain(m.sure.size)
     expect(['fairly sure', 'can’t tell']).toContain(m.sure.depth)
   })
+
+  it('uses corneal catchlight size evidence to disambiguate noisy frontal softness while ignoring >75° side lights', () => {
+    // Noisy frontal portrait where bare skin alone is close between medium (20°) and soft (45°)
+    const { falls } = makeFalls(table, {
+      lights: [{ side: 20, rise: 20, size: 20 }],
+      even: 0.25,
+      noiseStops: 0.2,
+      seed: 17,
+    })
+    const medEyes = { sizeDeg: 20, side: 20, rise: 20, strength: 0.8, eyesUsed: 2 as const, peakOverSclera: 1.5, diameterRatio: 0.12 }
+    const gotMed = match(falls, table, medEyes)
+    expect(gotMed).not.toBeNull()
+    expect(sizeClass(gotMed!.lights[0].size)).toBe('medium')
+
+    // On a 90° hard split light, an unrelated frontal catchlight hint (>75° away) must not override bare skin
+    const split = makeFalls(table, {
+      lights: [{ side: -90, rise: 10, size: 5 }],
+      even: 0.08,
+    })
+    const unrelatedSoftEyes = { sizeDeg: 70, side: 10, rise: 10, strength: 0.9, eyesUsed: 2 as const, peakOverSclera: 0.3, diameterRatio: 0.4 }
+    const gotSplit = match(split.falls, table, unrelatedSoftEyes)
+    expect(gotSplit).not.toBeNull()
+    expect(sizeClass(gotSplit!.lights[0].size)).toBe('hard')
+  })
 })
 
 describe('readPhoto', () => {
