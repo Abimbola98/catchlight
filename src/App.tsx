@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { ShotCard } from './card/ShotCard.tsx'
 import { DaylightCaption, LocationPanel, LocationStage, LocationStrip, useNatural, useSurvey } from './location/Location.tsx'
+import { useReference } from './match/reference.ts'
 import { useApp } from './state.ts'
 import { Caption, Exposure } from './studio/Camera.tsx'
 import { GearList } from './studio/Gear.tsx'
@@ -10,8 +11,11 @@ import { PlanView } from './studio/PlanView.tsx'
 import { useNow, workOut } from './studio/reading.ts'
 import { SetView } from './studio/SetView.tsx'
 import { SideView } from './studio/SideView.tsx'
+import { Boundary } from './ui/Boundary.tsx'
 import { Segmented } from './ui/bits.tsx'
 import { TopBar } from './ui/TopBar.tsx'
+
+const ReadingNotes = lazy(() => import('./studio/FromPhoto.tsx').then((m) => ({ default: m.ReadingNotes })))
 
 const HINTS = {
   plan: 'Drag to move. Shift keeps the distance.',
@@ -38,13 +42,25 @@ function SetStage() {
 function Workspace({ card, onCard }: { card: boolean; onCard: (open: boolean) => void }) {
   const onSet = useApp((s) => s.mode === 'studio')
   const upright = useApp((s) => s.scene.camera.portrait)
+  const refActive = useReference((s) => s.active)
+  const comparing = onSet && refActive
   const set = useNow()
   const natural = useNatural(!onSet)
   useSurvey(!onSet || set.scene.where === 'outdoor')
   return (
-    <main className={`studio ${upright ? 'upright' : 'wide'}`}>
+    <main className={`studio ${upright ? 'upright' : 'wide'}${comparing ? ' comparing' : ''}`}>
       {onSet ? <SetStage /> : <LocationStage />}
-      <div className="col-photo"><PhotoView now={natural ?? set} />{natural ? <DaylightCaption now={natural} /> : <Caption />}</div>
+      <div className="col-photo">
+        <PhotoView now={natural ?? set} />
+        {natural ? <DaylightCaption now={natural} /> : <Caption />}
+        {comparing && (
+          <Boundary title="The photo notes did not load." advice="Reload the page or pick the photo again.">
+            <Suspense fallback={null}>
+              <ReadingNotes />
+            </Suspense>
+          </Boundary>
+        )}
+      </div>
       {onSet ? <Exposure /> : <LocationStrip />}
       <div className="col-gear">{onSet ? <><GearList /><Inspector /></> : <LocationPanel />}</div>
       {card && <ShotCard now={natural ?? set} onClose={() => onCard(false)} />}

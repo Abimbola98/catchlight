@@ -1,14 +1,18 @@
-import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { luminance } from '../engine/color.ts'
 import { depthOfField, focusDistanceOf, minFocus } from '../engine/optics.ts'
 import { formatAperture, formatIso, formatShutter, formatStops } from '../engine/photometry.ts'
+import { useReference } from '../match/reference.ts'
 import type { Look } from '../render/pathtracer.ts'
 import { photoView } from '../render/assemble.ts'
 import { useApp } from '../state.ts'
+import { Boundary } from '../ui/Boundary.tsx'
 import { Segmented } from '../ui/bits.tsx'
 import { formatLength } from '../ui/format.ts'
 import type { Now } from './reading.ts'
 import { useTracer } from './tracer.ts'
+
+const ReferencePane = lazy(() => import('./FromPhoto.tsx').then((m) => ({ default: m.ReferencePane })))
 
 /** The picture on screen, for the shot card. */
 export const photo: { take: ((look?: Look) => Promise<Blob | null>) | null; look: Look; settled: () => boolean } = { take: null, look: 'photo', settled: () => false }
@@ -19,10 +23,18 @@ const LOOKS: { id: Look; name: string; title: string }[] = [
   { id: 'stops', name: 'Stops', title: 'Exposure of every part of the picture, against middle grey' },
 ]
 
-type Tool = 'meter' | 'focus'
+type Tool = 'compare' | 'meter' | 'focus'
 const TOOLS: { id: Tool; name: string; title: string }[] = [
   { id: 'meter', name: 'Meter', title: 'Tap the photo to spot-meter it (Alt-click to focus)' },
   { id: 'focus', name: 'Focus', title: 'Tap anywhere in the photo to focus there' },
+]
+const TOOLS_PHONE: { id: Tool; name: string; title: string }[] = [
+  { id: 'compare', name: 'Swap', title: 'Tap the photo to swap between Catchlight and your photo' },
+  ...TOOLS,
+]
+const SHOWING: { id: 'app' | 'photo'; name: string; title: string }[] = [
+  { id: 'app', name: 'Catchlight', title: 'Show Catchlight’s photo' },
+  { id: 'photo', name: 'Your photo', title: 'Show your reference photo' },
 ]
 
 /** Colours of the exposure view; the same steps as in the shader. */
@@ -30,10 +42,34 @@ const ZONES: [name: string, color: string][] = [
   ['−5', '#33205e'], ['−3', '#214db0'], ['−2', '#1f80a0'], ['−1', '#388f66'], ['0', '#858585'], ['+1', '#db9e99'], ['+1½', '#e6cc52'], ['+2', '#ed8529'], ['clip', '#e02924'],
 ]
 
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 680px)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(max-width: 680px)')
+    const onChange = () => setNarrow(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
 export function PhotoView({ now }: { now: Now }) {
   const { camera, subject, second } = now.scene
+  const onSet = useApp((s) => s.mode === 'studio')
   const edit = useApp((s) => s.edit)
   const units = useApp((s) => s.units)
+  const refActive = useReference((s) => s.active)
+  const refShowing = useReference((s) => s.showing)
+  const setShowing = useReference((s) => s.setShowing)
+  const swapShowing = useReference((s) => s.swapShowing)
+  const comparing = onSet && refActive
+  const narrow = useNarrow()
   const canvas = useRef<HTMLCanvasElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLElement>(null)
@@ -47,6 +83,13 @@ export function PhotoView({ now }: { now: Now }) {
   const seen = useRef(0)
   const spotNow = useRef(spot)
   spotNow.current = spot
+
+  const phoneCompare = comparing && narrow
+  useEffect(() => {
+    if (phoneCompare) setTool('compare')
+    else setTool((t) => (t === 'compare' ? 'meter' : t))
+  }, [phoneCompare])
+  const activeTool: Tool = phoneCompare ? tool : tool === 'compare' ? 'meter' : tool
 
   const measure = useCallback(() => {
     const p = spotNow.current
@@ -83,7 +126,11 @@ export function PhotoView({ now }: { now: Now }) {
     const u = (e.clientX - r.left) / r.width
     const v = (e.clientY - r.top) / r.height
     if (u < 0 || v < 0 || u > 1 || v > 1) return
-    if (tool === 'focus' || (e.type === 'pointerdown' && e.altKey)) {
+    if (phoneCompare && activeTool === 'compare' && !e.altKey) {
+      if (e.type === 'pointerdown') swapShowing()
+      return
+    }
+    if (activeTool === 'focus' || (e.type === 'pointerdown' && e.altKey)) {
       if (e.type !== 'pointerdown') return
       const hit = api.current?.tracer.current?.pick(u, v) ?? null
       const dof = depthOfField(camera, focusDistanceOf(now.scene))
@@ -119,13 +166,29 @@ export function PhotoView({ now }: { now: Now }) {
   }
 
   const { state } = got
+  const frameClass = `photo-frame ${camera.portrait ? 'portrait' : 'landscape'}${comparing ? ` comparing show-${refShowing}` : ''}`
+  const paperClass = phoneCompare && activeTool === 'compare' ? 'photo-paper swappable' : 'photo-paper'
   return (
     <section className="photo" aria-label="Photo preview">
-      <div className={`photo-frame ${camera.portrait ? 'portrait' : 'landscape'}`}>
-        <div className="photo-paper" ref={frame} onPointerDown={point} onPointerMove={point}>
+      <div className={frameClass}>
+        {comparing && (
+          <div className="ref-slot">
+            <Boundary title="Your photo could not be shown." advice="Reload the page or pick the photo again.">
+              <Suspense fallback={<div className="ref-pane"><p className="photo-wait">Opening your photo…</p></div>}>
+                <ReferencePane onSwap={narrow ? swapShowing : undefined} phoneSwapHint={narrow} />
+              </Suspense>
+            </Boundary>
+          </div>
+        )}
+        <div key="photo-paper" className={paperClass} ref={frame} onPointerDown={point} onPointerMove={point}>
           <canvas ref={canvas} aria-label="Picture of the subject under this lighting" />
           {state.phase === 'starting' && <p className="photo-wait">Developing the first picture…</p>}
           {state.phase === 'failed' && <p className="photo-wait"><strong>No picture preview.</strong> {state.message}</p>}
+          {comparing && (
+            <span className="photo-tag">
+              {phoneCompare && activeTool === 'compare' ? 'Catchlight · tap to swap' : 'Catchlight'}
+            </span>
+          )}
           {spot && state.phase === 'ready' && (
             <div className="spot" style={{ left: `${spot.u * 100}%`, top: `${spot.v * 100}%` }}>
               <i />
@@ -147,8 +210,9 @@ export function PhotoView({ now }: { now: Now }) {
         </div>
       )}
       <div className="photo-bar">
+        {phoneCompare && <Segmented label="Which photo is shown" value={refShowing} options={SHOWING} onChange={setShowing} />}
         <Segmented label="Look" value={look} options={LOOKS} onChange={setLook} />
-        <Segmented label="Tap photo to" value={tool} options={TOOLS} onChange={setTool} />
+        <Segmented label="Tap photo to" value={activeTool} options={phoneCompare ? TOOLS_PHONE : TOOLS} onChange={setTool} />
         <span className="photo-data">{formatAperture(camera.aperture)}, {formatShutter(camera.shutter)}, ISO {formatIso(camera.iso)}</span>
         {camera.focus === 'manual' && <button type="button" className="btn small" title="Return focus to the face" onClick={resetFocus}>Follow face</button>}
         {spot && <button type="button" className="btn small" onClick={() => setSpot(null)}>Clear spot</button>}

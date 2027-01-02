@@ -10,8 +10,9 @@ export function offline(): Plugin {
     name: 'offline',
     apply: 'build',
     writeBundle({ dir = 'dist' }, bundle) {
-      // Google's city needs a connection whatever is kept, and no browser that runs this asks for .woff
-      const files = Object.keys(bundle).filter((f) => f.startsWith('assets/') && !/\/(google|draco)|\.woff$/.test(f)).map((f) => `/${f}`).sort()
+      // Google's city needs a connection whatever is kept, no browser that runs this asks for .woff,
+      // and the on-device photo reader's model/table assets load only when "From a photo" is used
+      const files = Object.keys(bundle).filter((f) => f.startsWith('assets/') && !/\/(google|draco|vision_wasm|headLight)|\.(woff|wasm|task)$/.test(f)).map((f) => `/${f}`).sort()
       // A new name for every version, so that each is kept whole and the last one is cleared away
       const name = createHash('sha256').update(readFileSync(join(dir, 'index.html'))).update(files.join()).digest('hex').slice(0, 12)
       const code = readFileSync(new URL('../src/offline/sw.js', import.meta.url), 'utf8')

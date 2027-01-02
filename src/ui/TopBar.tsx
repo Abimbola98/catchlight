@@ -1,6 +1,7 @@
-import { type ChangeEvent, useRef, useState } from 'react'
+import { type ChangeEvent, useEffect, useRef, useState } from 'react'
 import { type CustomLight, customSpec, lightSpec } from '../engine/gear.ts'
 import { MY_LIGHT, RECIPES, buildRecipe } from '../engine/presets.ts'
+import { registerPhotoPicker, useReference } from '../match/reference.ts'
 import { isScene, useApp } from '../state.ts'
 import { useSync } from '../sync/client.ts'
 import { PLACE } from '../sync/place.ts'
@@ -42,7 +43,7 @@ export function Sharing() {
   )
 }
 
-function Setups({ close }: { close: () => void }) {
+function Setups({ close, onPhoto }: { close: () => void; onPhoto: () => void }) {
   const { scene, saved, load, save, forget, kit, custom, addCustom } = useApp()
   const [name, setName] = useState(RECIPES.some((r) => r.name === scene.name) ? '' : scene.name)
   const [note, setNote] = useState('')
@@ -68,6 +69,7 @@ function Setups({ close }: { close: () => void }) {
       for (const c of Array.isArray(j.custom) ? j.custom : []) {
         if (typeof c.id === 'string' && typeof c.name === 'string' && c.power > 0 && lightSpec(c.id).id !== c.id && customSpec(c)) addCustom(c)
       }
+      useReference.getState().clear()
       load(j.scene)
       close()
     } catch {
@@ -77,7 +79,15 @@ function Setups({ close }: { close: () => void }) {
 
   return (
     <div className="setups">
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { save(name.trim()); setNote('Saved.') } }}>
+      <form onSubmit={(e) => {
+        e.preventDefault()
+        if (name.trim()) {
+          save(name.trim())
+          const savedEntry = useApp.getState().saved[0]
+          if (savedEntry) useReference.getState().rememberForSaved(savedEntry.id)
+          setNote('Saved.')
+        }
+      }}>
         <label htmlFor="setup-name">Save what is on set</label>
         <div className="row"><input id="setup-name" value={name} maxLength={60} placeholder="Name this set-up" autoComplete="off" onChange={(e) => { setName(e.target.value); setNote('') }} /><button className="btn" type="submit" disabled={!name.trim()}>Save</button></div>
         {note && <p className="hint" role="status">{note}</p>}
@@ -89,18 +99,31 @@ function Setups({ close }: { close: () => void }) {
           <ul>
             {saved.map((s) => (
               <li key={s.id}>
-                <button type="button" className="setup" onClick={() => { load(s.scene); close() }}><span>{s.name}</span><small>{new Date(s.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, {s.scene.lights.length} light{s.scene.lights.length === 1 ? '' : 's'}</small></button>
-                <button type="button" className="icon" title={`Delete ${s.name}`} aria-label={`Delete ${s.name}`} onClick={() => forget(s.id)}>×</button>
+                <button type="button" className="setup" onClick={() => { load(s.scene); useReference.getState().openSaved(s.id); close() }}><span>{s.name}</span><small>{new Date(s.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, {s.scene.lights.length} light{s.scene.lights.length === 1 ? '' : 's'}</small></button>
+                <button type="button" className="icon" title={`Delete ${s.name}`} aria-label={`Delete ${s.name}`} onClick={() => { forget(s.id); useReference.getState().forgetSaved(s.id) }}>×</button>
               </li>
             ))}
           </ul>
         </>
       )}
+      <div className="setups-photo">
+        <button type="button" className="setup-photo" onClick={() => { onPhoto(); close() }}>
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="15" height="12" rx="2" />
+            <circle cx="10" cy="10.5" r="3" />
+            <path d="M7 4.5l1.1-1.7h3.8L13 4.5" />
+          </svg>
+          <span>
+            <strong>From a photo</strong>
+            <small>Match the light in a portrait — stays on this device</small>
+          </span>
+        </button>
+      </div>
       <h4>Start from</h4>
       <ul>
         {RECIPES.map((r) => (
           <li key={r.id}>
-            <button type="button" className="setup" onClick={() => { load(buildRecipe(r.id)); close() }}>
+            <button type="button" className="setup" onClick={() => { useReference.getState().clear(); load(buildRecipe(r.id)); close() }}>
               <span>{r.name}</span><small>{r.note}{r.heads > mine ? ` Needs ${r.heads} heads.` : ''}</small>
             </button>
           </li>
@@ -117,6 +140,20 @@ function Setups({ close }: { close: () => void }) {
 
 export function TopBar({ onCard }: { onCard: () => void }) {
   const { mode, setMode, scene, units, setUnits, undo, redo, past, future } = useApp()
+  const photoInput = useRef<HTMLInputElement>(null)
+  const openPhoto = () => photoInput.current?.click()
+
+  useEffect(() => {
+    registerPhotoPicker(openPhoto)
+    return () => registerPhotoPicker(null)
+  }, [])
+
+  const pickPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (f) void useReference.getState().openFile(f)
+  }
+
   return (
     <header className="top">
       <h1>
@@ -128,7 +165,8 @@ export function TopBar({ onCard }: { onCard: () => void }) {
         Catchlight{APART && <> <span className="top-mark">{APART.mark}</span></>}
       </h1>
       <Segmented label="Where you are planning" value={mode} options={[{ id: 'studio', name: 'Set' }, { id: 'location', name: 'Location' }]} onChange={setMode} />
-      <Popover label={<><span className="setup-name">{scene.name || 'Untitled'}</span><i className="caret" /></>} title="Set-ups" className="btn setups-btn">{(close) => <Setups close={close} />}</Popover>
+      <Popover label={<><span className="setup-name">{scene.name || 'Untitled'}</span><i className="caret" /></>} title="Set-ups" className="btn setups-btn">{(close) => <Setups close={close} onPhoto={openPhoto} />}</Popover>
+      <input ref={photoInput} type="file" accept="image/*" hidden onChange={pickPhoto} />
       <div className="top-end">
         <button type="button" className="icon" title="Undo" aria-label="Undo" disabled={!past.length} onClick={undo}><svg viewBox="0 0 20 20" width="18" height="18"><path d="M7 4L3 8l4 4M3.5 8H12a4.5 4.5 0 010 9H8" /></svg></button>
         <button type="button" className="icon" title="Redo" aria-label="Redo" disabled={!future.length} onClick={redo}><svg viewBox="0 0 20 20" width="18" height="18"><path d="M13 4l4 4-4 4M16.5 8H8a4.5 4.5 0 000 9h4" /></svg></button>
