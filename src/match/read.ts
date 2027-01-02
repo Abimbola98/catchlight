@@ -5,6 +5,7 @@
  */
 
 import { DEG, RAD, clamp } from '../engine/vec.ts'
+import { readEyes } from './eyes.ts'
 import { type Found, findFaces } from './face.ts'
 import { type Match, match } from './fit.ts'
 import { loadHeadLight } from './headLight.ts'
@@ -73,6 +74,12 @@ export async function readPhoto(picture: ImageBitmap): Promise<{ face: Found; ma
 
   const pixels = pixelsOf(picture)
   const [falls, light] = [measure(pixels, face), await loadHeadLight()]
-  const fitted = match(falls, light)
-  return { face, match: fitted ? unpitch(fitted, face.pitch) : null }
+  const skinFit = match(falls, light)
+  if (!skinFit) return { face, match: null }
+
+  // Inspect corneal catchlights guided by the head-space main light direction and re-score softness
+  const main = skinFit.lights[0]
+  const eyes = readEyes(pixels, face, { side: main.side, rise: main.rise })
+  const fitted = eyes ? (match(falls, light, eyes) ?? skinFit) : skinFit
+  return { face, match: unpitch(fitted, face.pitch) }
 }

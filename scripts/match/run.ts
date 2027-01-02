@@ -10,9 +10,9 @@
  */
 
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, extname, join, parse, relative, resolve } from 'node:path'
 import { powerFor } from '../../src/engine/meter.ts'
 import { MY_LIGHT, lightAround } from '../../src/engine/presets.ts'
 import { type SetScene, headPoint } from '../../src/engine/scene.ts'
@@ -21,6 +21,7 @@ import type { Match } from '../../src/match/fit.ts'
 import { SKIN } from '../../src/render/assemble.ts'
 import { missing } from '../check/browsers.ts'
 import { type Sheet, read as readPng, sideBySide } from '../check/pictures.ts'
+import { ROOT } from '../check/versions.ts'
 import { availableEngines, buildHarness, runVisits } from './browser.ts'
 import { type KnownCase, knownSets } from './known.ts'
 import { type RowCheck, type ScoreSummary, type Truth, checkRow, score, sizeBand, sizeLabel } from './score.ts'
@@ -33,9 +34,13 @@ const DEFAULT_BATCH = 40
 const DEFAULT_SEED = 1
 const DEFAULT_OUT = join(homedir(), 'Library/Caches/catchlight-match')
 const RENDER_SUBCHUNK = 8
+const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif'])
 
 interface CliArgs {
+  mode: 'known' | 'photos'
   known: number
+  photos: string
+  kit: Record<string, number>
   seed: number
   passes: number
   batch: number
@@ -64,6 +69,21 @@ interface CaseEval {
   falls?: { stops: number[]; use: number[] } | null
 }
 
+interface PhotoEval {
+  failed: string
+  ms: number
+  origW: number
+  origH: number
+  face: { yaw: number; pitch: number; box: [number, number, number, number] } | null
+  match: Match | null
+  pattern: string | null
+  ratio: number | null
+  lights: number
+  panels: number
+  leftPng: string
+  rightPng: string
+}
+
 interface RowResult {
   index: number
   tone: number
@@ -86,6 +106,18 @@ interface RowResult {
   check: RowCheck
 }
 
+function parseKit(raw: string | undefined): Record<string, number> {
+  if (!raw) return { [MY_LIGHT]: 2 }
+  const out: Record<string, number> = {}
+  for (const part of raw.split(',')) {
+    const [id, countRaw] = part.trim().split(':')
+    if (!id) continue
+    const count = countRaw === undefined ? 1 : Number(countRaw)
+    if (Number.isInteger(count) && count > 0) out[id.trim()] = count
+  }
+  return out
+}
+
 function parseArgs(argv: string[]): CliArgs {
   const get = (flag: string): string | undefined => {
     const idx = argv.indexOf(flag)
@@ -93,12 +125,34 @@ function parseArgs(argv: string[]): CliArgs {
   }
 
   const knownRaw = get('--known')
-  const known = knownRaw ? Number(knownRaw) : NaN
-  if (!Number.isInteger(known) || known <= 0) {
+  const photosRaw = get('--photos')
+  const hasKnown = knownRaw !== undefined
+  const hasPhotos = photosRaw !== undefined
+
+  if (hasKnown === hasPhotos) {
     console.error(
-      'Usage: npm run match -- --known <N> [--seed <S>] [--passes <P>] [--batch <B>] [--width <W>] [--height <H>] [--out <dir>] [--no-cache] [--no-pictures]',
+      'Usage:\n' +
+        '  npm run match -- --known <N> [--seed <S>] [--passes <P>] [--batch <B>] [--width <W>] [--height <H>] [--out <dir>] [--no-cache] [--no-pictures]\n' +
+        '  npm run match -- --photos <folder> [--kit <spec:n,...>] [--passes <P>] [--out <dir>]',
     )
     process.exit(1)
+  }
+
+  const known = hasKnown ? Number(knownRaw) : 0
+  if (hasKnown && (!Number.isInteger(known) || known <= 0)) {
+    throw new Error('--known must be a positive integer')
+  }
+
+  let photos = ''
+  if (hasPhotos) {
+    photos = resolve(photosRaw!)
+    if (!existsSync(photos) || !statSync(photos).isDirectory()) {
+      throw new Error(`Photo folder not found: ${photos}`)
+    }
+    const rel = relative(resolve(ROOT), photos)
+    if (!rel.startsWith('..') && rel !== '..') {
+      throw new Error('The --photos folder must be outside the Catchlight project so real photos never enter the repository.')
+    }
   }
 
   const seed = Number(get('--seed') ?? DEFAULT_SEED)
@@ -107,13 +161,14 @@ function parseArgs(argv: string[]): CliArgs {
   const width = Number(get('--width') ?? DEFAULT_W)
   const height = Number(get('--height') ?? DEFAULT_H)
   const out = get('--out') ?? DEFAULT_OUT
+  const kit = parseKit(get('--kit'))
   const noCache = argv.includes('--no-cache')
   const noPictures = argv.includes('--no-pictures')
 
   if (!Number.isFinite(seed) || !Number.isInteger(passes) || passes < 1 || !Number.isInteger(batch) || batch < 1) {
     throw new Error('Invalid numeric flag for --seed, --passes, or --batch')
   }
-  return { known, seed, passes, batch, width, height, out, noCache, noPictures }
+  return { mode: hasPhotos ? 'photos' : 'known', known, photos, kit, seed, passes, batch, width, height, out, noCache, noPictures }
 }
 
 /** Deterministic content hash for caching a raw pre-contrast PathTracer render outside the repo. */
@@ -187,6 +242,7 @@ import { readSet } from '@app/engine/meter.ts'
 import { people, type SetScene } from '@app/engine/scene.ts'
 import { measure } from '@app/match/measure.ts'
 import { readPhoto } from '@app/match/read.ts'
+import { setFrom } from '@app/match/set.ts'
 import { assemble, buildProps, photoScale, photoView } from '@app/render/assemble.ts'
 import { type FigureData, type Hair, type PosedFigure, loadFigure, poseFigure } from '@app/render/figure.ts'
 import { PathTracer } from '@app/render/pathtracer.ts'
@@ -427,7 +483,76 @@ async function renderPng(
   return { failed: '', png }
 }
 
-;(window as unknown as { matchBench: { runCase: typeof runCase; renderPng: typeof renderPng } }).matchBench = { runCase, renderPng }
+async function runPhoto(url: string, kit: Record<string, number>, opts: { maxSide: number; passes: number }) {
+  const t0 = performance.now()
+  const res = await fetch(url)
+  if (!res.ok) {
+    return { failed: \`Could not load \${url}\`, ms: Math.round(performance.now() - t0), origW: 0, origH: 0, face: null, match: null, pattern: null, ratio: null, lights: 0, panels: 0, leftPng: '', rightPng: '' }
+  }
+  const blob = await res.blob()
+  const bitmap = await createImageBitmap(blob)
+  try {
+    const origW = bitmap.width
+    const origH = bitmap.height
+    const scale = Math.min(1, opts.maxSide / Math.max(origW, origH))
+    const dispW = Math.max(64, Math.round(origW * scale))
+    const dispH = Math.max(64, Math.round(origH * scale))
+
+    const leftCanvas = document.createElement('canvas')
+    leftCanvas.width = dispW
+    leftCanvas.height = dispH
+    leftCanvas.getContext('2d')!.drawImage(bitmap, 0, 0, dispW, dispH)
+    const leftPng = leftCanvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
+
+    const read = await readPhoto(bitmap)
+    const face = read ? { yaw: read.face.yaw, pitch: read.face.pitch, box: read.face.box } : null
+    if (!read || !read.match) {
+      const note = !read
+        ? 'No face found'
+        : Math.abs(read.face.yaw) > 35
+          ? \`Head turned \${read.face.yaw.toFixed(0)}° (past 35°)\`
+          : 'No main light found'
+      const noteCanvas = document.createElement('canvas')
+      noteCanvas.width = dispW
+      noteCanvas.height = dispH
+      const ctx = noteCanvas.getContext('2d')!
+      ctx.fillStyle = '#18181b'
+      ctx.fillRect(0, 0, dispW, dispH)
+      ctx.fillStyle = '#f4f4f5'
+      ctx.font = '600 16px system-ui, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillText(note, dispW / 2, dispH / 2)
+      const rightPng = noteCanvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
+      return { failed: '', ms: Math.round(performance.now() - t0), origW, origH, face, match: null, pattern: null, ratio: null, lights: 0, panels: 0, leftPng, rightPng }
+    }
+
+    const scene = setFrom(read.match, read.face, { w: origW, h: origH }, kit)
+    const reading = readSet(scene)
+    const rendered = await renderRawCanvas(scene, dispW, dispH, opts.passes)
+    if ('failed' in rendered) {
+      return { failed: rendered.failed, ms: Math.round(performance.now() - t0), origW, origH, face, match: read.match, pattern: reading.pattern?.name ?? null, ratio: reading.ratio, lights: scene.lights.length, panels: scene.panels.length, leftPng, rightPng: '' }
+    }
+    const rightPng = rendered.canvas.toDataURL('image/png').replace(/^data:image\\/png;base64,/, '')
+    return {
+      failed: '',
+      ms: Math.round(performance.now() - t0),
+      origW,
+      origH,
+      face,
+      match: read.match,
+      pattern: reading.pattern?.name ?? null,
+      ratio: reading.ratio,
+      lights: scene.lights.length,
+      panels: scene.panels.length,
+      leftPng,
+      rightPng,
+    }
+  } finally {
+    bitmap.close()
+  }
+}
+
+;(window as unknown as { matchBench: { runCase: typeof runCase; renderPng: typeof renderPng; runPhoto: typeof runPhoto } }).matchBench = { runCase, renderPng, runPhoto }
 `
     writeFileSync(join(dir, 'main.ts'), mainTs)
     await buildHarness(dir, out, { csp: true })
@@ -793,5 +918,138 @@ async function runKnown(args: CliArgs): Promise<void> {
   })
 }
 
+async function runPhotos(args: CliArgs): Promise<void> {
+  const engines = await availableEngines()
+  if (!engines.includes('chrome')) {
+    throw new Error('Google Chrome is required to run `npm run match -- --photos`.')
+  }
+
+  const files = readdirSync(args.photos)
+    .filter((name) => !name.startsWith('.') && PHOTO_EXTS.has(extname(name).toLowerCase()))
+    .sort((a, b) => a.localeCompare(b))
+  if (files.length === 0) {
+    throw new Error(`No supported photos (${[...PHOTO_EXTS].join(', ')}) found in ${args.photos}`)
+  }
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const reportDir = join(args.out, `photos-${stamp}`)
+  mkdirSync(reportDir, { recursive: true })
+
+  const maxSide = Math.max(args.width, args.height, 420)
+  console.log(`Reading ${files.length} photos from ${args.photos} (${args.passes} passes, kit=${JSON.stringify(args.kit)})…`)
+  const tStart = performance.now()
+
+  await withBenchHarness(async (builtDir) => {
+    const servedDir = join(builtDir, 'input-photos')
+    mkdirSync(servedDir, { recursive: true })
+    const tmpImgs = mkdtempSync(join(tmpdir(), 'catchlight-match-photos-'))
+    const results: { file: string; eval: PhotoEval; sheet?: string }[] = []
+    const sheets: Sheet[] = []
+
+    try {
+      const steps = files.map((file, i) => {
+        const safeName = `p-${String(i + 1).padStart(3, '0')}${extname(file).toLowerCase()}`
+        copyFileSync(join(args.photos, file), join(servedDir, safeName))
+        const opts = { maxSide, passes: args.passes }
+        return {
+          w: 700,
+          h: 700,
+          code: `return await window.matchBench.runPhoto(${JSON.stringify(`/input-photos/${safeName}`)}, ${JSON.stringify(args.kit)}, ${JSON.stringify(opts)})`,
+        }
+      })
+
+      const [ans] = await runVisits('chrome', [{ folder: builtDir, steps }], { drawing: true, together: 1, limit: 180 })
+      if ('failed' in ans) {
+        throw new Error(`Photo run failed in headless Chrome: ${ans.failed}`)
+      }
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const ev = ans.ok[i] as PhotoEval
+        const num = String(i + 1).padStart(2, '0')
+        const stem = parse(file).name.replace(/[^\w.-]+/g, '_')
+        let sheetName: string | undefined
+
+        if (!ev.failed && ev.leftPng && ev.rightPng) {
+          const leftPath = join(tmpImgs, `left-${i}.png`)
+          const rightPath = join(tmpImgs, `right-${i}.png`)
+          writeFileSync(leftPath, Buffer.from(ev.leftPng, 'base64'))
+          writeFileSync(rightPath, Buffer.from(ev.rightPng, 'base64'))
+
+          const main = ev.match?.lights[0]
+          const leftWords = `${file} (${ev.origW}×${ev.origH})`
+          const rightWords = main
+            ? `${ev.pattern ?? 'Read'}: ${deg(main.side)} ${deg(main.rise)} ${sizeLabel(main.size)} ${ev.match!.depth.toFixed(1)}st`
+            : !ev.face
+              ? 'No face found'
+              : Math.abs(ev.face.yaw) > 35
+                ? `Head turned ${ev.face.yaw.toFixed(0)}°`
+                : 'No main light found'
+
+          sheetName = `${num}-${stem}.png`
+          sheets.push({
+            to: join(reportDir, sheetName),
+            pictures: [
+              { words: leftWords, file: leftPath },
+              { words: rightWords, file: rightPath },
+            ],
+          })
+        }
+
+        results.push({ file, eval: ev, sheet: sheetName })
+      }
+
+      await composeSideBySide(sheets)
+    } finally {
+      rmSync(tmpImgs, { recursive: true, force: true })
+    }
+
+    const elapsedSec = (performance.now() - tStart) / 1000
+    const lines: string[] = [
+      '# Catchlight Real-Photos Reader Report',
+      '',
+      `- **Photos:** ${files.length} from \`${args.photos}\``,
+      `- **Kit:** \`${JSON.stringify(args.kit)}\``,
+      `- **Elapsed:** ${elapsedSec.toFixed(1)} s`,
+      `- **Folder:** \`${reportDir}\``,
+      '',
+      '| # | Photo | Face yaw/pitch | Main light (side / rise / size) | Depth | Pattern | Sure (side / rise / size / depth) | Comparison |',
+      '| ---: | --- | --- | --- | ---: | --- | --- | --- |',
+    ]
+
+    for (let i = 0; i < results.length; i++) {
+      const { file, eval: ev, sheet } = results[i]
+      const faceTxt = ev.face ? `${ev.face.yaw.toFixed(0)}°/${ev.face.pitch.toFixed(0)}°` : 'none'
+      const m = ev.match
+      const main = m?.lights[0]
+      const lightTxt = main ? `${deg(main.side)} / ${deg(main.rise)} / ${sizeLabel(main.size)} (${main.size}°)` : ev.failed ? `error: ${ev.failed}` : 'null'
+      const depthTxt = m ? `${m.depth.toFixed(1)}st` : '—'
+      const patTxt = ev.pattern ?? '—'
+      const sureTxt = m ? `${m.sure.side} / ${m.sure.rise} / ${m.sure.size} / ${m.sure.depth}` : '—'
+      lines.push(`| ${i + 1} | ${file} | ${faceTxt} | ${lightTxt} | ${depthTxt} | ${patTxt} | ${sureTxt} | ${sheet ?? '—'} |`)
+    }
+
+    const reportMd = lines.join('\n') + '\n'
+    writeFileSync(join(reportDir, 'report.md'), reportMd)
+    writeFileSync(
+      join(reportDir, 'summary.json'),
+      JSON.stringify(
+        {
+          photos: args.photos,
+          kit: args.kit,
+          elapsedSec,
+          rows: results.map(({ file, eval: { leftPng: _, rightPng: __, ...rest }, sheet }) => ({ file, ...rest, sheet })),
+        },
+        null,
+        2,
+      ),
+    )
+
+    console.log('\n' + reportMd)
+    console.log(`Report saved to: ${reportDir}`)
+  })
+}
+
 const cli = parseArgs(process.argv.slice(2))
-await runKnown(cli)
+if (cli.mode === 'photos') await runPhotos(cli)
+else await runKnown(cli)
